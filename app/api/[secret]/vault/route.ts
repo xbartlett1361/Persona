@@ -1,8 +1,8 @@
 // What the vault web page talks to.
 //   GET                -> the whole vault as JSON (polled every 2 seconds)
 //   GET ?download=1    -> the same, as a downloadable file (Export JSON)
-//   POST {action: ...} -> edit, delete, or reset
-import { getVault, updateVault, resetVault, isValidSecret, storageMode, normalizeSection } from "@/lib/store";
+//   POST {action: ...} -> edit, delete, reset, save as demo start, or clear all
+import { getVault, updateVault, resetVault, saveAsDemoStart, clearVault, isValidSecret, storageMode, normalizeSection } from "@/lib/store";
 import type { Vault } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +27,7 @@ export async function GET(req: Request, { params }: Ctx) {
 
 // The things the page can ask for.
 type Body =
-  | { action: "reset" }
+  | { action: "reset" | "saveStart" | "clear" }
   | { action: "delete"; kind: Kind; ref: Ref }
   | { action: "edit"; kind: Kind; ref: Ref; fields: Record<string, string> };
 type Kind = "profile" | "team" | "client" | "lesson" | "example";
@@ -39,6 +39,8 @@ export async function POST(req: Request, { params }: Ctx) {
   const body = (await req.json()) as Body;
 
   if (body.action === "reset") return Response.json({ vault: await resetVault(), storage: storageMode });
+  if (body.action === "saveStart") return Response.json({ vault: await saveAsDemoStart(), storage: storageMode });
+  if (body.action === "clear") return Response.json({ vault: await clearVault(), storage: storageMode });
 
   const vault = await updateVault((v) => {
     if (body.action === "delete") remove(v, body.kind, body.ref);

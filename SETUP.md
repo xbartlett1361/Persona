@@ -100,7 +100,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 
 Have the vault open in a browser tab next to the chat.
 
-1. **Reset:** click **Reset demo** on the vault. Only seed data remains.
+1. **Reset:** click **Reset demo** on the vault. It restores your saved demo start (or the seed data). Set up the vault how you want prospects to see it, then click **Save as demo start** once.
 2. **Context, no client.** In Claude: *"Call get_context for the task 'write a cold email'."* → Response starts with `Persona loaded N items: …` and includes the email skill.
 3. **Context, unknown client.** *"Get context to draft a proposal for Client A."* → It says there's no brief and tells Claude to research and call `save_client_brief`. Let it run. A new client card **glows green on the vault within ~2 seconds**.
 4. **"Me" lesson stays private.** In Claude (xander): correct something → answer **"for me"** → the lesson shows **Only xander**. In ChatGPT (teammate): *"Get context for a proposal for Client B."* → that lesson is **not** in the output.
@@ -117,7 +117,9 @@ If something breaks on the call: refresh the vault page; if a tool errors, the m
 
 - **mcp-handler 2.x** (current) is built on MCP SDK v2. It no longer takes a `basePath` and ignores the URL path, so the `/api/[secret]/[user]/mcp` route works with no workarounds. Redis is no longer needed by mcp-handler itself; Upstash is only our data store.
 - **Client name matching:** case-insensitive, punctuation ignored, and company suffixes (inc, llc, ltd, co, corp, the, company, group…) dropped. So "Acme", "acme inc" and "The Acme Company" are one client. Pure lowercase+trim would not have merged "Acme" and "acme inc".
-- **"Only the relevant slice":** `get_context` always sends the team voice, but only the team skills whose name appears in the task ("Draft a proposal" → the proposal skill). If none match, it sends all of them. The first line says what was loaded.
+- **get_context sends everything shareable:** the caller's whole personal profile and ALL team voice/skills on every call. Privacy filtering applies only to clients and personal lessons.
+- **Vault buttons:** *Save as demo start* stores the current vault as the starting point; *Reset demo* restores it (or the seed file if none was saved); *Clear all* empties the vault (the saved demo start is kept).
+- **Tests:** `npm test` checks client lookup by name (including the Brightwater Outdoors call), all-skills, and that clients and personal lessons never leak.
 - **Lessons** can be switched between Team and Only-me from the vault's Edit button.
 - **No locking:** two saves in the same instant could overwrite each other. Not an issue when one person demos at a time.
 - **Upstash usage:** the open vault tab reads Redis every 2s (~1,800 reads/hour). The free tier easily covers demos; close the tab when you're not presenting.

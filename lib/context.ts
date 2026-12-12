@@ -1,31 +1,21 @@
-// get_context's brain: decides which slice of the vault the AI gets to see.
+// get_context's brain: decides what the AI gets to see.
+// Always: the caller's whole profile and ALL team voice/skills.
 //
 // Privacy rules (the point of the demo):
 //  - Only the client named in the request. Never another client's brief, lessons or examples.
 //  - Only the caller's own "me" lessons. Never another user's.
 import type { Vault, Lesson } from "./types";
-import { clientSlug, clientName } from "./store";
+import { resolveClient, clientName } from "./store";
 
 export function buildContext(v: Vault, user: string, task: string, client?: string): string {
-  const slug = client?.trim() ? clientSlug(client) : undefined;
+  const slug = client?.trim() ? resolveClient(v, client) : undefined;
   const brief = slug ? v.clients[slug] : undefined;
-  const taskText = task.toLowerCase();
-
-  // 1. The caller's personal profile (all of it; it's short).
+  // 1. The caller's whole personal profile.
   const profile = Object.entries(v.profiles[user] ?? {});
 
-  // 2. Team voice always, plus only the skills this task needs.
-  //    A skill counts as relevant if any word of its name appears in the task
-  //    ("Draft a proposal" -> the "proposal" skill). If nothing matches, send all.
+  // 2. ALL team voice and skills, every time. (The vault is small; sending
+  //    everything is simpler and the AI never misses a skill it needed.)
   const team = Object.entries(v.team);
-  const isVoice = (name: string) => /voice|tone/.test(name);
-  const voices = team.filter(([name]) => isVoice(name));
-  const skills = team.filter(([name]) => !isVoice(name));
-  const matching = skills.filter(([name]) =>
-    name.split(/[^a-z0-9]+/).some((word) => word.length >= 3 && taskText.includes(word)),
-  );
-  const chosenSkills = matching.length ? matching : skills;
-  const skippedSkills = skills.length - chosenSkills.length;
 
   // 3. Lessons: team-wide + mine, general + this client's only.
   const lessons = v.lessons.filter((l) => {
@@ -43,8 +33,7 @@ export function buildContext(v: Vault, user: string, task: string, client?: stri
   // ---------- first line: what was loaded ----------
   const loaded: string[] = [];
   for (const [s] of profile) loaded.push(`your ${s}`);
-  for (const [s] of voices) loaded.push(`team ${s}`);
-  for (const [s] of chosenSkills) loaded.push(`${s} skill`);
+  for (const [s] of team) loaded.push(`team ${s}`);
   const teamLessons = lessons.filter((l) => l.scope === "team").length;
   const myLessons = lessons.length - teamLessons;
   if (teamLessons) loaded.push(`${teamLessons} team lesson${teamLessons > 1 ? "s" : ""}`);
@@ -52,7 +41,7 @@ export function buildContext(v: Vault, user: string, task: string, client?: stri
   if (brief) loaded.push(`${brief.name} brief`);
   if (examples.length) loaded.push(`${examples.length} example${examples.length > 1 ? "s" : ""}`);
   const count =
-    profile.length + voices.length + chosenSkills.length + lessons.length + (brief ? 1 : 0) + examples.length;
+    profile.length + team.length + lessons.length + (brief ? 1 : 0) + examples.length;
 
   const out: string[] = [];
   out.push(`Persona loaded ${count} items: ${loaded.join(", ") || "nothing yet"}`);
@@ -66,10 +55,9 @@ export function buildContext(v: Vault, user: string, task: string, client?: stri
     for (const [s, text] of profile) out.push(`### ${s}`, text);
   }
 
-  if (voices.length || chosenSkills.length) {
+  if (team.length) {
     out.push("", "## Team voice and skills");
-    for (const [s, text] of [...voices, ...chosenSkills]) out.push(`### ${s}`, text);
-    if (skippedSkills) out.push(`(Left out ${skippedSkills} team skill${skippedSkills > 1 ? "s" : ""} not needed for this task.)`);
+    for (const [s, text] of team) out.push(`### ${s}`, text);
   }
 
   if (lessons.length) {

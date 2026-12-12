@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildContext } from "./context";
 import {
-  getVault, updateVault, clientSlug, normalizeSection, newId, clientName, scopeLabel,
+  getVault, updateVault, resolveClient, normalizeSection, newId, clientName, scopeLabel,
 } from "./store";
 
 // Sent to the AI when it connects. Claude reads these; ChatGPT may not, which is
@@ -65,7 +65,7 @@ export function registerTools(server: McpServer, user: string) {
     },
     async ({ rule, scope, client }) => {
       try {
-        const slug = client?.trim() ? clientSlug(client) : undefined;
+        const slug = client?.trim() ? resolveClient(await getVault(), client) : undefined;
         const clean = rule.trim();
         const v = await updateVault((v) => {
           // Skip exact duplicates (e.g. if the AI retries).
@@ -139,7 +139,7 @@ export function registerTools(server: McpServer, user: string) {
     },
     async ({ client, content }) => {
       try {
-        const slug = clientSlug(client);
+        const slug = resolveClient(await getVault(), client);
         if (!slug) return fail("Client name is empty.");
         let existed = false;
         const v = await updateVault((v) => {
@@ -170,7 +170,7 @@ export function registerTools(server: McpServer, user: string) {
     },
     async ({ title, content, client }) => {
       try {
-        const slug = client?.trim() ? clientSlug(client) : undefined;
+        const slug = client?.trim() ? resolveClient(await getVault(), client) : undefined;
         const v = await updateVault((v) => {
           v.examples.push({
             id: newId(), title: title.trim(), content: content.trim(), client: slug, user, createdAt: new Date().toISOString(),

@@ -7,6 +7,7 @@ import type { Vault, Scope } from "./types";
 import { seedVault } from "./seed";
 
 const KEY = "persona:vault";
+const START_KEY = "persona:demo-start"; // what "Reset demo" restores (set by "Save as demo start")
 
 // Vercel's Upstash integration names its keys KV_REST_API_*; Upstash's own
 // docs use UPSTASH_REDIS_REST_*. Accept either.
@@ -17,7 +18,7 @@ const redis = url && token ? new Redis({ url, token }) : null;
 export const storageMode: "redis" | "memory" = redis ? "redis" : "memory";
 
 // Memory fallback (local testing only).
-const mem = globalThis as unknown as { __personaVault?: Vault };
+const mem = globalThis as unknown as { __personaVault?: Vault; __personaStart?: Vault };
 
 export async function getVault(): Promise<Vault> {
   if (!redis) {
@@ -49,10 +50,27 @@ export async function updateVault(change: (v: Vault) => void): Promise<Vault> {
   return v;
 }
 
+// "Reset demo": restore the saved demo start, or the seed file if none was saved.
 export async function resetVault(): Promise<Vault> {
-  const seed = seedVault();
-  await saveVault(seed);
-  return seed;
+  const start = redis ? await redis.get<Vault>(START_KEY) : mem.__personaStart;
+  const v = start ? fillGaps(structuredClone(start)) : seedVault();
+  await saveVault(v);
+  return v;
+}
+
+// "Save as demo start": the current vault becomes what "Reset demo" restores.
+export async function saveAsDemoStart(): Promise<Vault> {
+  const v = await getVault();
+  if (redis) await redis.set(START_KEY, v);
+  else mem.__personaStart = structuredClone(v);
+  return v;
+}
+
+// "Clear all": an empty vault. (The demo start is kept, so "Reset demo" still works.)
+export async function clearVault(): Promise<Vault> {
+  const empty: Vault = { profiles: {}, team: {}, clients: {}, lessons: [], examples: [] };
+  await saveVault(empty);
+  return empty;
 }
 
 // Guard against a hand-edited document missing a section.
@@ -133,6 +151,17 @@ export function clientSlug(name: string): string {
     .filter(Boolean);
   const kept = words.filter((w) => !COMPANY_WORDS.has(w));
   return (kept.length ? kept : words).join("-");
+}
+
+// Find a client by the name the AI used. Tries the stored key first, then the
+// slug of every client's display name, so a client is found by its name even if
+// it was stored under a different key (e.g. older data). Returns the stored key,
+// or the new slug if the client doesn't exist yet.
+export function resolveClient(v: Vault, name: string): string {
+  const slug = clientSlug(name);
+  if (v.clients[slug]) return slug;
+  const match = Object.entries(v.clients).find(([key, c]) => clientSlug(c.name) === slug || clientSlug(key) === slug);
+  return match ? match[0] : slug;
 }
 
 // Section names like "Email Style " -> "email style".

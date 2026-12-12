@@ -78,8 +78,14 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
         </div>
         <div className="actions">
           <a className="btn" href={`${api}?download=1`}>Export JSON</a>
-          <button className="btn danger" onClick={() => confirm("Reset the vault to the seed data? This erases everything saved.") && send({ action: "reset" })}>
+          <button className="btn" onClick={() => confirm("Save everything on screen now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>
+            Save as demo start
+          </button>
+          <button className="btn danger" onClick={() => confirm("Reset the vault to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>
             Reset demo
+          </button>
+          <button className="btn danger" onClick={() => confirm("Clear ALL data? The vault will be completely empty. (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>
+            Clear all
           </button>
         </div>
       </header>

@@ -16,8 +16,9 @@ export function seedVault(): Vault {
       email:
         "How we write emails: subject line under 6 words, lowercase is fine. First line is about them, not us. One ask per email. Under 120 words. Sign off with first name only.",
     },
+    // The key must equal clientSlug(name). tests/context.test.ts checks this.
     clients: {
-      brightwater: {
+      "brightwater-outdoors": {
         name: "Brightwater Outdoors",
         brief:
           "DTC outdoor gear brand (tents, packs), ~$12M revenue, founded 2019 in Boulder, CO. Growth has stalled since 2024; paid social CAC up ~40%. New CMO hired 3 months ago and is reviewing agencies. Brand voice is rugged but friendly. Main competitors: REI Co-op house brands, Cotopaxi. Opportunity: owned content and community (trail guides, ambassador program).",
