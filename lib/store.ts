@@ -69,9 +69,41 @@ function fillGaps(v: Partial<Vault>): Vault {
 // ---------- small helpers used everywhere ----------
 
 // The secret in the URL is the only key. If DEMO_SECRET isn't set, nothing opens.
+// Both sides are cleaned the same way before comparing, so a stray space or
+// newline pasted into Vercel, or quotes around the value, don't lock you out.
 export function isValidSecret(secret: string): boolean {
-  const expected = process.env.DEMO_SECRET;
-  return !!expected && secret === expected;
+  const expected = expectedSecret();
+  return !!expected && cleanSecret(decodeSegment(secret)) === expected;
+}
+
+// DEMO_SECRET as the server sees it, after cleaning.
+export function expectedSecret(): string {
+  return cleanSecret(process.env.DEMO_SECRET ?? "");
+}
+
+// Remove spaces/newlines at either end, and quotes wrapped around the whole value.
+export function cleanSecret(s: string): string {
+  return s.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+}
+
+// URLs encode some characters (e.g. "+" can arrive as "%2B"). Turn them back.
+export function decodeSegment(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s; // not valid encoding: use it as typed
+  }
+}
+
+// For the status page: what's wrong with the raw DEMO_SECRET value, if anything.
+export function secretWarnings(): string[] {
+  const raw = process.env.DEMO_SECRET ?? "";
+  const clean = expectedSecret();
+  const w: string[] = [];
+  if (raw !== raw.trim()) w.push("had spaces or line breaks at the start or end (ignored now, but remove them in Vercel)");
+  if (/^\s*(["']).*\1\s*$/.test(raw)) w.push("is wrapped in quotes (ignored now, but remove them in Vercel)");
+  if (/[\/?#%&+\s]/.test(clean)) w.push("contains a character that breaks URLs (/ ? # % & + or a space). Pick a new secret with only letters, numbers and dashes");
+  return w;
 }
 
 // "Xander " -> "xander". Keeps user names URL-safe and consistent.

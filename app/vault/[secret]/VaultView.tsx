@@ -19,7 +19,8 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
   const [online, setOnline] = useState(true);
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const seen = useRef<Map<string, string> | null>(null); // item key -> fingerprint, to spot changes
-  const api = `/api/${secret}/vault`;
+  const safe = encodeURIComponent(secret); // safe to put in a URL
+  const api = `/api/${safe}/vault`;
 
   // Whenever new data arrives, find items that are new or changed and make them glow.
   const receive = useCallback((data: { vault: Vault; storage: string }) => {
@@ -90,7 +91,7 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
       <details className="urls">
         <summary>Connector URLs</summary>
         {defaultUsers.map((u) => (
-          <code key={u}>{origin}/api/{secret}/{u}/mcp</code>
+          <code key={u}>{origin}/api/{safe}/{u}/mcp</code>
         ))}
       </details>
 
