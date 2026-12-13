@@ -3,7 +3,7 @@
 // anything new or changed glows for a few seconds.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Workspace, Item, Account, Axis, Run, Outcome } from "@/lib/types";
-import { Card, type CardData, type Badge } from "./Card";
+import { Card, Highlighted, type CardData, type Badge } from "./Card";
 import { DEFAULT_KIT, KITS } from "@/lib/kits";
 import { lessonStats, lessonFlags, canPromote, OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
 
@@ -394,6 +394,12 @@ function RunCard({ ws, r, send, flash }: { ws: Workspace; r: Run; send: Send; fl
           {lines.map((l, i) => <RationaleLine key={i} label={l.label} text={l.text} r={r} send={send} />)}
         </ul>
       </details>
+      {r.output && (
+        <details>
+          <summary>Draft Persona wrote</summary>
+          <p className="body"><Highlighted text={r.output} /></p>
+        </details>
+      )}
       <div className="outcomes">
         {OUTCOMES.map((o) => (
           <button key={o} className={`chip ${r.outcome === o ? "on" : ""}`}

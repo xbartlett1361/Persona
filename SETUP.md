@@ -113,6 +113,33 @@ If something breaks on the call: refresh the vault page; if a tool errors, the m
 
 ---
 
+## 5. Onboarding page (/start) and the Anthropic key
+
+`https://YOUR-PROJECT.vercel.app/start/YOUR_SECRET?user=xander` lets someone upload their own work (PDF, DOCX, TXT, MD, .eml, .mbox) or paste text. Persona reads it, shows "Here's what I learned about you" (voice, templates, research, past clients by signal, open pipeline), takes up to 3 corrections (each becomes a lesson), then drafts for "Who are you pitching this week?" with a rationale panel.
+
+This is the only place Persona itself calls Claude (model `claude-opus-5-5`), so it needs a key:
+
+1. Go to **platform.claude.com** → sign in → **API keys** → **Create key**. Copy it (starts `sk-ant-`). Add a few dollars of credit under **Billing** if the account is new.
+2. Vercel → your project → **Settings** → **Environment Variables** → **Add**: Key `ANTHROPIC_API_KEY`, Value the key, tick **Production** (and Preview if you use it) → **Save**.
+3. **Deployments** → top deployment → **⋯** → **Redeploy**.
+4. The home page now shows ✅ ANTHROPIC_API_KEY.
+
+Uploads are limited to 4.5 MB per batch (Vercel's limit). Upload in batches if needed. A batch of files usually takes about a minute to read.
+
+### Optional: Gmail and Drive import (off by default)
+
+Read-only: the last 40 sent emails and your 15 most recently edited Google Docs. The access token is used once for the import and never stored.
+
+1. **console.cloud.google.com** → create a project (any name).
+2. **APIs & Services → Library**: enable **Gmail API** and **Google Drive API**.
+3. **APIs & Services → OAuth consent screen** (Google Auth Platform → Branding/Audience): User type **External**, app name "Persona", your email as support and developer contact. Under **Data access / Scopes** add `gmail.readonly` and `drive.readonly`.
+4. **Audience → Test users**: add the Google accounts that will try it. While the app is in **Testing** mode, only listed test users (max 100) can sign in, and Google shows an "unverified app" warning (click **Continue**). Going beyond that means Google's verification review, which for Gmail read access includes a security assessment.
+5. **Clients → Create client** → type **Web application**. Authorized redirect URI: `https://YOUR-PROJECT.vercel.app/api/google/callback` (exactly). Copy the **Client ID** and **Client secret**.
+6. Vercel → Environment Variables: `GOOGLE_IMPORT` = `on`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. Redeploy.
+7. The /start page now shows **Import from Gmail and Drive (read-only)**.
+
+---
+
 ## Decisions made (and why)
 
 - **mcp-handler 2.x** (current) is built on MCP SDK v2. It no longer takes a `basePath` and ignores the URL path, so the `/api/[secret]/[user]/mcp` route works with no workarounds. Redis is no longer needed by mcp-handler itself; Upstash is only our data store.

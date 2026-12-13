@@ -80,6 +80,7 @@ export type Run = {
   outcome?: Outcome;
   outcomeNote?: string;
   outcomeAt?: string;
+  output?: string; // the draft, when Persona wrote it (onboarding)
 };
 
 export type Axis = { id: string; name: string; hint?: string };

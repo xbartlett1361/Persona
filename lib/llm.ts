@@ -1,0 +1,71 @@
+// The only place Persona calls Claude (server-side, with ANTHROPIC_API_KEY).
+// Tests swap in a fake with useLlm(), so no test ever calls the real API.
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import type { z } from "zod";
+import type { Axis } from "./types";
+import {
+  MODEL, LearnedSchema, DiagnosisSchema, DraftSchema, type Learned, type Diagnosis, type Draft,
+  learnSystem, learnUser, diagnoseSystem, diagnoseUser, DRAFT_SYSTEM, draftUser,
+} from "./prompts";
+
+export interface Llm {
+  learn(docs: string, axes: Axis[]): Promise<Learned>;
+  diagnose(prospect: string, notes: string, axes: Axis[]): Promise<Diagnosis>;
+  draft(p: { context: string; prospect: string; notes: string; task: string; correction?: string }): Promise<Draft>;
+}
+
+export const NO_KEY =
+  "Persona needs an Anthropic API key for this step. In Vercel: Settings → Environment Variables → add ANTHROPIC_API_KEY (from platform.claude.com → API keys), tick Production, save, then redeploy.";
+
+export const hasKey = () => !!process.env.ANTHROPIC_API_KEY?.trim();
+
+let override: Llm | null = null;
+export function useLlm(l: Llm | null) {
+  override = l;
+}
+export function llm(): Llm {
+  return override ?? anthropicLlm();
+}
+
+let client: Anthropic | null = null;
+function anthropic() {
+  if (!hasKey()) throw new Error(NO_KEY);
+  // Vercel functions here may run up to 300s; leave room for one retry of a short call.
+  client ??= new Anthropic({ timeout: 240_000, maxRetries: 1 });
+  return client;
+}
+
+async function ask<S extends z.ZodType>(schema: S, system: string, user: string, effort: "low" | "medium" | "high"): Promise<z.infer<S>> {
+  let res;
+  try {
+    res = await anthropic().beta.messages.parse({
+      model: MODEL,
+      max_tokens: 16000,
+      // If a safety check declines, the API retries on Anthropic's recommended fallback model.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort, format: betaZodOutputFormat(schema) },
+      system,
+      messages: [{ role: "user", content: user }],
+    });
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError) throw new Error(`the Anthropic API key was rejected. ${NO_KEY}`);
+    if (e instanceof Anthropic.RateLimitError) throw new Error("Claude is rate-limited right now. Wait a minute and try again.");
+    if (e instanceof Anthropic.APIConnectionTimeoutError) throw new Error("Claude took too long. Try again with fewer or smaller files.");
+    if (e instanceof Anthropic.APIError) throw new Error(`Claude returned an error (${e.status ?? "no status"}): ${e.message}`);
+    throw e;
+  }
+  if (res.stop_reason === "refusal") throw new Error("Claude declined this request. Try rephrasing, or remove unusual content from the files.");
+  if (res.stop_reason === "max_tokens") throw new Error("Claude's answer was too long and got cut off. Try with fewer files.");
+  if (!res.parsed_output) throw new Error("Claude's answer couldn't be read. Try again.");
+  return res.parsed_output as z.infer<S>;
+}
+
+function anthropicLlm(): Llm {
+  return {
+    learn: (docs, axes) => ask(LearnedSchema, learnSystem(axes), learnUser(docs), "medium"),
+    diagnose: (prospect, notes, axes) => ask(DiagnosisSchema, diagnoseSystem(axes), diagnoseUser(prospect, notes), "low"),
+    draft: (p) => ask(DraftSchema, DRAFT_SYSTEM, draftUser(p), "high"),
+  };
+}

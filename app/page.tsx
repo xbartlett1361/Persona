@@ -1,5 +1,6 @@
 // Status / health page. Public, so it never shows the secret itself, only its
 // length and first 3 characters so you can check the deployed value.
+import { googleEnabled } from "@/lib/google";
 import { storageMode, kv } from "@/lib/kv";
 import { expectedSecret, secretWarnings } from "@/lib/util";
 import { recentErrors, type LoggedError } from "@/lib/repo";
@@ -39,6 +40,7 @@ export default async function Home() {
         <li>{db.ok ? "✅" : "❌"} Database: {db.detail}</li>
         <li>{mcp.ok ? "✅" : "❌"} MCP endpoint self-test: {mcp.detail}</li>
         <li>{anthropic ? "✅" : "➖"} ANTHROPIC_API_KEY {anthropic ? "is set" : "not set (only needed for the /start onboarding)"}</li>
+        <li>{googleEnabled() ? "✅ Google import is on" : "➖ Google import is off (optional; see SETUP.md)"}</li>
       </ul>
       <h2 className="h-small">Last tool errors</h2>
       {errors.length ? (
