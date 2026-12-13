@@ -11,12 +11,14 @@ import { learnFromDocs, saveLearned, pitch, correctAndRegenerate, type Part } fr
 import { takeImport } from "@/lib/google";
 import type { Learned } from "@/lib/prompts";
 
+import { pinned } from "@/lib/scope";
+
 export const dynamic = "force-dynamic";
 export const maxDuration = 300; // Claude can take a minute or two on a big batch of files
 
 type Ctx = { params: Promise<{ secret: string }> };
 
-export async function POST(req: Request, { params }: Ctx) {
+async function postImpl(req: Request, { params }: Ctx) {
   if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 404 });
   let step = "learn";
   try {
@@ -60,3 +62,6 @@ export async function POST(req: Request, { params }: Ctx) {
     return Response.json({ error: `Couldn't ${step === "learn" || step === "learnImport" ? "read your files" : step === "save" ? "save" : "write the draft"}: ${msg}` }, { status: 500 });
   }
 }
+
+// Pinned to the workspace that was active when the request arrived.
+export const POST = (req: Request, ctx: Ctx) => pinned(() => postImpl(req, ctx));

@@ -11,7 +11,9 @@ import { storageMode } from "@/lib/kv";
 import { isValidSecret, WRONG_SECRET, newId, now, normalizeUser } from "@/lib/util";
 import { initialLessonStatus } from "@/lib/judging";
 import type { Item, Account, Axis, Outcome, Scope, Member, Workspace } from "@/lib/types";
-import { kitItems, proposeGroupings } from "@/lib/accounts";
+import { kitItems, proposeGroupings, groupSuggestion } from "@/lib/accounts";
+import { activeWorkspace } from "@/lib/workspaces";
+import { pinned } from "@/lib/scope";
 import { findKit } from "@/lib/kits";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +25,7 @@ const day = () => new Date().toISOString().slice(0, 10);
 const file = (body: BodyInit, type: string, name: string) =>
   new Response(body, { headers: { "Content-Type": type, "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" } });
 
-export async function GET(req: Request, { params }: Ctx) {
+async function getImpl(req: Request, { params }: Ctx) {
   if (!isValidSecret((await params).secret)) return deny();
   const ws = await loadWorkspace();
   const q = new URL(req.url).searchParams;
@@ -38,7 +40,7 @@ export async function GET(req: Request, { params }: Ctx) {
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 });
   }
-  return Response.json({ ws, storage: storageMode }, { headers: { "Cache-Control": "no-store" } });
+  return Response.json(await payload(ws), { headers: { "Cache-Control": "no-store" } });
 }
 
 type Body =
@@ -53,6 +55,7 @@ type Body =
   | { action: "groups.propose" }
   | { action: "groups.apply"; groups: { label: string; accounts: string[] }[] }
   | { action: "group.rename"; from: string; to: string }
+  | { action: "groups.dismiss"; key: string }
   | { action: "run.outcome"; id: string; outcome: Outcome | null; note?: string }
   | { action: "lesson.keep"; id: string }
   | { action: "lesson.promote"; id: string }
@@ -63,7 +66,7 @@ type Body =
   | { action: "inbox.approve"; id: string; scope: Scope; owner?: string }
   | { action: "import"; ws: Workspace };
 
-export async function POST(req: Request, { params }: Ctx) {
+async function postImpl(req: Request, { params }: Ctx) {
   if (!isValidSecret((await params).secret)) return deny();
   const body = (await req.json()) as Body;
   try {
@@ -99,7 +102,7 @@ export async function POST(req: Request, { params }: Ctx) {
       }
       case "groups.propose": {
         const ws = await loadWorkspace();
-        return Response.json({ ws, storage: storageMode, proposal: proposeGroupings(ws) });
+        return Response.json({ ...(await payload(ws)), proposal: proposeGroupings(ws) });
       }
       case "groups.apply": {
         const ws = await loadWorkspace();
@@ -109,6 +112,11 @@ export async function POST(req: Request, { params }: Ctx) {
             if (a) await putAccount({ ...a, group: g.label.trim() });
           }
         }
+        break;
+      }
+      case "groups.dismiss": {
+        const ws = await loadWorkspace();
+        await setConfig({ dismissedGroupings: [...(ws.config.dismissedGroupings ?? []), body.key].slice(-20) });
         break;
       }
       case "group.rename": {
@@ -195,5 +203,17 @@ export async function POST(req: Request, { params }: Ctx) {
     await logError(`vault ${body.action}`, msg);
     return Response.json({ error: `Couldn't ${body.action.replace(".", " ")}: ${msg}` }, { status: 500 });
   }
-  return Response.json({ ws: await loadWorkspace(), storage: storageMode });
+  return Response.json(await payload(await loadWorkspace()));
 }
+
+// What the vault page gets: the workspace, which workspace it is, and any
+// pending grouping suggestion.
+async function payload(ws: Workspace) {
+  return { ws, storage: storageMode, workspace: await activeWorkspace(), suggestion: groupSuggestion(ws) };
+}
+
+// Pinned to the workspace that was active when the request arrived.
+export const GET = (req: Request, ctx: Ctx) => pinned(() => getImpl(req, ctx));
+
+// Pinned to the workspace that was active when the request arrived.
+export const POST = (req: Request, ctx: Ctx) => pinned(() => postImpl(req, ctx));

@@ -72,8 +72,9 @@ export function MemberRow({ ws, m, send, api }: { ws: Workspace; m: Member; send
         <label><span>Role</span><input value={d.role} onChange={(e) => setD({ ...d, role: e.target.value })} /></label>
         <label><span>Work email</span><input value={d.email ?? ""} onChange={(e) => setD({ ...d, email: e.target.value })} /></label>
         <AccountPicker ws={ws} value={d.accounts} all={d.allAccounts} onChange={(accounts, allAccounts) => setD({ ...d, accounts, allAccounts })} />
+        <label className="check"><input type="checkbox" checked={!!d.readOnly} onChange={(e) => setD({ ...d, readOnly: e.target.checked })} /> Read-only from chat (their AI can read but not write; changes happen in the vault)</label>
         <div className="edit-actions">
-          <button className="btn primary" onClick={async () => { if (await send({ action: "member.update", id: m.id, patch: { name: d.name, role: d.role, email: d.email ?? "", accounts: d.accounts, allAccounts: d.allAccounts } })) setEditing(false); }}>Save</button>
+          <button className="btn primary" onClick={async () => { if (await send({ action: "member.update", id: m.id, patch: { name: d.name, role: d.role, email: d.email ?? "", accounts: d.accounts, allAccounts: d.allAccounts, readOnly: !!d.readOnly } })) setEditing(false); }}>Save</button>
           <button className="btn" onClick={() => setEditing(false)}>Cancel</button>
         </div>
       </div>
@@ -82,7 +83,7 @@ export function MemberRow({ ws, m, send, api }: { ws: Workspace; m: Member; send
   return (
     <div className={`member ${m.status === "left" ? "left" : ""}`}>
       <div className="member-head">
-        <b>{m.name}</b> <span className="muted">{m.role}{m.status === "left" ? " · left" : ""}</span>
+        <b>{m.name}</b> <span className="muted">{m.role}{m.readOnly ? " · read-only" : ""}{m.status === "left" ? " · left" : ""}</span>
         <span className="tools">
           {m.status === "active" ? (
             <>

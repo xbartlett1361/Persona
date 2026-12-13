@@ -1,0 +1,60 @@
+// The admin page's server side: list, create, clone, switch, reset and delete workspaces.
+//   GET                 -> every workspace with counts, plus starter kits
+//   POST {action: ...}  -> create | activate | rename | reset | saveStart | delete | expiry
+import { isValidSecret, WRONG_SECRET } from "@/lib/util";
+import { listWorkspaces, createWorkspace, deleteWorkspace, setActive, renameWorkspace, resetWorkspace, saveWorkspaceStart, purgeExpired, workspaceStats, setExpiry } from "@/lib/workspaces";
+import { activeId } from "@/lib/scope";
+import { KITS } from "@/lib/kits";
+import { logError } from "@/lib/repo";
+
+export const dynamic = "force-dynamic";
+
+type Ctx = { params: Promise<{ secret: string }> };
+const deny = () => Response.json({ error: WRONG_SECRET }, { status: 403 });
+
+async function state(purged: string[] = []) {
+  const active = await activeId();
+  const list = await listWorkspaces();
+  const workspaces = await Promise.all(list.map(async (w) => ({ ...w, active: w.id === active, stats: await workspaceStats(w.id) })));
+  return { workspaces, kits: KITS.map((k) => ({ id: k.id, name: k.name })), purged };
+}
+
+export async function GET(_req: Request, { params }: Ctx) {
+  if (!isValidSecret((await params).secret)) return deny();
+  const purged = await purgeExpired();
+  return Response.json(await state(purged), { headers: { "Cache-Control": "no-store" } });
+}
+
+type Body =
+  | { action: "create"; name: string; kind?: "mine" | "prospect"; from: string; days?: number | null }
+  | { action: "activate" | "reset" | "saveStart" | "delete"; id: string }
+  | { action: "rename"; id: string; name: string }
+  | { action: "expiry"; id: string; days: number | null };
+
+export async function POST(req: Request, { params }: Ctx) {
+  if (!isValidSecret((await params).secret)) return deny();
+  const b = (await req.json()) as Body;
+  try {
+    switch (b.action) {
+      case "create": {
+        const from = b.from === "mine" ? { mine: true as const } : b.from.startsWith("kit:") ? { kit: b.from.slice(4) } : { empty: true as const };
+        const w = await createWorkspace({ name: b.name, kind: b.kind, from, deleteAfterDays: b.days });
+        return Response.json({ ...(await state()), message: `Created "${w.name}".` });
+      }
+      case "activate": await setActive(b.id); break;
+      case "rename": await renameWorkspace(b.id, b.name); break;
+      case "reset": await resetWorkspace(b.id); break;
+      case "saveStart": await saveWorkspaceStart(b.id); break;
+      case "expiry": await setExpiry(b.id, b.days); break;
+      case "delete": {
+        await deleteWorkspace(b.id);
+        return Response.json({ ...(await state()), message: "Deleted, nothing kept." });
+      }
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await logError(`admin ${b.action}`, msg);
+    return Response.json({ error: `Couldn't ${b.action}: ${msg}` }, { status: 500 });
+  }
+  return Response.json(await state());
+}

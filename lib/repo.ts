@@ -6,25 +6,40 @@ import type { Workspace, Item, Account, Member, Run, Config } from "./types";
 import type { Vault } from "./v1";
 import { migrateV1, sampleWorkspace } from "./migrate";
 import { now } from "./util";
+import { currentPrefix, prefixOf, MAIN } from "./scope";
 
-const K = {
-  config: "persona:v2:config",
-  items: "persona:v2:items",
-  accounts: "persona:v2:accounts",
-  members: "persona:v2:members",
-  runs: "persona:v2:runs",
-  errors: "persona:v2:errors",
-  start: "persona:v2:demo-start",
-  v1: "persona:vault", // the old single document: read once for migration, never deleted
-  v1start: "persona:demo-start",
-};
+// Keys for the current workspace (see scope.ts). "main" keeps the original
+// persona:v2:* keys; other workspaces live under persona:w:<id>:*.
+export async function keys() {
+  const p = await currentPrefix();
+  return {
+    prefix: p,
+    config: `${p}:config`,
+    items: `${p}:items`,
+    accounts: `${p}:accounts`,
+    members: `${p}:members`,
+    runs: `${p}:runs`,
+    notes: `${p}:notes`,
+    start: `${p}:demo-start`,
+    v1: p === prefixOf(MAIN) ? "persona:vault" : `${p}:no-v1`, // the old single document: main only, never deleted
+    v1start: p === prefixOf(MAIN) ? "persona:demo-start" : `${p}:no-v1-start`,
+  };
+}
+const ERRORS = "persona:v2:errors";
 
 // First request after the upgrade: build v2 from the old data (or the sample
 // workspace on a fresh install). Config is written last, so a half-finished
 // migration simply runs again (IDs are deterministic, so nothing duplicates).
-async function ensureConfig(): Promise<Config> {
+async function ensureConfig(forWrite = false): Promise<Config> {
+  const K = await keys();
   const c = await kv().get<Config>(K.config);
   if (c) return c;
+  // Prospect workspaces are only ever created by the admin page. No config means
+  // it was deleted: reads see it empty, writes refuse (so nothing is recreated).
+  if (K.prefix !== prefixOf(MAIN)) {
+    if (forWrite) throw new Error("this workspace was deleted. Pick another one on the admin page");
+    return { schema: 2, demoMode: false, axes: [], createdAt: now() };
+  }
   // Safety: if v2 data already exists, the config read just came back empty
   // (a blip, or it was deleted). Recreate the config only; never wipe the data.
   const existing = await kv().hgetall<Item>(K.items);
@@ -48,6 +63,7 @@ const byCreated = <T extends { createdAt: string }>(a: T, b: T) =>
   a.createdAt.localeCompare(b.createdAt) || idOf(a).localeCompare(idOf(b));
 
 export async function loadWorkspace(): Promise<Workspace> {
+  const K = await keys();
   const config = await ensureConfig();
   const [items, accounts, members, runs] = await Promise.all([
     kv().hgetall<Item>(K.items),
@@ -66,6 +82,7 @@ export async function loadWorkspace(): Promise<Workspace> {
 
 // Replace everything (reset, clear, import).
 export async function writeWorkspace(ws: Workspace): Promise<void> {
+  const K = await keys();
   await kv().del(K.items, K.accounts, K.members, K.runs);
   await Promise.all([
     kv().hsetMany(K.items, Object.fromEntries(ws.items.map((i) => [i.id, i]))),
@@ -79,38 +96,47 @@ export async function writeWorkspace(ws: Workspace): Promise<void> {
 // ---------- single records ----------
 
 export async function putItem(item: Item) {
-  await ensureConfig();
+  const K = await keys();
+  await ensureConfig(true);
   await kv().hset(K.items, item.id, { ...item, updatedAt: now() });
 }
 export async function deleteItem(id: string) {
+  const K = await keys();
   await kv().hdel(K.items, id);
 }
 export async function putAccount(a: Account) {
-  await ensureConfig();
+  const K = await keys();
+  await ensureConfig(true);
   await kv().hset(K.accounts, a.slug, { ...a, updatedAt: now() });
 }
 export async function deleteAccount(slug: string) {
+  const K = await keys();
   await kv().hdel(K.accounts, slug);
 }
 export async function putMember(m: Member) {
-  await ensureConfig();
+  const K = await keys();
+  await ensureConfig(true);
   await kv().hset(K.members, m.id, m);
 }
 export async function deleteMember(id: string) {
+  const K = await keys();
   await kv().hdel(K.members, id);
 }
 export async function putRun(r: Run) {
-  await ensureConfig();
+  const K = await keys();
+  await ensureConfig(true);
   await kv().hset(K.runs, r.id, r);
 }
 export async function setConfig(patch: Partial<Config>) {
-  const c = await ensureConfig();
+  const K = await keys();
+  const c = await ensureConfig(true);
   await kv().set(K.config, { ...c, ...patch });
 }
 
 // ---------- demo controls ----------
 
 export async function saveAsDemoStart() {
+  const K = await keys();
   const ws = await loadWorkspace();
   await kv().set(K.start, ws);
   return ws;
@@ -118,7 +144,9 @@ export async function saveAsDemoStart() {
 
 // Restore the saved demo start; else the old v1 demo start; else the sample workspace.
 export async function resetToDemoStart() {
+  const K = await keys();
   const start = await kv().get<Workspace>(K.start);
+  if (!start && K.prefix !== prefixOf(MAIN)) throw new Error("this workspace has no demo start saved yet");
   const v1start = start ? null : await kv().get<Vault>(K.v1start);
   const ws = start ?? (v1start ? migrateV1(v1start) : sampleWorkspace());
   await writeWorkspace(ws);
@@ -139,11 +167,11 @@ export type LoggedError = { at: string; where: string; message: string };
 
 export async function logError(where: string, message: string) {
   try {
-    await kv().lpush(K.errors, { at: now(), where, message: message.slice(0, 300) }, 20);
+    await kv().lpush(ERRORS, { at: now(), where, message: message.slice(0, 300) }, 20);
   } catch {
     // the database itself may be what failed; nothing more to do
   }
 }
 export async function recentErrors(n = 5): Promise<LoggedError[]> {
-  return kv().lrange<LoggedError>(K.errors, n);
+  return kv().lrange<LoggedError>(ERRORS, n);
 }

@@ -7,9 +7,11 @@ import { isValidSecret, WRONG_SECRET, normalizeUser } from "@/lib/util";
 import { loadWorkspace } from "@/lib/repo";
 import { buildContext } from "@/lib/context";
 
+import { pinned } from "@/lib/scope";
+
 export const dynamic = "force-dynamic";
 
-export async function GET(req: Request, { params }: { params: Promise<{ secret: string }> }) {
+async function getImpl(req: Request, { params }: { params: Promise<{ secret: string }> }) {
   if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 404 });
   const q = new URL(req.url).searchParams;
   const task = q.get("task")?.trim();
@@ -25,3 +27,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ secret: 
     { headers: { "Cache-Control": "no-store" } },
   );
 }
+
+// Pinned to the workspace that was active when the request arrived.
+export const GET = (req: Request, ctx: { params: Promise<{ secret: string }> }) => pinned(() => getImpl(req, ctx));

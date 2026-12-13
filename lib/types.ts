@@ -60,6 +60,7 @@ export type Member = {
   status: "active" | "left";
   email?: string; // lets lessons emailed in be credited to this member
   leftAt?: string;
+  readOnly?: boolean; // can read from chat but not save (saves happen in the vault)
   createdAt: string;
 };
 
@@ -92,6 +93,7 @@ export type Config = {
   demoMode: boolean; // only in demo mode does sample data reach get_context
   kit?: string;
   axes: Axis[];
+  dismissedGroupings?: string[]; // grouping suggestions the user rejected
   createdAt: string;
 };
 

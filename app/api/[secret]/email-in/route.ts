@@ -7,9 +7,11 @@ import { isValidSecret, WRONG_SECRET } from "@/lib/util";
 import { loadWorkspace, putItem, logError } from "@/lib/repo";
 import { normalizeInbound, inboxItems } from "@/lib/inbox";
 
+import { pinned } from "@/lib/scope";
+
 export const dynamic = "force-dynamic";
 
-export async function POST(req: Request, { params }: { params: Promise<{ secret: string }> }) {
+async function postImpl(req: Request, { params }: { params: Promise<{ secret: string }> }) {
   if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 404 });
   try {
     const email = normalizeInbound(await req.json());
@@ -23,3 +25,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ secret:
     return Response.json({ ok: false, error: msg }, { status: 500 });
   }
 }
+
+// Pinned to the workspace that was active when the request arrived.
+export const POST = (req: Request, ctx: { params: Promise<{ secret: string }> }) => pinned(() => postImpl(req, ctx));

@@ -2,6 +2,7 @@
 // Off unless GOOGLE_IMPORT=on and GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are set.
 // The access token is used once for the import and never stored.
 import { kv } from "./kv";
+import { currentPrefix } from "./scope";
 import { newId } from "./util";
 import type { Doc } from "./extract";
 
@@ -44,12 +45,12 @@ export async function finishImport(code: string, stateId: string): Promise<strin
   if (!tok.access_token) throw new Error(`Google didn't give access: ${tok.error_description ?? tok.error ?? "unknown error"}`);
   const docs = [...(await sentEmails(tok.access_token)), ...(await driveDocs(tok.access_token))];
   const id = newId("imp-");
-  await kv().set(`persona:v2:import:${id}`, docs);
+  await kv().set(`${await currentPrefix()}:import:${id}`, docs); // inside the workspace, so deleting it removes these too
   return `/start/${encodeURIComponent(st.secret)}?user=${encodeURIComponent(st.user)}&import=${id}`;
 }
 
 export async function takeImport(id: string): Promise<Doc[]> {
-  const key = `persona:v2:import:${id}`;
+  const key = `${await currentPrefix()}:import:${id}`;
   const docs = await kv().get<Doc[]>(key);
   if (!docs) throw new Error("that Google import is gone (each import can be used once). Connect Google again.");
   await kv().del(key);

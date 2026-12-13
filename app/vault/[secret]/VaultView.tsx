@@ -27,6 +27,8 @@ const TOAST_MS = 7000;
 export default function VaultView({ secret }: { secret: string }) {
   const [ws, setWs] = useState<Workspace | null>(null);
   const [storage, setStorage] = useState("redis");
+  const [meta, setMeta] = useState<{ id: string; name: string; kind: string; deleteAt?: string } | null>(null);
+  const [suggestion, setSuggestion] = useState<Suggestion>(null);
   const [online, setOnline] = useState(true);
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null); // what the drawer shows
@@ -47,7 +49,7 @@ export default function VaultView({ secret }: { secret: string }) {
   }, [dismiss]);
 
   // New data in: glow what changed, toast what's new. Never moves the view.
-  const receive = useCallback((data: { ws: Workspace; storage: string }) => {
+  const receive = useCallback((data: { ws: Workspace; storage: string; workspace?: typeof meta; suggestion?: Suggestion }) => {
     const now = fingerprints(data.ws);
     if (seen.current) {
       const prev = seen.current;
@@ -63,6 +65,8 @@ export default function VaultView({ secret }: { secret: string }) {
     seen.current = now;
     setWs(data.ws);
     setStorage(data.storage);
+    setMeta(data.workspace ?? null);
+    setSuggestion(data.suggestion ?? null);
   }, [toast]);
 
   useEffect(() => {
@@ -111,13 +115,14 @@ export default function VaultView({ secret }: { secret: string }) {
   const active = ws.members.filter((m) => m.status === "active");
   // Default to the first real person, not the sample "teammate".
   const viewer = active.find((m) => m.id === viewerPref)?.id ?? (active.find((m) => m.id !== "teammate") ?? active[0])?.id ?? "xander";
-  const p: AreaProps = { ws, send, isFlash, openKey: setOpen };
+  const p: AreaProps = { ws, send, isFlash, openKey: setOpen, suggestion };
 
   return (
     <main className="vault dash">
       <header className="top">
         <div className="brand">
-          Persona <span className="muted">vault</span>
+          Persona
+          {meta && <a className="ws-name" href={`/admin/${safe}`} title="Active workspace: every connector link uses it. Switch on the admin page.">{meta.name}</a>}
           <span className={`live ${online ? "" : "off"}`}>{online ? "Live" : "Reconnecting…"}</span>
         </div>
         <label className="viewer" title="Changes only the You column and the connector link below it">
@@ -178,7 +183,8 @@ export default function VaultView({ secret }: { secret: string }) {
   );
 }
 
-type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean; openKey: (k: string) => void };
+type Suggestion = { key: string; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
+type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean; openKey: (k: string) => void; suggestion?: Suggestion };
 
 // ---------- how it works ----------
 
@@ -316,7 +322,7 @@ function TeamArea({ ws, isFlash, openKey, send }: AreaProps) {
 
 // ---------- Accounts ----------
 
-function AccountsArea({ ws, isFlash, openKey }: AreaProps) {
+function AccountsArea({ ws, isFlash, openKey, send, suggestion }: AreaProps) {
   const axes = effectiveAxes(ws);
   const hasGroups = ws.accounts.some((a) => a.group);
   const [byPref, setBy] = useStored<string>("persona:groupBy", "");
@@ -336,6 +342,16 @@ function AccountsArea({ ws, isFlash, openKey }: AreaProps) {
           <button key={o.id} className={`chip ${o.id === by ? "on" : ""}`} aria-pressed={o.id === by} onClick={() => setBy(o.id)}>{o.name}</button>
         ))}
       </div>
+      {suggestion && (
+        <div className="suggest" role="status">
+          <p><b>Suggested grouping.</b> {suggestion.explanation} {suggestion.groups.map((g) => `${g.label} (${g.accounts.length})`).join(" · ")}. Nothing changes until you confirm.</p>
+          <div className="row">
+            <button className="btn small primary" onClick={() => send({ action: "groups.apply", groups: suggestion.groups })}>Confirm</button>
+            <button className="btn small" onClick={() => openKey("grouping")}>Edit names</button>
+            <button className="btn small" onClick={() => send({ action: "groups.dismiss", key: suggestion.key })}>Reject</button>
+          </div>
+        </div>
+      )}
       <div className="area-body">
         {ws.accounts.length ? buckets.map((b) => (
           <Shelf key={b.label} title={b.label} count={b.accounts.length}>

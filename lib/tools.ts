@@ -5,13 +5,18 @@ import { z } from "zod";
 import { buildContext, canSeeAccount } from "./context";
 import { loadWorkspace, putItem, putAccount, putRun, logError } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
+import { linkAccount } from "./linking";
 import { classifySection, TASK_TYPES } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT } from "./kits";
-import type { Item, Scope, Outcome } from "./types";
+import type { Item, Scope, Outcome, Account } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
 import { learnedRecords } from "./onboard-records";
 import type { Learned } from "./prompts";
+
+// What the user sees when a save can't happen from this app (ChatGPT plans that
+// only allow read tools, or a member set to read-only in the vault).
+export const READ_ONLY = "Saving isn't available in this app. Open the vault to save.";
 
 // Sent to the AI when it connects. ChatGPT may ignore these, so the same rules
 // are also in the tool descriptions and the standing instruction.
@@ -19,13 +24,21 @@ export const SERVER_INSTRUCTIONS =
   "Persona is the user's shared memory: who they are, who their clients are, and what they've learned. " +
   "Call get_context FIRST, before any writing, research or planning task, every time, and pass the client name if there is one. " +
   "When the user corrects you or states a preference, propose one short rule and ask 'Save this for you or for the team?', then call save_lesson. " +
-  "When the user shares their own past work so you can learn how they work, follow the save_onboarding steps.";
+  "When the user shares their own past work so you can learn how they work, follow the save_onboarding steps. " +
+  `If this app won't let you call a save tool, or a save is refused, tell the user exactly: "${READ_ONLY}"`;
 
 const scope = z.enum(["me", "team"]).describe('"me" = only this user. "team" = everyone on the team.');
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
 const notAssigned = (user: string, name: string) =>
   `${user} isn't assigned to ${name}. Ask the account's owner to assign it in the Persona vault (Team → People).`;
+
+// Write tools: refuse politely for read-only members, otherwise run normally.
+async function writing(tool: string, action: string, user: string, fn: () => Promise<string>) {
+  const m = await loadWorkspace().then((ws) => ws.members.find((x) => x.id === user)).catch(() => undefined);
+  if (m?.readOnly) return text(READ_ONLY);
+  return safely(tool, action, fn);
+}
 
 // Every tool runs inside this: on failure the AI gets what failed and what to do,
 // and the error is logged for the health page.
@@ -64,9 +77,26 @@ export function registerTools(server: McpServer, user: string) {
     },
     async ({ task, client, task_type }) =>
       safely("get_context", "load your context", async () => {
-        const r = buildContext(await loadWorkspace(), { user, task, account: client, taskType: task_type });
+        let ws = await loadWorkspace();
+        // Every run links to an account: the client given, one named in the task,
+        // or a new account for a company named in the task.
+        const link = linkAccount(ws, task, client);
+        let created: Account | undefined;
+        const me = ws.members.find((m) => m.id === user);
+        if (link?.isNew && !me?.readOnly) {
+          const slug = resolveAccount(ws, link.name);
+          if (slug && !ws.accounts.some((a) => a.slug === slug)) {
+            created = { slug, name: link.name.replace(/\.+$/, ""), brief: "", signals: {}, owner: user, source: "chat", createdAt: now(), updatedAt: now() };
+            await putAccount(created);
+            ws = { ...ws, accounts: [...ws.accounts, created] };
+          }
+        }
+        const r = buildContext(ws, { user, task, account: link?.name, taskType: task_type });
         await putRun(r.run);
-        return r.markdown;
+        if (!created) return r.markdown;
+        const axes = axesOf(ws);
+        const note = `New account: Persona created "${created.name}" for this run. Before drafting, research ${created.name} and call save_client_brief with a short brief and every signal (${axes.map((a) => a.id).join(", ")}). Mark anything you can't confirm as a guess. diagnose_account shows what's still missing.`;
+        return r.markdown.replace(/^(Run ID: .*)$/m, `$1\n${note}`);
       }),
   );
 
@@ -107,7 +137,7 @@ export function registerTools(server: McpServer, user: string) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ rule, scope: who, client, standing }) =>
-      safely("save_lesson", "save the lesson", async () => {
+      writing("save_lesson", "save the lesson", user, async () => {
         const ws = await loadWorkspace();
         const slug = client?.trim() ? resolveAccount(ws, client) : undefined;
         const name = slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? client!.trim() : undefined;
@@ -146,7 +176,7 @@ export function registerTools(server: McpServer, user: string) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ section, content, scope: who }) =>
-      safely("save_profile", "save that section", async () => {
+      writing("save_profile", "save that section", user, async () => {
         const ws = await loadWorkspace();
         const name = normalizeSection(section);
         const existing = ws.items.find(
@@ -183,7 +213,7 @@ export function registerTools(server: McpServer, user: string) {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ client, content, signals, group }) =>
-      safely("save_client_brief", "save the brief", async () => {
+      writing("save_client_brief", "save the brief", user, async () => {
         const ws = await loadWorkspace();
         const slug = resolveAccount(ws, client);
         if (!slug) throw new Error("the client name is empty");
@@ -223,7 +253,7 @@ export function registerTools(server: McpServer, user: string) {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     async ({ title, content, client, pattern_notes, why_it_worked, run_id }) =>
-      safely("save_example", "save the example", async () => {
+      writing("save_example", "save the example", user, async () => {
         const ws = await loadWorkspace();
         const slug = client?.trim() ? resolveAccount(ws, client) : undefined;
         const acct = slug ? ws.accounts.find((a) => a.slug === slug) : undefined;
@@ -258,7 +288,7 @@ export function registerTools(server: McpServer, user: string) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ run_id, outcome, note }) =>
-      safely("record_outcome", "record the outcome", async () => {
+      writing("record_outcome", "record the outcome", user, async () => {
         const ws = await loadWorkspace();
         const run = ws.runs.find((r) => r.id === run_id.trim());
         if (!run) throw new Error(`no run with ID "${run_id}". Use the run ID from the top of the get_context result`);
@@ -307,7 +337,7 @@ export function registerTools(server: McpServer, user: string) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (input) =>
-      safely("save_onboarding", "save what you learned", async () => {
+      writing("save_onboarding", "save what you learned", user, async () => {
         const ws = await loadWorkspace();
         const learned = toLearned(ws, input);
         const { items, accounts } = learnedRecords(ws, learned, user, input.corrections ?? []);

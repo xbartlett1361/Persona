@@ -7,6 +7,7 @@ Next.js on Vercel, Upstash Redis for storage, an MCP server with eight tools, a 
 ```
 app/
   page.tsx                          Home: health check (secret, database, MCP self-test, keys, last 5 errors)
+  admin/[secret]/                   Workspaces: yours + one per prospect; make active, clone, reset, delete
   vault/[secret]/                   The vault dashboard: You · Team (tabs) · Accounts (group by), Runs, side drawer
   start/[secret]/                   Onboarding: free in-chat path (connect + paste a prompt); optional paid upload path
   api/[secret]/[user]/mcp/          The MCP endpoint Claude/ChatGPT connect to
@@ -15,10 +16,15 @@ app/
   api/[secret]/context/             Read-only context for other tools
   api/[secret]/email-in/            Lessons by email (Postmark inbound)
   api/[secret]/slack/               Placeholder (Slack app not built)
+  api/[secret]/admin/               Admin page's server side
+  api/cron/purge/                   Daily: deletes prospect workspaces past their auto-delete date
   api/[secret]/google/start, api/google/callback   Optional Gmail/Drive import
 lib/
   types.ts        The data model: items (scope me / team / account), accounts, members, runs
   repo.ts, kv.ts  Storage (one Redis hash per collection, so simultaneous saves don't collide)
+  scope.ts        Which workspace a request reads and writes (the active one)
+  workspaces.ts   Create / clone / reset / delete workspaces, auto-delete
+  linking.ts      Every run links to an account: the client given, one named in the task, or a new one
   migrate.ts      One-time upgrade from the old single-document vault (the old copy is kept)
   context.ts      get_context: what the AI may see, routing, two-layer examples, the run record
   routing.ts      Task types → which skills and systems load
@@ -89,7 +95,7 @@ Notes: the Free plan allows one custom connector. On a Team/Enterprise plan, an 
    - Authentication: **No authentication**. Tick **I trust this application** → **Create**.
 3. In a new chat: **+** → **More** → **Developer mode** → turn on **Persona**.
 
-**Read-only caveat:** some ChatGPT plans (reportedly Plus/Pro) only allow read actions from custom connectors, and ChatGPT may ask you to confirm any write. That's fine: demo step 5 only calls `get_context`, which is marked read-only. If the save tools don't appear in ChatGPT, that's why.
+**Read-only caveat:** some ChatGPT plans only allow read actions from custom connectors, and ChatGPT may ask you to confirm any write. That's fine: the new-hire step only needs `get_context`, which is marked read-only. If ChatGPT refuses a save, it's told to say exactly: *"Saving isn't available in this app. Open the vault to save."* To force that behaviour (so the demo never depends on ChatGPT's plan), open the vault → **Team → People** → edit **teammate** → tick **Read-only from chat**. Persona then answers every save from that link with the same sentence.
 
 ---
 
@@ -129,10 +135,22 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 
 ---
 
-## 4. Pre-call checklist (about 10 minutes)
+## 4. Workspaces (one per prospect)
+
+Open `https://YOUR-PROJECT.vercel.app/admin/YOUR_SECRET` (or click the workspace name at the top of the vault).
+
+- **My workspace** is your real data. It never auto-deletes and can't be deleted here.
+- **New workspace** → name it after the prospect → *Start from*: the starter kit, or **My playbook** (your team voice, skills, systems, prompts and grouping axes; never your clients, examples, lessons or runs) → **Create**. Prospect workspaces auto-delete after 14 days (change it per workspace, 0 = never).
+- **Make active** before the call. Every connector link (xander, teammate, anyone you invited) and the vault now read and write that workspace. Nobody re-adds a connector.
+- **Save as demo start** / **Reset to demo start** work per workspace (the vault's Demo menu acts on the active one).
+- **Delete permanently** removes every item, account, run, note and uploaded file text, then says *"Deleted, nothing kept."* If it was active, the links fall back to My workspace.
+- Auto-delete runs daily (Vercel cron, `vercel.json`) and whenever the admin page opens. Optional: add `CRON_SECRET` in Vercel → Settings → Environment Variables so only Vercel can call the cron.
+
+## 5. Pre-call checklist (about 10 minutes)
 
 Have the vault open in a browser tab next to the chat.
 
+0. **Workspace:** admin page → create the prospect's workspace (or pick it) → **Make active**. The vault's top bar shows its name.
 1. **Reset:** vault → **Demo** → **Reset demo**. Set the vault up how you want prospects to see it, then **Demo → Save as demo start** once. **Demo → Show sample data to the AI** if you want the SAMPLE data visible to the AI.
 2. **Routing.** In Claude: *"Write a cold email to a gym owner."* → the first line says `Persona loaded N items`, and the second names the task type. The email skill and outbound system are in; the proposal skill isn't.
 3. **Unknown client.** *"Draft a proposal for Client A."* → no brief, so Claude researches and calls `save_client_brief` with signals. A toast says **New account** and the tile **glows green within ~2 seconds**. Nothing on screen switches by itself.
@@ -147,7 +165,7 @@ If something breaks: refresh the vault. Tool errors start with `Persona couldn't
 
 ---
 
-## 5. Onboarding page (/start): free by default
+## 6. Onboarding page (/start): free by default
 
 `https://YOUR-PROJECT.vercel.app/start/YOUR_SECRET?user=xander` walks someone through onboarding **inside the AI chat they already use** (Claude, ChatGPT, or any assistant that supports MCP connectors), so it costs nothing beyond the plan they already have:
 
@@ -177,7 +195,7 @@ Read-only: the last 40 sent emails and your 15 most recently edited Google Docs.
 
 ---
 
-## 6. Members, exports and lessons from outside chat
+## 7. Members, exports and lessons from outside chat
 
 **Members** (vault → Team → People). xander and teammate see every account, as before. **Invite a member** gives a name, role, optional work email and the accounts they may see. They get the team playbook plus only those accounts (and any account they create themselves). The invite screen gives you their connector URL and onboarding link. **Offboard** switches their connector off and downloads their export (personal sections, lessons and examples they saved, their runs). Their team contributions stay. **Reactivate** undoes it.
 
@@ -223,4 +241,8 @@ Any other service that POSTs JSON with `from`, `subject` and `text` to the same 
 - **Model:** the optional upload path uses `claude-opus-5-5` with structured outputs and Anthropic's server-side fallback (if a safety check declines, the API retries on its recommended fallback model).
 - **Email-in uses Postmark,** not Resend (see section 6).
 - **Assignment:** members marked "all accounts" (xander, teammate, anyone migrated) see everything; new members see their assigned accounts plus ones they create. Pattern notes from other accounts still reach them, with names removed.
+- **Workspaces:** your existing data *is* "My workspace" (same storage keys, nothing migrated). Other workspaces live under their own key prefix, so deleting one is a prefix delete and leaves nothing behind. The active workspace is one setting; each request is pinned to the workspace that was active when it arrived.
+- **Runs always link to an account:** the client the AI passes, else an existing account named in the task (fuzzy: "Acme" finds "Acme Robotics"; two possible matches = no guess), else a new account for a company named in the task. A new account starts empty and the AI is told to research it and save its signals; `diagnose_account` shows what's still missing.
+- **Groupings are suggested, never applied:** with 3+ accounts the vault shows a suggested grouping under Accounts. Confirm, edit names or reject; a rejected suggestion doesn't come back unless the accounts change.
+- **ChatGPT read-only:** ChatGPT decides on its side whether a connector may write, so Persona can't change that. It tells the AI the exact sentence to say, and the optional per-person **Read-only from chat** switch makes Persona itself refuse saves from that link with the same sentence.
 - **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.

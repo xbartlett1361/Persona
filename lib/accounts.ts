@@ -134,6 +134,25 @@ export function proposeGroupings(ws: Workspace): GroupingProposal | null {
   };
 }
 
+// With 3+ accounts, Persona proposes groupings on its own and shows them as a
+// pending suggestion. Nothing regroups until someone confirms it. A rejected
+// suggestion doesn't come back unless the proposal changes.
+export const SUGGEST_AT = 3;
+export function suggestionKey(p: NonNullable<GroupingProposal>): string {
+  return JSON.stringify(p.groups.map((g) => [g.label, [...g.accounts].sort()]).sort());
+}
+export function groupSuggestion(ws: Workspace): (NonNullable<GroupingProposal> & { key: string }) | null {
+  const visible = ws.accounts.filter((a) => !a.sample || ws.config.demoMode);
+  if (visible.length < SUGGEST_AT) return null;
+  const p = proposeGroupings(ws);
+  if (!p || !p.groups.length || p.groups.every((g) => g.accounts.length < 2)) return null;
+  const already = p.groups.every((g) => g.accounts.every((slug) => ws.accounts.find((a) => a.slug === slug)?.group === g.label));
+  if (already) return null;
+  const key = suggestionKey(p);
+  if (ws.config.dismissedGroupings?.includes(key)) return null;
+  return { ...p, key };
+}
+
 export function outcomesByAccount(runs: Run[]): Map<string, string[]> {
   const m = new Map<string, string[]>();
   for (const r of runs) if (r.account && r.outcome) m.set(r.account, [...(m.get(r.account) ?? []), r.outcome]);

@@ -14,6 +14,7 @@ export interface KV {
   lpush(key: string, value: unknown, keep: number): Promise<void>; // push and keep the newest `keep`
   lrange<T>(key: string, count: number): Promise<T[]>;
   ping(): Promise<boolean>;
+  keys(prefix: string): Promise<string[]>; // every key starting with prefix
 }
 
 class RedisKV implements KV {
@@ -48,6 +49,16 @@ class RedisKV implements KV {
   }
   async ping() {
     return (await this.r.ping()) === "PONG";
+  }
+  async keys(prefix: string) {
+    const out: string[] = [];
+    let cursor: string | number = 0;
+    do {
+      const [next, batch]: [string | number, string[]] = await this.r.scan(cursor, { match: `${prefix.replace(/[*?[\]]/g, "\\$&")}*`, count: 500 });
+      out.push(...batch);
+      cursor = next;
+    } while (String(cursor) !== "0");
+    return out;
   }
 }
 
@@ -99,6 +110,10 @@ export class MemoryKV implements KV {
   }
   async ping() {
     return true;
+  }
+  async keys(prefix: string) {
+    await this.tick();
+    return [...this.data.keys()].filter((k) => k.startsWith(prefix));
   }
 }
 
