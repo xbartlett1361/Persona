@@ -1,30 +1,29 @@
 "use client";
-// The live vault screen. Checks for changes every 2 seconds, and anything new or
-// changed glows for a few seconds so the audience sees the AI's saves land.
+// The live vault: You · Team · Accounts. Checks for changes every 2 seconds;
+// anything new or changed glows for a few seconds.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Workspace, Item as WItem } from "@/lib/types";
-
-type Kind = "item" | "account";
-type Ref = { id?: string; slug?: string };
-type Field = { name: string; label: string; value: string; multiline?: boolean; options?: string[] };
-type Badge = { text: string; tone: "team" | "me" | "client" | "sample" };
-type Item = { key: string; kind: Kind; ref: Ref; title: string; body: string; badges?: Badge[]; meta?: string; fields: Field[] };
+import type { Workspace, Item, Account, Axis } from "@/lib/types";
+import { Card, type CardData, type Badge } from "./Card";
+import { DEFAULT_KIT, KITS } from "@/lib/kits";
 
 const POLL_MS = 2000;
 const FLASH_MS = 4000;
 
-export default function VaultView({ secret, defaultUsers }: { secret: string; defaultUsers: string[] }) {
-  const [vault, setVault] = useState<Workspace | null>(null);
-  const [storage, setStorage] = useState<string>("redis");
+export type Send = (body: object) => Promise<Record<string, unknown> | null>;
+type Proposal = { axes: string[]; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
+
+export default function VaultView({ secret }: { secret: string }) {
+  const [ws, setWs] = useState<Workspace | null>(null);
+  const [storage, setStorage] = useState("redis");
   const [online, setOnline] = useState(true);
   const [flash, setFlash] = useState<Set<string>>(new Set());
-  const seen = useRef<Map<string, string> | null>(null); // item key -> fingerprint, to spot changes
-  const safe = encodeURIComponent(secret); // safe to put in a URL
+  const seen = useRef<Map<string, string> | null>(null);
+  const safe = encodeURIComponent(secret);
   const api = `/api/${safe}/vault`;
 
-  // Whenever new data arrives, find items that are new or changed and make them glow.
+  // New data in: find what's new or changed and make it glow.
   const receive = useCallback((data: { ws: Workspace; storage: string }) => {
-    const now = new Map(allItems(data.ws, defaultUsers).map((i) => [i.key, fingerprint(i)]));
+    const now = fingerprints(data.ws);
     if (seen.current) {
       const changed = [...now].filter(([k, f]) => seen.current!.get(k) !== f).map(([k]) => k);
       if (changed.length) {
@@ -33,11 +32,10 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
       }
     }
     seen.current = now;
-    setVault(data.ws);
+    setWs(data.ws);
     setStorage(data.storage);
-  }, [defaultUsers]);
+  }, []);
 
-  // Poll every 2 seconds.
   useEffect(() => {
     let busy = false;
     const tick = async () => {
@@ -59,211 +57,298 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
     return () => clearInterval(t);
   }, [api, receive]);
 
-  const send = async (body: object) => {
+  const send: Send = async (body) => {
     const r = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await r.json();
-    if (r.ok) receive(data);
-    else alert(data.error ?? "Something went wrong. Check the Persona home page for the error.");
+    if (!r.ok) {
+      alert(data.error ?? "Something went wrong. The Persona home page lists recent errors.");
+      return null;
+    }
+    receive(data);
+    return data;
   };
 
-  if (!vault) return <main className="vault"><p className="muted">Loading vault…</p></main>;
-
-  const cols = columns(vault, defaultUsers);
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  if (!ws) return <main className="vault"><p className="muted">Loading vault…</p></main>;
+  const isFlash = (k: string) => flash.has(k);
 
   return (
     <main className="vault">
       <header className="top">
         <div className="brand">
-          <span className="logo">◆</span> Persona <span className="muted">vault</span>
+          Persona <span className="muted">vault</span>
           <span className={`live ${online ? "" : "off"}`}>{online ? "Live" : "Reconnecting…"}</span>
         </div>
         <div className="actions">
           <label className="btn toggle" title="Sample data only reaches the AI in demo mode">
-            <input type="checkbox" checked={vault.config.demoMode} onChange={(e) => send({ action: "demoMode", on: e.target.checked })} /> Demo mode
+            <input type="checkbox" checked={ws.config.demoMode} onChange={(e) => send({ action: "demoMode", on: e.target.checked })} /> Demo mode
           </label>
           <a className="btn" href={`${api}?download=1`}>Export JSON</a>
-          <button className="btn" onClick={() => confirm("Save everything on screen now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>
-            Save as demo start
-          </button>
-          <button className="btn danger" onClick={() => confirm("Reset the vault to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>
-            Reset demo
-          </button>
-          <button className="btn danger" onClick={() => confirm("Clear ALL data? The vault will be completely empty. (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>
-            Clear all
-          </button>
+          <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save as demo start</button>
+          <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
+          <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
         </div>
       </header>
 
-      {storage !== "redis" && (
-        <div className="warn">No database connected. Saves are only in memory and the page may not update. Add Upstash Redis in Vercel → Storage, then redeploy.</div>
-      )}
+      {storage !== "redis" && <div className="warn">No database connected. Saves are only in memory. Add Upstash Redis in Vercel → Storage, then redeploy.</div>}
 
-      <details className="urls">
-        <summary>Connector URLs</summary>
-        {defaultUsers.map((u) => (
-          <code key={u}>{origin}/api/{safe}/{u}/mcp</code>
-        ))}
-      </details>
-
-      <div className="grid">
-        <Column title="Me">
-          {cols.me.map(({ user, items }) => (
-            <div key={user} className="group">
-              <div className="group-title">{user}</div>
-              {items.length ? items.map((i) => <Card key={i.key} item={i} flash={flash.has(i.key)} send={send} />) : <Empty />}
-            </div>
-          ))}
-        </Column>
-        <Column title="Team">{list(cols.team, flash, send)}</Column>
-        <Column title="Clients">{list(cols.clients, flash, send)}</Column>
-        <Column title="Lessons" count={cols.lessons.length}>{list(cols.lessons, flash, send)}</Column>
-        <Column title="Examples" count={cols.examples.length}>{list(cols.examples, flash, send)}</Column>
+      <div className="frame">
+        <YouArea ws={ws} send={send} isFlash={isFlash} secret={safe} />
+        <TeamArea ws={ws} send={send} isFlash={isFlash} />
+        <AccountsArea ws={ws} send={send} isFlash={isFlash} />
       </div>
     </main>
   );
 }
 
-// ---------- layout pieces ----------
+type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean };
 
-function Column({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
+// ---------- You ----------
+
+function YouArea({ ws, send, isFlash, secret }: AreaProps & { secret: string }) {
+  const members = ws.members.length ? ws.members.map((m) => m.id) : ["xander"];
+  const [who, setWho] = useState(members[0]);
+  const mine = ws.items.filter((i) => i.scope === "me" && i.owner === who);
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
   return (
-    <section className="col">
-      <h2>{title}{count ? <span className="count">{count}</span> : null}</h2>
-      {children}
+    <section className="area">
+      <h2>You</h2>
+      <div className="chips">
+        {members.map((m) => <button key={m} className={`chip ${m === who ? "on" : ""}`} onClick={() => setWho(m)}>{m}</button>)}
+      </div>
+      <p className="hint">Connector URL: <code>{origin}/api/{secret}/{who}/mcp</code></p>
+      <Sub title="Voice and how I work" cards={mine.filter((i) => i.type === "profile_section" || i.type === "skill").map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
+      <Sub title="Personal lessons" cards={mine.filter((i) => i.type === "lesson").reverse().map((i) => lessonCard(ws, i, send))} isFlash={isFlash} />
+      <Sub title="My go-to prompts" cards={mine.filter((i) => i.type === "prompt").map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
     </section>
   );
 }
 
-const Empty = () => <p className="empty">Nothing saved yet</p>;
+// ---------- Team ----------
 
-function list(items: Item[], flash: Set<string>, send: (b: object) => void) {
-  return items.length ? items.map((i) => <Card key={i.key} item={i} flash={flash.has(i.key)} send={send} />) : <Empty />;
-}
-
-// One item, with inline edit and delete.
-function Card({ item, flash, send }: { item: Item; flash: boolean; send: (b: object) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<Record<string, string>>({});
-
-  const startEdit = () => {
-    setDraft(Object.fromEntries(item.fields.map((f) => [f.name, f.value])));
-    setEditing(true);
-  };
-  const save = async () => {
-    await send(item.kind === "item"
-      ? { action: "item.update", id: item.ref.id, patch: draft }
-      : { action: "account.update", slug: item.ref.slug, patch: draft });
-    setEditing(false);
-  };
-  const del = () => confirm(`Delete "${item.title}"?`) && send(item.kind === "item" ? { action: "item.delete", id: item.ref.id } : { action: "account.delete", slug: item.ref.slug });
-
+function TeamArea({ ws, send, isFlash }: AreaProps) {
+  const team = ws.items.filter((i) => i.scope === "team");
+  const playbook = team.filter((i) => ["profile_section", "skill", "system"].includes(i.type));
+  const lessons = ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse();
+  const examples = ws.items.filter((i) => i.type === "example").reverse();
   return (
-    <article className={`card ${flash ? "flash" : ""}`}>
-      <div className="card-head">
-        <span className="card-title">{item.title}</span>
-        {!editing && (
-          <span className="tools">
-            <button onClick={startEdit} title="Edit">Edit</button>
-            <button onClick={del} title="Delete">✕</button>
-          </span>
-        )}
+    <section className="area">
+      <h2>Team</h2>
+      <div className="row">
+        <span className="hint">Starter kit: {KITS.find((k) => k.id === ws.config.kit)?.name ?? (ws.config.kit === "none" ? "none" : "not applied")}</span>
+        {KITS.map((k) => (
+          <button key={k.id} className="btn" onClick={() => confirm(`Add the "${k.name}" kit? Sections you already have are kept; only missing ones are added.`) && send({ action: "kit.apply", kit: k.id })}>
+            Add {k.name} kit
+          </button>
+        ))}
       </div>
-      {item.badges?.length ? (
-        <div className="badges">{item.badges.map((b) => <span key={b.text} className={`badge ${b.tone}`}>{b.text}</span>)}</div>
-      ) : null}
-
-      {editing ? (
-        <div className="edit">
-          {item.fields.map((f) => (
-            <label key={f.name}>
-              <span>{f.label}</span>
-              {f.options ? (
-                <select value={draft[f.name]} onChange={(e) => setDraft({ ...draft, [f.name]: e.target.value })}>
-                  {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
-                </select>
-              ) : f.multiline ? (
-                <textarea rows={6} value={draft[f.name]} onChange={(e) => setDraft({ ...draft, [f.name]: e.target.value })} />
-              ) : (
-                <input value={draft[f.name]} onChange={(e) => setDraft({ ...draft, [f.name]: e.target.value })} />
-              )}
-            </label>
-          ))}
-          <div className="edit-actions">
-            <button className="btn primary" onClick={save}>Save</button>
-            <button className="btn" onClick={() => setEditing(false)}>Cancel</button>
-          </div>
-        </div>
-      ) : (
-        <p className="body">{item.body}</p>
-      )}
-      {item.meta && <div className="meta">{item.meta}</div>}
-    </article>
+      <Sub title="Playbook" cards={playbook.map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
+      <Sub title="Team lessons" cards={lessons.map((i) => lessonCard(ws, i, send))} isFlash={isFlash} />
+      <Sub title="Best examples" cards={examples.map((i) => exampleCard(ws, i, send))} isFlash={isFlash} />
+      <Sub title="Go-to prompts" cards={team.filter((i) => i.type === "prompt").map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
+    </section>
   );
 }
 
-// ---------- turning the vault into cards ----------
+// ---------- Accounts ----------
 
-function columns(ws: Workspace, defaultUsers: string[]) {
-  const acct = (slug?: string) => (slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? slug : undefined);
-  const sample = (x: { sample?: boolean }): Badge[] => (x.sample ? [{ text: "SAMPLE", tone: "sample" }] : []);
-  const users = [...new Set([...defaultUsers, ...ws.members.map((m) => m.id)])];
-  const section = (i: WItem): Item => ({
-    key: `item:${i.id}`, kind: "item", ref: { id: i.id }, title: i.title, body: i.body, badges: sample(i),
-    fields: [{ name: "body", label: i.title, value: i.body, multiline: true }],
-  });
+function AccountsArea({ ws, send, isFlash }: AreaProps) {
+  const axes = effectiveAxes(ws);
+  const [proposal, setProposal] = useState<Proposal | undefined>(undefined);
+  const [editAxes, setEditAxes] = useState(false);
+  const groups = [...new Set(ws.accounts.map((a) => a.group).filter(Boolean))] as string[];
 
-  const me = users.map((user) => ({
-    user,
-    items: ws.items.filter((i) => i.scope === "me" && i.owner === user && i.type !== "lesson" && i.type !== "example").map(section),
-  }));
-  const team = ws.items.filter((i) => i.scope === "team" && i.type !== "lesson" && i.type !== "example").map(section);
+  const propose = async () => {
+    const r = await send({ action: "groups.propose" });
+    setProposal((r?.proposal as Proposal) ?? null);
+  };
 
-  const clients = ws.accounts.map((a): Item => ({
-    key: `account:${a.slug}`, kind: "account", ref: { slug: a.slug }, title: a.name, body: a.brief || "(no brief yet)", badges: sample(a),
+  return (
+    <section className="area">
+      <h2>Accounts</h2>
+      <div className="panel">
+        <div className="panel-head">
+          <b>Grouped by</b>
+          <button className="link" onClick={() => setEditAxes(!editAxes)}>{editAxes ? "Done" : "Edit axes"}</button>
+        </div>
+        {editAxes ? <AxesEditor axes={axes} send={send} /> : <div className="chips">{axes.map((a) => <span key={a.id} className="chip static">{a.name}</span>)}</div>}
+        {groups.length > 0 && (
+          <div className="chips">
+            {groups.map((g) => (
+              <button key={g} className="chip" title="Rename group" onClick={() => { const to = prompt(`Rename group "${g}" to:`, g); if (to && to !== g) send({ action: "group.rename", from: g, to }); }}>{g} ✎</button>
+            ))}
+          </div>
+        )}
+        <button className="btn" onClick={propose}>Propose groupings</button>
+        {proposal === null && <p className="hint">Not enough signals yet. Add signals to at least two accounts (or ask Claude to diagnose them).</p>}
+        {proposal && <ProposalPanel p={proposal} ws={ws} send={send} done={() => setProposal(undefined)} />}
+      </div>
+      {ws.accounts.length ? ws.accounts.map((a) => <AccountCard key={a.slug} ws={ws} a={a} axes={axes} send={send} isFlash={isFlash} />) : <p className="empty">No accounts yet</p>}
+    </section>
+  );
+}
+
+function AccountCard({ ws, a, axes, send, isFlash }: AreaProps & { a: Account; axes: Axis[] }) {
+  const lessons = ws.items.filter((i) => i.type === "lesson" && (i.scope === `account:${a.slug}` || i.account === a.slug));
+  const c: CardData = {
+    key: `account:${a.slug}`,
+    title: a.name,
+    body: a.brief || "(no brief yet)",
+    badges: [
+      ...(a.group ? [{ text: a.group, tone: "type" as const }] : []),
+      ...axes.filter((x) => a.signals?.[x.id]).map((x) => ({ text: `${x.name}: ${a.signals[x.id]}`, tone: "client" as const })),
+      ...(a.sample ? [{ text: "SAMPLE", tone: "sample" as const }] : []),
+    ],
+    meta: lessons.length ? `${lessons.length} account lesson${lessons.length > 1 ? "s" : ""}` : undefined,
     fields: [
       { name: "name", label: "Name", value: a.name },
+      { name: "group", label: "Group", value: a.group ?? "" },
+      ...axes.map((x) => ({ name: `signal:${x.id}`, label: `${x.name}${x.hint ? ` (${x.hint})` : ""}`, value: a.signals?.[x.id] ?? "" })),
       { name: "brief", label: "Brief", value: a.brief, multiline: true },
     ],
-  }));
+    onSave: async (d) => {
+      const signals = { ...a.signals };
+      for (const [k, v] of Object.entries(d)) if (k.startsWith("signal:")) signals[k.slice(7)] = v.trim();
+      await send({ action: "account.update", slug: a.slug, patch: { name: d.name, group: d.group.trim() || undefined, brief: d.brief, signals } });
+    },
+    onDelete: () => send({ action: "account.delete", slug: a.slug }).then(() => undefined),
+  };
+  return <Card c={c} flash={isFlash(c.key)} />;
+}
 
-  const lessons = ws.items.filter((i) => i.type === "lesson").reverse().map((l): Item => {
-    const forAccount = l.scope.startsWith("account:") ? l.scope.slice(8) : l.account;
-    return {
-      key: `item:${l.id}`, kind: "item", ref: { id: l.id }, title: l.title, body: "",
-      badges: [
-        l.scope === "me" ? { text: `Only ${l.owner}`, tone: "me" } : { text: "Team", tone: "team" },
-        ...(forAccount ? [{ text: acct(forAccount)!, tone: "client" as const }] : []),
-        ...(l.status !== "active" ? [{ text: l.status.toUpperCase(), tone: "sample" as const }] : []),
-        ...sample(l),
-      ],
-      meta: `saved by ${l.owner} · ${ago(l.createdAt)}`,
-      fields: [{ name: "title", label: "Rule", value: l.title, multiline: true }],
-    };
-  });
+function AxesEditor({ axes, send }: { axes: Axis[]; send: Send }) {
+  const [list, setList] = useState(axes.map((a) => ({ ...a })));
+  return (
+    <div className="edit">
+      {list.map((a, i) => (
+        <div key={i} className="row">
+          <input value={a.name} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} aria-label="Axis name" />
+          <button className="btn" onClick={() => setList(list.filter((_, j) => j !== i))}>Remove</button>
+        </div>
+      ))}
+      <div className="row">
+        <button className="btn" onClick={() => setList([...list, { id: `axis_${Date.now().toString(36)}`, name: "" }])}>Add axis</button>
+        <button className="btn primary" onClick={() => send({ action: "axes.set", axes: list })}>Save axes</button>
+      </div>
+      <p className="hint">e.g. &quot;Practice area&quot; or &quot;Firm size&quot; for a company selling to law firms. Renaming keeps existing values.</p>
+    </div>
+  );
+}
 
-  const examples = ws.items.filter((i) => i.type === "example").reverse().map((e): Item => ({
-    key: `item:${e.id}`, kind: "item", ref: { id: e.id }, title: e.title, body: e.body,
-    badges: [...(e.account ? [{ text: acct(e.account)!, tone: "client" as const }] : []), ...sample(e)],
+function ProposalPanel({ p, ws, send, done }: { p: NonNullable<Proposal>; ws: Workspace; send: Send; done: () => void }) {
+  const [labels, setLabels] = useState(p.groups.map((g) => g.label));
+  const name = (slug: string) => ws.accounts.find((a) => a.slug === slug)?.name ?? slug;
+  return (
+    <div className="proposal">
+      <p><b>Suggested:</b> {p.explanation}</p>
+      {p.groups.map((g, i) => (
+        <div key={g.label} className="prop-group">
+          <input value={labels[i]} onChange={(e) => setLabels(labels.map((l, j) => (j === i ? e.target.value : l)))} aria-label="Group name" />
+          <span className="hint">{g.accounts.map(name).join(", ")}</span>
+        </div>
+      ))}
+      <div className="row">
+        <button className="btn primary" onClick={async () => { await send({ action: "groups.apply", groups: p.groups.map((g, i) => ({ label: labels[i], accounts: g.accounts })) }); done(); }}>Confirm</button>
+        <button className="btn" onClick={done}>Reject</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------- cards ----------
+
+export function Sub({ title, cards, isFlash }: { title: string; cards: CardData[]; isFlash: (k: string) => boolean }) {
+  return (
+    <div className="sub">
+      <h3>{title}{cards.length ? <span className="count">{cards.length}</span> : null}</h3>
+      {cards.length ? cards.map((c) => <Card key={c.key} c={c} flash={isFlash(c.key)} />) : <p className="empty">Nothing saved yet</p>}
+    </div>
+  );
+}
+
+const accountName = (ws: Workspace, slug?: string) => (slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? slug : undefined);
+const sampleBadge = (x: { sample?: boolean }): Badge[] => (x.sample ? [{ text: "SAMPLE", tone: "sample" }] : []);
+
+function itemCard(ws: Workspace, i: Item, send: Send): CardData {
+  return {
+    key: `item:${i.id}`,
+    title: i.title,
+    body: i.body,
+    badges: [
+      { text: i.type === "profile_section" ? (i.always ? "always" : "section") : i.type, tone: "type" },
+      ...(i.tasks?.length ? [{ text: i.tasks.join(", ").replace(/_/g, " "), tone: "client" as const }] : []),
+      ...(i.source === "starter-kit" ? [{ text: "starter kit", tone: "client" as const }] : []),
+      ...sampleBadge(i),
+    ],
+    fields: [
+      { name: "title", label: "Name", value: i.title },
+      ...(i.type === "skill" || i.type === "system" || i.type === "prompt" ? [{ name: "tasks", label: "Task types (comma separated, empty = always)", value: (i.tasks ?? []).join(", ") }] : []),
+      { name: "body", label: "Content", value: i.body, multiline: true },
+    ],
+    onSave: async (d) => {
+      const patch: Partial<Item> = { title: d.title, body: d.body };
+      if ("tasks" in d) patch.tasks = d.tasks.split(",").map((t) => t.trim().toLowerCase().replace(/\s+/g, "_")).filter(Boolean);
+      await send({ action: "item.update", id: i.id, patch });
+    },
+    onDelete: () => send({ action: "item.delete", id: i.id }).then(() => undefined),
+  };
+}
+
+export function lessonCard(ws: Workspace, l: Item, send: Send): CardData {
+  const forAccount = l.scope.startsWith("account:") ? l.scope.slice(8) : l.account;
+  return {
+    key: `item:${l.id}`,
+    title: l.title,
+    badges: [
+      l.scope === "me" ? { text: `Only ${l.owner}`, tone: "me" } : { text: "Team", tone: "team" },
+      ...(forAccount ? [{ text: accountName(ws, forAccount)!, tone: "client" as const }] : []),
+      ...(l.status !== "active" ? [{ text: l.status, tone: "warm" as const }] : []),
+      ...sampleBadge(l),
+    ],
+    meta: `saved by ${l.owner} · ${ago(l.createdAt)}`,
+    fields: [
+      { name: "title", label: "Rule", value: l.title, multiline: true },
+      { name: "status", label: "Status", value: l.status, options: ["active", "trial", "retired"] },
+    ],
+    onSave: async (d) => { await send({ action: "item.update", id: l.id, patch: { title: d.title, status: d.status } }); },
+    onDelete: () => send({ action: "item.delete", id: l.id }).then(() => undefined),
+  };
+}
+
+function exampleCard(ws: Workspace, e: Item, send: Send): CardData {
+  return {
+    key: `item:${e.id}`,
+    title: e.title,
+    body: e.body,
+    badges: [...(e.account ? [{ text: accountName(ws, e.account)!, tone: "client" as const }] : []), ...(e.group ? [{ text: e.group, tone: "type" as const }] : []), ...sampleBadge(e)],
     meta: `saved by ${e.owner} · ${ago(e.createdAt)}`,
     fields: [
       { name: "title", label: "Title", value: e.title },
-      { name: "body", label: "Content", value: e.body, multiline: true },
+      { name: "body", label: "Client content (only loads for this client)", value: e.body, multiline: true },
+      { name: "patternNotes", label: "Pattern notes (structure, angle, why it fit; loads for similar accounts; never name the client)", value: e.patternNotes ?? "", multiline: true },
+      { name: "why", label: "Why it worked", value: e.why ?? "", multiline: true },
     ],
-  }));
-
-  return { me, team, clients, lessons, examples };
+    onSave: async (d) => { await send({ action: "item.update", id: e.id, patch: d }); },
+    onDelete: () => send({ action: "item.delete", id: e.id }).then(() => undefined),
+  };
 }
 
-function allItems(ws: Workspace, defaultUsers: string[]): Item[] {
-  const c = columns(ws, defaultUsers);
-  return [...c.me.flatMap((g) => g.items), ...c.team, ...c.clients, ...c.lessons, ...c.examples];
+// ---------- helpers ----------
+
+function effectiveAxes(ws: Workspace): Axis[] {
+  // Same rule as axesOf in lib/accounts (kept here so no server code reaches the browser).
+  return ws.config.axes.length ? ws.config.axes : ws.config.kit === "none" ? [] : DEFAULT_KIT.axes;
 }
 
-// What counts as "changed": any field or badge differs.
-const fingerprint = (i: Item) => JSON.stringify([i.fields.map((f) => f.value), i.badges]);
+// A fingerprint per visible thing; when it changes, the card glows.
+function fingerprints(ws: Workspace): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const i of ws.items) m.set(`item:${i.id}`, JSON.stringify([i.title, i.body, i.status, i.scope, i.tasks, i.patternNotes]));
+  for (const a of ws.accounts) m.set(`account:${a.slug}`, JSON.stringify([a.name, a.brief, a.group, a.signals]));
+  for (const r of ws.runs) m.set(`run:${r.id}`, JSON.stringify([r.outcome, r.outcomeNote]));
+  return m;
+}
 
-function ago(iso: string) {
+export function ago(iso: string) {
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.round(s / 60)}m ago`;

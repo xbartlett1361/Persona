@@ -35,15 +35,16 @@ test("every seeded account is stored under clientSlug(name)", () => {
   for (const a of demoWs().accounts) assert.equal(a.slug, clientSlug(a.name));
 });
 
-test("always includes ALL team and personal sections, whatever the task", () => {
+// (Replaces the earlier "always send every skill" rule: skills are now routed by task type.)
+test("personal sections and always-sections load for every task; skills are routed", () => {
   const ws = demoWs();
   ws.items.push(
     item({ id: "p1", type: "profile_section", scope: "me", title: "voice", body: "punchy", always: true }),
     item({ id: "p2", type: "profile_section", scope: "me", title: "pdf format", body: "A4, serif", always: true }),
   );
   const out = ctx(ws, "xander", "Draft a short intro email", "Brightwater Outdoors");
-  for (const i of ws.items.filter((i) => i.scope === "team" || i.scope === "me")) assert.match(out, new RegExp(`### ${i.title}\\n`), i.title);
-  assert.doesNotMatch(out, /Left out/);
+  for (const t of ["voice", "pdf format", "email"]) assert.match(out, new RegExp(`### ${t}\\n`), t);
+  assert.doesNotMatch(out, /### proposal\n/, "proposal skill isn't needed for an email");
 });
 
 test("unknown client: tells the AI to research it", () => {

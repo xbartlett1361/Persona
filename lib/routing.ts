@@ -18,9 +18,18 @@ export const TASK_TYPES: Record<string, { label: string; keywords: RegExp }> = {
 // Which task types a piece of text asks for. Order matters only for the "main" type.
 export function classifyTask(text: string): string[] {
   const t = text.toLowerCase();
-  const hits = Object.entries(TASK_TYPES).filter(([, v]) => v.keywords.test(t)).map(([k]) => k);
-  // "cold email" also matches plain "email": keep both, cold first.
-  return hits;
+  // "cold email" also matches plain "email": both are kept (cold first, by list order).
+  return Object.entries(TASK_TYPES).filter(([, v]) => v.keywords.test(t)).map(([k]) => k);
+}
+
+// Should this item load for these task types? Always-items and untagged items: yes.
+// No task type recognised: load every skill/system rather than guess wrong.
+export function routeItem(item: { always?: boolean; tasks?: string[] }, taskTypes: string[]): { ok: boolean; why: string } {
+  if (item.always) return { ok: true, why: "always included (voice, design or hard rules)" };
+  if (!item.tasks?.length) return { ok: true, why: "not tagged to a task type, so always included" };
+  if (!taskTypes.length) return { ok: true, why: "task type unclear, so every skill was loaded" };
+  const hit = item.tasks.find((t) => taskTypes.includes(t));
+  return hit ? { ok: true, why: `serves ${TASK_TYPES[hit]?.label.toLowerCase() ?? hit} tasks` } : { ok: false, why: "" };
 }
 
 // Sections that are always included, whatever the task: voice, design, hard rules.

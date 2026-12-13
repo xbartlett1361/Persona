@@ -6,9 +6,13 @@
 //  - Sample (demo) data only in demo mode, so it can never leak into real work.
 import type { Workspace, Item, Account, RunItem } from "./types";
 import { resolveAccount } from "./util";
+import { classifyTask, routeItem, TASK_TYPES } from "./routing";
+import { axesOf } from "./accounts";
 
-export type ContextRequest = { user: string; task: string; account?: string };
-export type ContextResult = { markdown: string; account?: Account; used: RunItem[] };
+export type ContextRequest = { user: string; task: string; account?: string; taskType?: string };
+export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[] };
+
+const ORDER: Record<string, number> = { profile_section: 0, system: 1, skill: 2, prompt: 3 };
 
 // Is this item live for this caller and (optional) account?
 export function canSee(ws: Workspace, item: Item, user: string, accountSlug?: string): boolean {
@@ -27,7 +31,15 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
 
   const live = ws.items.filter((i) => canSee(ws, i, user, slug));
   const profile = live.filter((i) => i.scope === "me" && i.type !== "lesson" && i.type !== "example");
-  const team = live.filter((i) => i.scope === "team" && ["profile_section", "skill", "system", "prompt"].includes(i.type));
+  // Routing: classify the task (or use the type the AI passed), then pick the
+  // skills/systems tagged for it. Voice, design and hard rules always load.
+  const taskTypes = req.taskType && TASK_TYPES[req.taskType] ? [req.taskType] : classifyTask(task);
+  const playbook = live
+    .filter((i) => i.scope === "team" && i.type in ORDER)
+    .map((i) => ({ i, r: routeItem(i, taskTypes) }))
+    .filter((x) => x.r.ok)
+    .sort((a, b) => Number(!a.i.always) - Number(!b.i.always) || ORDER[a.i.type] - ORDER[b.i.type]);
+  const team = playbook.map((x) => x.i);
   const lessons = live.filter((i) => i.type === "lesson");
   const examples = [
     ...live.filter((i) => i.type === "example" && slug && i.scope === `account:${slug}`).reverse(),
@@ -36,7 +48,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
 
   const used: RunItem[] = [
     ...profile.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "your profile" })),
-    ...team.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "team voice and skills" })),
+    ...playbook.map(({ i, r }) => ({ id: i.id, type: i.type, title: i.title, why: r.why })),
     ...lessons.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "lesson" })),
     ...(account ? [{ id: account.slug, type: "brief" as const, title: `${account.name} brief`, why: "the account" }] : []),
     ...examples.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "approved example" })),
@@ -55,6 +67,9 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
 
   const out: string[] = [];
   out.push(`Persona loaded ${used.length} items: ${loaded.join(", ") || "nothing yet"}`);
+  out.push(taskTypes.length
+    ? `Task type: ${taskTypes.map((t) => TASK_TYPES[t].label).join(", ")}. Persona picked the playbook for it; you don't need to ask for a system by name.`
+    : "Task type: unclear, so every team skill and system was loaded.");
   out.push("");
   out.push(
     "Use everything below as your working context for this task. Lessons are hard rules: they override the skills and your own defaults. Write in the voice described. Don't recite this context back to the user.",
@@ -78,6 +93,10 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     out.push("## Client", "No client given. If this task is for a specific client, call get_context again with the client's name.");
   } else if (account) {
     out.push(`## Client: ${account.name}`, account.brief || "(No brief text yet. Research them and call save_client_brief.)");
+    const axes = axesOf(ws);
+    const sig = axes.filter((a) => account.signals?.[a.id]).map((a) => `${a.name}: ${account.signals[a.id]}`);
+    if (sig.length || account.group) out.push("", `Signals: ${sig.join(" · ") || "none yet"}${account.group ? ` · Group: ${account.group}` : ""}`);
+    if (sig.length < axes.length) out.push(`(Some signals are missing. Call diagnose_account("${account.name}") to see which, then save them with save_client_brief.)`);
   } else {
     const name = req.account!.trim();
     out.push(
@@ -91,7 +110,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     for (const e of examples) out.push(`### ${e.title}${account && e.scope !== "team" ? ` (${account.name})` : ""}`, e.body);
   }
 
-  return { markdown: out.join("\n"), account, used };
+  return { markdown: out.join("\n"), account, used, taskTypes };
 }
 
 function lessonTag(ws: Workspace, l: Item): string {

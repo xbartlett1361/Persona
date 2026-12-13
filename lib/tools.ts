@@ -5,7 +5,9 @@ import { z } from "zod";
 import { buildContext } from "./context";
 import { loadWorkspace, putItem, putAccount, logError } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
-import { classifySection } from "./routing";
+import { classifySection, TASK_TYPES } from "./routing";
+import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
+import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope } from "./types";
 
 // Sent to the AI when it connects. ChatGPT may ignore these, so the same rules
@@ -46,11 +48,33 @@ export function registerTools(server: McpServer, user: string) {
       inputSchema: z.object({
         task: z.string().describe("What the user wants done, in a sentence, e.g. 'Draft a proposal for Acme'."),
         client: z.string().optional().describe("The client or prospect this task is for, if any."),
+        task_type: z.enum(Object.keys(TASK_TYPES) as [string, ...string[]]).optional()
+          .describe("Optional. Persona detects the task type from the task text; pass this only to override it."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    async ({ task, client }) =>
-      safely("get_context", "load your context", async () => buildContext(await loadWorkspace(), { user, task, account: client }).markdown),
+    async ({ task, client, task_type }) =>
+      safely("get_context", "load your context", async () =>
+        buildContext(await loadWorkspace(), { user, task, account: client, taskType: task_type }).markdown),
+  );
+
+  server.registerTool(
+    "diagnose_account",
+    {
+      title: "Diagnose an account",
+      description:
+        "Returns an account's signals on the workspace's grouping axes (e.g. who pays, deal size, demand, trust needed), its group, and the closest past account. " +
+        "If signals are missing, research them and save them with save_client_brief. Call this before drafting for a new account.",
+      inputSchema: z.object({ client: z.string().describe("The client or prospect's name.") }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ client }) =>
+      safely("diagnose_account", "diagnose the account", async () => {
+        const ws = await loadWorkspace();
+        const slug = resolveAccount(ws, client);
+        const a = ws.accounts.find((x) => x.slug === slug && (!x.sample || ws.config.demoMode));
+        return diagnoseText(ws, a, client.trim());
+      }),
   );
 
   server.registerTool(
@@ -129,26 +153,34 @@ export function registerTools(server: McpServer, user: string) {
       title: "Save a client brief",
       description:
         "Save or replace the research brief for a client or prospect: who they are, what they do, size, recent news, challenges, opportunities, key people. " +
-        "Call this after researching a client get_context had no brief for.",
+        "Call this after researching a client get_context had no brief for. Include signals for the grouping axes when you know them " +
+        `(default axes: ${DEFAULT_KIT.axes.map((a) => `${a.id} = ${a.name}`).join(", ")}).`,
       inputSchema: z.object({
         client: z.string().describe("The client's name, e.g. 'Acme Inc'."),
-        content: z.string().describe("The brief, concise and factual."),
+        content: z.string().optional().describe("The brief, concise and factual. Leave out to keep the existing brief and only update signals."),
+        signals: z.record(z.string(), z.string()).optional()
+          .describe('The account\'s value on each grouping axis, e.g. {"who_pays": "SMB", "deal_size": "$5–50K", "demand": "not searching"}.'),
+        group: z.string().optional().describe("Only if the user named a group for this account."),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ client, content }) =>
+    async ({ client, content, signals, group }) =>
       safely("save_client_brief", "save the brief", async () => {
         const ws = await loadWorkspace();
         const slug = resolveAccount(ws, client);
         if (!slug) throw new Error("the client name is empty");
         const existing = ws.accounts.find((a) => a.slug === slug);
         const name = existing?.name ?? client.trim().replace(/\.+$/, "");
+        const sig = { ...(existing?.signals ?? {}), ...normalizeSignals(ws, signals ?? {}) };
+        const brief = content?.trim() || existing?.brief || "";
         await putAccount(
           existing
-            ? { ...existing, brief: content.trim(), sample: undefined }
-            : { slug, name, brief: content.trim(), signals: {}, owner: user, source: "chat", createdAt: now(), updatedAt: now() },
+            ? { ...existing, brief, signals: sig, group: group?.trim() || existing.group, sample: undefined }
+            : { slug, name, brief, signals: sig, group: group?.trim() || undefined, owner: user, source: "chat", createdAt: now(), updatedAt: now() },
         );
-        return `${existing ? "Updated" : "Saved"} the client brief for ${name}. It's shared with the team and only loads for tasks about ${name}.`;
+        const axes = axesOf(ws);
+        const missing = axes.filter((a) => !sig[a.id]).map((a) => a.name);
+        return `${existing ? "Updated" : "Saved"} ${name}: brief ${content ? "saved" : "unchanged"}, ${Object.keys(sig).length} signals${missing.length ? ` (still missing: ${missing.join(", ")})` : ""}. Shared with the team; only loads for tasks about ${name}.`;
       }),
   );
 

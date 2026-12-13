@@ -2,7 +2,6 @@
 // Wrong secret: shows the length and first 3 characters of what YOU typed
 // (never the real secret), so you can compare it with the status page.
 import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
-const DEFAULT_USERS = ["xander", "teammate"];
 import VaultView from "./VaultView";
 
 export const dynamic = "force-dynamic";
@@ -24,5 +23,5 @@ export default async function VaultPage({ params }: { params: Promise<{ secret: 
       </main>
     );
   }
-  return <VaultView secret={cleanSecret(decodeSegment(secret))} defaultUsers={DEFAULT_USERS} />;
+  return <VaultView secret={cleanSecret(decodeSegment(secret))} />;
 }

@@ -87,3 +87,31 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .errors { font-size: 13px; line-height: 1.6 !important; }
 .badge.sample { color: #f5d90a; border-color: #5c5200; background: #2a2500; }
 .toggle { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---- Phase 2 frame (restyled in the UI pass) ---- */
+.frame { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+@media (max-width: 1000px) { .frame { grid-template-columns: 1fr; } }
+.area { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+.area h2 { font-size: 20px; margin: 0 0 10px; }
+.sub { margin-top: 14px; }
+.sub h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.chip { background: var(--card); border: 1px solid var(--border); border-radius: 99px; padding: 6px 12px; font-size: 12px; cursor: pointer; min-height: 32px; }
+.chip.on { background: var(--text); color: #000; }
+.chip.static { cursor: default; }
+.hint { font-size: 12px; color: var(--muted); word-break: break-all; }
+.panel { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+.panel-head { display: flex; justify-content: space-between; }
+.link { background: none; border: 0; color: var(--team); cursor: pointer; font-size: 12px; }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.row input { flex: 1; }
+.proposal { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.prop-group { display: flex; flex-direction: column; gap: 2px; }
+.prop-group input { background: #000; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.body.clamp { max-height: 120px; overflow: hidden; }
+.body { max-height: none; }
+.more { background: none; border: 0; color: var(--muted); font-size: 12px; cursor: pointer; padding: 4px 0; }
+.badge.type { color: var(--text); border-color: #444; }
+.badge.warm { color: #1b1f3b; background: #ffd84d; border-color: #ffd84d; }
+.badge.flag { color: #fff; background: #c4321c; border-color: #c4321c; }
+mark.you { background: #c7f0d8; color: #0b3d22; border-radius: 4px; padding: 0 3px; }
