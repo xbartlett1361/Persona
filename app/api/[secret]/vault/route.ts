@@ -2,10 +2,11 @@
 //   GET                -> the whole workspace as JSON (polled every 2 seconds)
 //   GET ?download=1    -> the same, as a downloadable file (Export JSON)
 //   POST {action: ...} -> edit, delete, reset, save as demo start, clear all, demo mode
-import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
+import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
 import { storageMode } from "@/lib/kv";
-import { isValidSecret, WRONG_SECRET } from "@/lib/util";
-import type { Item, Account, Axis } from "@/lib/types";
+import { isValidSecret, WRONG_SECRET, newId, now } from "@/lib/util";
+import { initialLessonStatus } from "@/lib/judging";
+import type { Item, Account, Axis, Outcome, Scope } from "@/lib/types";
 import { kitItems, proposeGroupings } from "@/lib/accounts";
 import { findKit } from "@/lib/kits";
 
@@ -39,7 +40,11 @@ type Body =
   | { action: "kit.apply"; kit: string }
   | { action: "groups.propose" }
   | { action: "groups.apply"; groups: { label: string; accounts: string[] }[] }
-  | { action: "group.rename"; from: string; to: string };
+  | { action: "group.rename"; from: string; to: string }
+  | { action: "run.outcome"; id: string; outcome: Outcome | null; note?: string }
+  | { action: "lesson.keep"; id: string }
+  | { action: "lesson.promote"; id: string }
+  | { action: "lesson.fromRun"; runId: string; text: string; scope: "me" | "team" | "account" };
 
 export async function POST(req: Request, { params }: Ctx) {
   if (!isValidSecret((await params).secret)) return deny();
@@ -92,6 +97,39 @@ export async function POST(req: Request, { params }: Ctx) {
       case "group.rename": {
         const ws = await loadWorkspace();
         await Promise.all(ws.accounts.filter((a) => a.group === body.from).map((a) => putAccount({ ...a, group: body.to.trim() })));
+        break;
+      }
+      case "run.outcome": {
+        const ws = await loadWorkspace();
+        const r = ws.runs.find((x) => x.id === body.id);
+        if (!r) throw new Error("that run no longer exists");
+        await putRun(body.outcome
+          ? { ...r, outcome: body.outcome, outcomeNote: body.note?.trim() || undefined, outcomeAt: now() }
+          : { ...r, outcome: undefined, outcomeNote: undefined, outcomeAt: undefined });
+        break;
+      }
+      case "lesson.keep":
+      case "lesson.promote": {
+        const ws = await loadWorkspace();
+        const l = ws.items.find((i) => i.id === body.id);
+        if (!l) throw new Error("that lesson no longer exists");
+        await putItem(body.action === "lesson.keep" ? { ...l, flagKeptAt: now() } : { ...l, status: "active" });
+        break;
+      }
+      case "lesson.fromRun": {
+        // A correction to a line of a run's rationale becomes a lesson.
+        const ws = await loadWorkspace();
+        const r = ws.runs.find((x) => x.id === body.runId);
+        if (!r) throw new Error("that run no longer exists");
+        const text = body.text.trim();
+        if (!text) throw new Error("the lesson is empty");
+        if (body.scope === "account" && !r.account) throw new Error("this run wasn't for an account");
+        const scope: Scope = body.scope === "me" ? "me" : body.scope === "team" ? "team" : `account:${r.account}`;
+        await putItem({
+          id: newId("l-"), type: "lesson", scope, owner: r.user, title: text, body: "", runId: r.id,
+          source: "manual", status: initialLessonStatus(ws, body.scope === "account" ? r.account : undefined, false),
+          createdAt: now(), updatedAt: now(),
+        });
         break;
       }
     }

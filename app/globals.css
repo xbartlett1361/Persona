@@ -115,3 +115,22 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .badge.warm { color: #1b1f3b; background: #ffd84d; border-color: #ffd84d; }
 .badge.flag { color: #fff; background: #c4321c; border-color: #c4321c; }
 mark.you { background: #c7f0d8; color: #0b3d22; border-radius: 4px; padding: 0 3px; }
+
+/* ---------- Phase 3: runs, judging ---------- */
+.area.runs { margin-top: 20px; }
+.card.run details { margin: 8px 0; }
+.card.run summary { cursor: pointer; font-size: 13px; color: var(--muted, #9aa); }
+.rationale { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; line-height: 1.5; }
+.rationale li { padding: 4px 0; border-top: 1px solid rgba(255,255,255,.06); }
+.rationale .label { opacity: .65; }
+button.link { background: none; border: 0; color: inherit; text-decoration: underline; cursor: pointer; font-size: 12px; opacity: .8; padding: 0 4px; min-height: 0; }
+.correct { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.correct input { flex: 1 1 240px; }
+.outcomes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.outcomes .note { flex: 1 1 160px; }
+.judging { margin-top: 8px; font-size: 12px; }
+.judging .stat { opacity: .8; }
+.judging .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.flagbox { margin-top: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid #b58900; background: rgba(181,137,0,.08); }
+.flagbox p { margin: 0; }
+.correct input, .correct select, .outcomes .note { background: #000; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; }

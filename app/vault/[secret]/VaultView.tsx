@@ -2,9 +2,10 @@
 // The live vault: You · Team · Accounts. Checks for changes every 2 seconds;
 // anything new or changed glows for a few seconds.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Workspace, Item, Account, Axis } from "@/lib/types";
+import type { Workspace, Item, Account, Axis, Run, Outcome } from "@/lib/types";
 import { Card, type CardData, type Badge } from "./Card";
 import { DEFAULT_KIT, KITS } from "@/lib/kits";
+import { lessonStats, lessonFlags, canPromote, OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
 
 const POLL_MS = 2000;
 const FLASH_MS = 4000;
@@ -96,6 +97,7 @@ export default function VaultView({ secret }: { secret: string }) {
         <TeamArea ws={ws} send={send} isFlash={isFlash} />
         <AccountsArea ws={ws} send={send} isFlash={isFlash} />
       </div>
+      <RunsArea ws={ws} send={send} isFlash={isFlash} />
     </main>
   );
 }
@@ -311,7 +313,128 @@ export function lessonCard(ws: Workspace, l: Item, send: Send): CardData {
     ],
     onSave: async (d) => { await send({ action: "item.update", id: l.id, patch: { title: d.title, status: d.status } }); },
     onDelete: () => send({ action: "item.delete", id: l.id }).then(() => undefined),
+    extra: <LessonJudging ws={ws} l={l} send={send} />,
   };
+}
+
+// Per-lesson results split by account group, the conflict flag, and promote.
+function LessonJudging({ ws, l, send }: { ws: Workspace; l: Item; send: Send }) {
+  const stats = lessonStats(ws, l.id);
+  const flags = lessonFlags(ws, l);
+  const promote = canPromote(ws, l);
+  if (!stats.length && !promote) return null;
+  const change = () => {
+    const t = prompt("Rewrite the rule:", l.title);
+    if (t?.trim()) send({ action: "item.update", id: l.id, patch: { title: t.trim(), flagKeptAt: new Date().toISOString() } });
+  };
+  return (
+    <div className="judging">
+      {stats.map((s) => (
+        <div key={s.group} className="stat">
+          <b>{s.group}</b>: used {s.runs}× · {s.judged ? `${s.wins} good, ${s.losses} bad${s.won ? `, ${s.won} won` : ""}` : "no outcomes yet"}
+        </div>
+      ))}
+      {flags.map((f) => (
+        <div key={f.group} className="flagbox">
+          <p>{f.text}</p>
+          <div className="row">
+            <button className="btn" onClick={() => send({ action: "lesson.keep", id: l.id })}>Keep</button>
+            <button className="btn" onClick={change}>Change</button>
+            <button className="btn danger" onClick={() => send({ action: "item.update", id: l.id, patch: { status: "retired" } })}>Retire</button>
+          </div>
+        </div>
+      ))}
+      {promote && (
+        <div className="row">
+          <span className="hint">Trial lesson with a win.</span>
+          <button className="btn primary" onClick={() => send({ action: "lesson.promote", id: l.id })}>Promote to active</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- Runs ----------
+
+const OUTCOMES: Outcome[] = ["replied", "meeting", "won", "lost", "no_response"];
+
+function RunsArea({ ws, send, isFlash }: AreaProps) {
+  const [n, setN] = useState(10);
+  const runs = [...ws.runs].reverse();
+  return (
+    <section className="area runs">
+      <h2>Runs <span className="count">{runs.length}</span></h2>
+      <p className="hint">Every get_context call. Mark how it went, and correct any line of the rationale into a lesson.</p>
+      {runs.length ? runs.slice(0, n).map((r) => <RunCard key={r.id} ws={ws} r={r} send={send} flash={isFlash(`run:${r.id}`)} />) : <p className="empty">No runs yet. Ask Claude to write something.</p>}
+      {runs.length > n && <button className="more" onClick={() => setN(n + 10)}>Show older runs</button>}
+    </section>
+  );
+}
+
+function RunCard({ ws, r, send, flash }: { ws: Workspace; r: Run; send: Send; flash: boolean }) {
+  const [note, setNote] = useState(r.outcomeNote ?? "");
+  const acct = accountName(ws, r.account);
+  const lines: { label: string; text: string }[] = [
+    { label: "Account type", text: r.diagnosis },
+    { label: "Matched past account", text: r.matched ? `${r.matched.name} (${Math.round(r.matched.score * 100)}% alike)` : "none" },
+    ...r.used.map((u) => ({ label: u.type === "brief" ? "brief" : u.type.replace("_section", ""), text: `${u.title} (${u.why})` })),
+  ];
+  return (
+    <article className={`card run ${flash ? "flash" : ""}`}>
+      <div className="card-head"><span className="card-title">{r.task}</span></div>
+      <div className="badges">
+        <span className="badge type">{r.taskType.replace(/_/g, " ")}</span>
+        {acct && <span className="badge client">{acct}</span>}
+        {r.group && <span className="badge type">{r.group}</span>}
+        {r.outcome && <span className={`badge ${POSITIVE.includes(r.outcome) ? "team" : "flag"}`}>{OUTCOME_LABEL[r.outcome]}</span>}
+      </div>
+      <details>
+        <summary>Persona rationale ({r.used.length} items)</summary>
+        <ul className="rationale">
+          {lines.map((l, i) => <RationaleLine key={i} label={l.label} text={l.text} r={r} send={send} />)}
+        </ul>
+      </details>
+      <div className="outcomes">
+        {OUTCOMES.map((o) => (
+          <button key={o} className={`chip ${r.outcome === o ? "on" : ""}`}
+            onClick={() => send({ action: "run.outcome", id: r.id, outcome: r.outcome === o ? null : o, note })}>
+            {OUTCOME_LABEL[o]}
+          </button>
+        ))}
+        <input className="note" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)}
+          onBlur={() => r.outcome && note !== (r.outcomeNote ?? "") && send({ action: "run.outcome", id: r.id, outcome: r.outcome, note })} />
+      </div>
+      <div className="meta">{r.user} · {ago(r.createdAt)} · {r.id}</div>
+    </article>
+  );
+}
+
+function RationaleLine({ label, text, r, send }: { label: string; text: string; r: Run; send: Send }) {
+  const [open, setOpen] = useState(false);
+  const [rule, setRule] = useState("");
+  const [scope, setScope] = useState<"me" | "team" | "account">("team");
+  const save = async () => {
+    if (!rule.trim()) return;
+    if (await send({ action: "lesson.fromRun", runId: r.id, text: rule, scope })) { setOpen(false); setRule(""); }
+  };
+  return (
+    <li>
+      <span className="label">{label}:</span> {text}{" "}
+      {!open && <button className="link" onClick={() => setOpen(true)}>Correct</button>}
+      {open && (
+        <div className="correct">
+          <input autoFocus placeholder="The rule, e.g. 'For owner-led SMBs, lead with the founder's time saved.'" value={rule} onChange={(e) => setRule(e.target.value)} />
+          <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
+            <option value="me">Only {r.user}</option>
+            <option value="team">Team</option>
+            {r.account && <option value="account">This account</option>}
+          </select>
+          <button className="btn primary" onClick={save}>Save lesson</button>
+          <button className="btn" onClick={() => setOpen(false)}>Cancel</button>
+        </div>
+      )}
+    </li>
+  );
 }
 
 function exampleCard(ws: Workspace, e: Item, send: Send): CardData {
@@ -342,7 +465,7 @@ function effectiveAxes(ws: Workspace): Axis[] {
 // A fingerprint per visible thing; when it changes, the card glows.
 function fingerprints(ws: Workspace): Map<string, string> {
   const m = new Map<string, string>();
-  for (const i of ws.items) m.set(`item:${i.id}`, JSON.stringify([i.title, i.body, i.status, i.scope, i.tasks, i.patternNotes]));
+  for (const i of ws.items) m.set(`item:${i.id}`, JSON.stringify([i.title, i.body, i.status, i.scope, i.tasks, i.patternNotes, i.why]));
   for (const a of ws.accounts) m.set(`account:${a.slug}`, JSON.stringify([a.name, a.brief, a.group, a.signals]));
   for (const r of ws.runs) m.set(`run:${r.id}`, JSON.stringify([r.outcome, r.outcomeNote]));
   return m;

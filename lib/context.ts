@@ -1,18 +1,30 @@
-// get_context's brain: decides what the AI gets to see for one task.
+// get_context's brain: decides what the AI gets to see for one task, and
+// records it as a "run" (what was asked, what was chosen and why).
 //
 // Privacy rules (the point of the product):
 //  - Only the account named in the request. Never another account's brief, lessons or example content.
+//    Other accounts contribute only pattern notes, with every account name scrubbed out.
 //  - Only the caller's own "me" items. Never another member's.
+//  - Members only see accounts assigned to them.
 //  - Sample (demo) data only in demo mode, so it can never leak into real work.
-import type { Workspace, Item, Account, RunItem } from "./types";
-import { resolveAccount } from "./util";
+import type { Workspace, Item, Account, RunItem, Run } from "./types";
+import { resolveAccount, newId, now } from "./util";
 import { classifyTask, routeItem, TASK_TYPES } from "./routing";
-import { axesOf } from "./accounts";
+import { axesOf, closestAccount, similarity } from "./accounts";
 
 export type ContextRequest = { user: string; task: string; account?: string; taskType?: string };
-export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[] };
+export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run };
 
 const ORDER: Record<string, number> = { profile_section: 0, system: 1, skill: 2, prompt: 3 };
+
+// Can this member see this account? Members marked allAccounts see all; others
+// only their assigned accounts.
+export function canSeeAccount(ws: Workspace, user: string, slug: string): boolean {
+  const m = ws.members.find((x) => x.id === user);
+  if (!m) return true; // not set up as a member yet: no restrictions (members screen sets them)
+  if (m.status === "left") return false;
+  return m.allAccounts || m.accounts.includes(slug);
+}
 
 // Is this item live for this caller and (optional) account?
 export function canSee(ws: Workspace, item: Item, user: string, accountSlug?: string): boolean {
@@ -23,14 +35,31 @@ export function canSee(ws: Workspace, item: Item, user: string, accountSlug?: st
   return !!accountSlug && item.scope === `account:${accountSlug}`;
 }
 
+// Replace every account name (except the current one) with a neutral word.
+function scrubNames(ws: Workspace, text: string, keep?: string): string {
+  let out = text;
+  for (const a of ws.accounts) {
+    if (a.slug === keep) continue;
+    for (const n of new Set([a.name, a.name.replace(/\b(inc|llc|ltd|co|corp)\.?$/i, "").trim()])) {
+      if (n.length >= 3) out = out.replace(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[a past client]");
+    }
+  }
+  return out;
+}
+
 export function buildContext(ws: Workspace, req: ContextRequest): ContextResult {
   const { user, task } = req;
-  const slug = req.account?.trim() ? resolveAccount(ws, req.account) : undefined;
+  const asked = req.account?.trim();
+  const slug = asked ? resolveAccount(ws, asked) : undefined;
   const found = slug ? ws.accounts.find((a) => a.slug === slug) : undefined;
-  const account = found && (!found.sample || ws.config.demoMode) ? found : undefined;
+  const visible = !!found && (!found.sample || ws.config.demoMode);
+  const allowed = !!found && canSeeAccount(ws, user, found.slug);
+  const account = visible && allowed ? found : undefined;
+  const accountSlug = account?.slug ?? (found && !allowed ? undefined : slug);
 
-  const live = ws.items.filter((i) => canSee(ws, i, user, slug));
+  const live = ws.items.filter((i) => canSee(ws, i, user, accountSlug));
   const profile = live.filter((i) => i.scope === "me" && i.type !== "lesson" && i.type !== "example");
+
   // Routing: classify the task (or use the type the AI passed), then pick the
   // skills/systems tagged for it. Voice, design and hard rules always load.
   const taskTypes = req.taskType && TASK_TYPES[req.taskType] ? [req.taskType] : classifyTask(task);
@@ -39,78 +68,136 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     .map((i) => ({ i, r: routeItem(i, taskTypes) }))
     .filter((x) => x.r.ok)
     .sort((a, b) => Number(!a.i.always) - Number(!b.i.always) || ORDER[a.i.type] - ORDER[b.i.type]);
-  const team = playbook.map((x) => x.i);
   const lessons = live.filter((i) => i.type === "lesson");
-  const examples = [
-    ...live.filter((i) => i.type === "example" && slug && i.scope === `account:${slug}`).reverse(),
-    ...live.filter((i) => i.type === "example" && i.scope === "team").reverse(),
-  ].slice(0, 2);
+
+  // Examples, layer 1: this account's own work (full content).
+  const own = live.filter((i) => i.type === "example" && accountSlug && i.scope === `account:${accountSlug}`).reverse().slice(0, 2);
+  // General team examples (no client) when there's room.
+  const general = live.filter((i) => i.type === "example" && i.scope === "team").reverse().slice(0, Math.max(0, 2 - own.length));
+  // Layer 2: pattern notes from OTHER accounts' work, ranked by signal similarity
+  // (or by task type when there's no account). Content never travels.
+  const patterns = ws.items
+    .filter((i) => i.type === "example" && i.patternNotes?.trim() && i.status === "active" && (!i.sample || ws.config.demoMode))
+    .filter((i) => i.scope.startsWith("account:") && i.scope !== `account:${accountSlug}`)
+    .map((i) => {
+      const src = ws.accounts.find((a) => a.slug === i.account);
+      const sig = { signals: i.signals ?? src?.signals ?? {}, group: i.group ?? src?.group };
+      const score = account ? similarity(ws, account, sig) : 0;
+      const taskHit = !!i.tasks?.some((t) => taskTypes.includes(t));
+      return { i, score, taskHit, group: sig.group };
+    })
+    .filter((x) => (account ? x.score > 0 : x.taskHit))
+    .sort((a, b) => b.score - a.score || Number(b.taskHit) - Number(a.taskHit))
+    .slice(0, 2);
+
+  // Diagnosis and closest past account.
+  const axes = axesOf(ws);
+  const sig = account ? axes.filter((a) => account.signals?.[a.id]).map((a) => `${a.name}: ${account.signals[a.id]}`) : [];
+  const diagnosis = account ? `${sig.join(" · ") || "no signals yet"}${account.group ? ` · Group: ${account.group}` : ""}` : "no account";
+  const match = account ? closestAccount(ws, account) : undefined;
 
   const used: RunItem[] = [
     ...profile.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "your profile" })),
     ...playbook.map(({ i, r }) => ({ id: i.id, type: i.type, title: i.title, why: r.why })),
-    ...lessons.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "lesson" })),
+    ...lessons.map((i) => ({
+      id: i.id, type: i.type, title: i.title,
+      why: i.scope === "team" ? "team lesson" : i.scope === "me" ? "your lesson" : "lesson for this account",
+    })),
     ...(account ? [{ id: account.slug, type: "brief" as const, title: `${account.name} brief`, why: "the account" }] : []),
-    ...examples.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "approved example" })),
+    ...own.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "approved work for this account" })),
+    ...general.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "approved general example" })),
+    ...patterns.map((p) => ({
+      id: p.i.id, type: p.i.type, title: `pattern notes from a past account${p.group ? ` in "${p.group}"` : ""}`,
+      why: account ? `similar account (${Math.round(p.score * 100)}% signal match)` : "same task type",
+    })),
   ];
 
-  // ---------- first line: what was loaded ----------
+  const run: Run = {
+    id: newId("r-"), user, task, taskType: taskTypes[0] ?? "unclear", account: account?.slug, group: account?.group,
+    diagnosis, used, createdAt: now(),
+    matched: match ? { slug: match.account.slug, name: match.account.name, score: match.score } : undefined,
+  };
+
+  // ---------- first lines: what was loaded ----------
   const loaded: string[] = [];
   for (const i of profile) loaded.push(`your ${i.title}`);
-  for (const i of team) loaded.push(`team ${i.title}`);
+  for (const { i } of playbook) loaded.push(`team ${i.title}`);
   const teamLessons = lessons.filter((l) => l.scope !== "me").length;
   const myLessons = lessons.length - teamLessons;
   if (teamLessons) loaded.push(`${teamLessons} team lesson${teamLessons > 1 ? "s" : ""}`);
   if (myLessons) loaded.push(`${myLessons} personal lesson${myLessons > 1 ? "s" : ""}`);
   if (account) loaded.push(`${account.name} brief`);
-  if (examples.length) loaded.push(`${examples.length} example${examples.length > 1 ? "s" : ""}`);
+  if (own.length + general.length) loaded.push(`${own.length + general.length} example${own.length + general.length > 1 ? "s" : ""}`);
+  if (patterns.length) loaded.push(`${patterns.length} pattern note${patterns.length > 1 ? "s" : ""} from similar accounts`);
 
   const out: string[] = [];
   out.push(`Persona loaded ${used.length} items: ${loaded.join(", ") || "nothing yet"}`);
   out.push(taskTypes.length
     ? `Task type: ${taskTypes.map((t) => TASK_TYPES[t].label).join(", ")}. Persona picked the playbook for it; you don't need to ask for a system by name.`
     : "Task type: unclear, so every team skill and system was loaded.");
-  out.push("");
+  out.push(`Run ID: ${run.id} (pass it to record_outcome when the user reports how this went)`);
   out.push(
-    "Use everything below as your working context for this task. Lessons are hard rules: they override the skills and your own defaults. Write in the voice described. Don't recite this context back to the user.",
+    "",
+    "## How to use this",
+    "1. Diagnose first: state the account's diagnosis in one line (its signals and group) before drafting.",
+    "2. Reuse reasoning, never sentences: pattern notes from other clients show structure and angle only. Never copy their wording and never name them.",
+    "3. Lessons are hard rules; they override the skills and your defaults. Lessons marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one.",
+    "4. Mark the lines only a person can write (a personal opener, their own story, a relationship detail) as [[YOU: what goes here]].",
+    "5. End your output with a short block titled \"Persona rationale\" (see the bottom). Don't otherwise recite this context.",
   );
 
   if (profile.length) {
     out.push("", `## ${user}'s personal profile`);
     for (const i of profile) out.push(`### ${i.title}`, i.body);
   }
-  if (team.length) {
-    out.push("", "## Team voice and skills");
-    for (const i of team) out.push(`### ${i.title}`, i.body);
+  if (playbook.length) {
+    out.push("", "## Team voice and playbook");
+    for (const { i } of playbook) out.push(`### ${i.title}`, i.body);
   }
   if (lessons.length) {
     out.push("", "## Lessons (follow every one of these)");
-    for (const l of lessons) out.push(`- ${lessonTag(ws, l)} ${l.title}`);
+    for (const l of lessons) out.push(`- ${lessonTag(ws, l)}${l.status === "trial" ? " (trial)" : ""} ${l.title}`);
   }
 
   out.push("");
-  if (!slug) {
+  if (!asked) {
     out.push("## Client", "No client given. If this task is for a specific client, call get_context again with the client's name.");
+  } else if (found && !allowed && visible) {
+    out.push(`## Client: ${asked}`, `${user} isn't assigned to this account, so Persona can't share its brief. Ask the account's owner to assign it in the Persona vault.`);
   } else if (account) {
     out.push(`## Client: ${account.name}`, account.brief || "(No brief text yet. Research them and call save_client_brief.)");
-    const axes = axesOf(ws);
-    const sig = axes.filter((a) => account.signals?.[a.id]).map((a) => `${a.name}: ${account.signals[a.id]}`);
-    if (sig.length || account.group) out.push("", `Signals: ${sig.join(" · ") || "none yet"}${account.group ? ` · Group: ${account.group}` : ""}`);
+    out.push("", `Diagnosis: ${diagnosis}`);
     if (sig.length < axes.length) out.push(`(Some signals are missing. Call diagnose_account("${account.name}") to see which, then save them with save_client_brief.)`);
   } else {
-    const name = req.account!.trim();
     out.push(
-      `## Client: ${name}`,
-      `No brief saved for "${name}" yet. Before writing, research ${name} on the web (what they do, size, recent news, likely problems), then call save_client_brief with a concise brief, then continue the task.`,
+      `## Client: ${asked}`,
+      `No brief saved for "${asked}" yet. Before writing, research ${asked} on the web (what they do, size, recent news, likely problems) and call save_client_brief with a concise brief and its signals (${axes.map((a) => a.id).join(", ")}), then continue the task.`,
     );
   }
 
-  if (examples.length) {
+  if (own.length || general.length) {
     out.push("", "## Approved examples (match their quality and structure, don't copy them)");
-    for (const e of examples) out.push(`### ${e.title}${account && e.scope !== "team" ? ` (${account.name})` : ""}`, e.body);
+    for (const e of [...own, ...general]) out.push(`### ${e.title}`, e.body);
+  }
+  if (patterns.length) {
+    out.push("", "## Pattern notes from similar past accounts (reasoning only; never reuse their sentences)");
+    for (const p of patterns) {
+      out.push(`### A past account${p.group ? ` in "${p.group}"` : ""}${account ? ` (${Math.round(p.score * 100)}% signal match)` : ""}`);
+      out.push(scrubNames(ws, p.i.patternNotes!, account?.slug));
+      if (p.i.why) out.push(`Why it worked: ${scrubNames(ws, p.i.why, account?.slug)}`);
+    }
   }
 
-  return { markdown: out.join("\n"), account, used, taskTypes };
+  out.push(
+    "",
+    "## Persona rationale (end your output with this, filled in)",
+    "Persona rationale",
+    `- Account type: ${account ? diagnosis : "no account"}`,
+    `- Matched past work: ${patterns.length ? patterns.map((p) => `a past account${p.group ? ` in "${p.group}"` : ""}`).join("; ") : match ? `closest is a past account${match.account.group ? ` in "${match.account.group}"` : ""} (no pattern notes yet)` : "none"}`,
+    `- Rules applied: <list the lessons and playbook rules you actually used>`,
+  );
+
+  return { markdown: out.join("\n"), account, used, taskTypes, run };
 }
 
 function lessonTag(ws: Workspace, l: Item): string {

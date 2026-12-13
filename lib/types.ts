@@ -35,6 +35,7 @@ export type Item = {
   signals?: Record<string, string>; // the account's signals when the example was made
   group?: string;
   runId?: string;
+  flagKeptAt?: string; // lessons: the user chose "Keep" on an outcome flag
 };
 
 export type Account = {
