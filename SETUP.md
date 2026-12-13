@@ -149,11 +149,11 @@ If something breaks: refresh the vault. Tool errors start with `Persona couldn't
 
 ## 5. Onboarding page (/start): free by default
 
-`https://YOUR-PROJECT.vercel.app/start/YOUR_SECRET?user=xander` walks someone through onboarding **inside their own Claude chat**, so it costs nothing beyond the Claude plan they already have:
+`https://YOUR-PROJECT.vercel.app/start/YOUR_SECRET?user=xander` walks someone through onboarding **inside the AI chat they already use** (Claude, ChatGPT, or any assistant that supports MCP connectors), so it costs nothing beyond the plan they already have:
 
-1. Connect Persona to Claude (the page shows their connector link with a Copy button).
+1. Pick their AI (Claude / ChatGPT / Another AI) and follow the connect steps shown for it (the page shows their connector link with a Copy button).
 2. Start a new chat, attach 3 to 10 things they wrote (proposals, decks as PDF, sent emails), and paste the prompt the page gives them.
-3. Claude shows "Here's what I learned about you" (voice, templates, research, past clients by signal, open pipeline), takes up to 3 corrections, saves it all with `save_onboarding`, then asks "Who are you pitching this week?" and drafts with `get_context`. Everything shows up in the vault live.
+3. The AI shows "Here's what I learned about you" (voice, templates, research, past clients by signal, open pipeline), takes up to 3 corrections, saves it all with `save_onboarding`, then asks "Who are you pitching this week?" and drafts with `get_context`. Everything shows up in the vault live.
 
 **Why API credits are separate from a Claude subscription:** a Claude Pro/Max/Team plan covers chatting in Claude. When a *server* (like Persona's) calls Claude on its own, Anthropic bills that per use through an API key from platform.claude.com, which is a separate account and bill. The free path avoids that entirely, because Claude does the reading in your chat and Persona only stores the result.
 

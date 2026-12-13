@@ -1,6 +1,7 @@
 "use client";
 // Onboarding. The main path is free: connect, then paste a prompt into your own
-// Claude chat, which saves through the save_onboarding tool. The optional
+// AI chat (Claude, ChatGPT or any assistant that supports MCP connectors),
+// which saves through the save_onboarding tool. The optional
 // upload-here path (1 upload, 2 what Persona learned, 3 pitch) uses API credits.
 import { useEffect, useRef, useState } from "react";
 import type { Learned } from "@/lib/prompts";
@@ -20,7 +21,15 @@ type Pitch = {
 
 type Props = { secret: string; initialUser: string; importId?: string; google: boolean; keyMissing?: string };
 
-// The prompt the user pastes into Claude for the free path.
+// How to add the connector in each assistant. "Other" covers any MCP client.
+const TOOLS = {
+  claude: { name: "Claude", steps: <>In Claude: <b>Settings → Connectors → Add custom connector</b>. Name it Persona, paste the link, then switch Persona on in the chat&apos;s tools menu.</> },
+  chatgpt: { name: "ChatGPT", steps: <>In ChatGPT: <b>Settings → Apps → Advanced settings → Developer mode</b> on, then <b>Create</b>. Name it Persona, paste the link, choose No authentication. In a chat: <b>+ → More → Developer mode</b> and turn Persona on.</> },
+  other: { name: "Another AI", steps: <>Any assistant that supports <b>MCP connectors</b> (sometimes called custom connectors, tools or integrations) works. Add a new remote MCP server, name it Persona, paste the link, no authentication.</> },
+} as const;
+type Tool = keyof typeof TOOLS;
+
+// The prompt the user pastes into their AI chat for the free path.
 const chatPrompt = (user: string) => `I've attached some of my own work (proposals, decks, sent emails). Learn how I work from it, for Persona.
 
 1. Call Persona's get_context first so you know the grouping axes.
@@ -34,6 +43,7 @@ const chatPrompt = (user: string) => `I've attached some of my own work (proposa
 export default function StartView(p: Props) {
   const [user, setUser] = useState(p.initialUser);
   const [copied, setCopied] = useState<string | null>(null);
+  const [tool, setTool] = useState<Tool>("claude");
   const [origin, setOrigin] = useState(""); // set after load, so server and browser render the same first
   useEffect(() => setOrigin(window.location.origin), []);
   const connector = `${origin}/api/${encodeURIComponent(p.secret)}/${user}/mcp`;
@@ -51,15 +61,20 @@ export default function StartView(p: Props) {
       <section className="band hero">
         <div className="inner">
           <h1>Teach Persona how you work.</h1>
-          <p>It happens in your own Claude chat, so it&apos;s free: it runs on the Claude plan you already have, not on API credits. Takes about five minutes.</p>
+          <p>It happens in a chat with the AI you already use (Claude, ChatGPT or another), so it&apos;s free: it runs on the plan you already have, not on API credits. Takes about five minutes.</p>
           <label className="who">Your name <input value={user} onChange={(e) => setUser(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} /></label>
         </div>
       </section>
 
       <div className="wrap">
         <section className="panel">
-          <h2><span className="step">1</span> Connect Persona to Claude</h2>
-          <p>In Claude: <b>Settings → Connectors → Add custom connector</b>, name it Persona, and paste this link. (ChatGPT: Settings → Connectors → Create.) Already connected? Skip this.</p>
+          <h2><span className="step">1</span> Connect Persona to your AI</h2>
+          <div className="row" role="group" aria-label="Which AI do you use?">
+            {(Object.keys(TOOLS) as Tool[]).map((t) => (
+              <button key={t} className={`pill ${t === tool ? "dark" : "ring"}`} aria-pressed={t === tool} onClick={() => setTool(t)}>{TOOLS[t].name}</button>
+            ))}
+          </div>
+          <p>{TOOLS[tool].steps} Already connected? Skip this.</p>
           <div className="copy-row"><code>{connector}</code><button className="pill dark" onClick={() => copy("link", connector)}>{copied === "link" ? "Copied" : "Copy link"}</button></div>
         </section>
 
@@ -68,22 +83,22 @@ export default function StartView(p: Props) {
           <p>Attach 3 to 10 things you wrote: proposals, decks as PDF, sent emails. Then paste:</p>
           <textarea className="prompt" readOnly rows={14} value={chatPrompt(user)} onFocus={(e) => e.target.select()} />
           <div className="row"><button className="pill dark" onClick={() => copy("prompt", chatPrompt(user))}>{copied === "prompt" ? "Copied" : "Copy the prompt"}</button></div>
-          <p className="fine">Tip: if Gmail or Google Drive is connected in Claude, add &quot;also read my last 30 sent emails&quot; instead of attaching files. Never collected: personal accounts and private chats.</p>
+          <p className="fine">Tip: if your AI is already connected to your email or Google Drive, add &quot;also read my last 30 sent emails&quot; instead of attaching files. Never collected: personal accounts and private chats.</p>
         </section>
 
         <section className="panel">
           <h2><span className="step">3</span> Watch it land</h2>
-          <p>Claude shows you five parts, you correct up to three, and it saves. Your voice appears under <b>You</b> in the vault, past clients and pipeline under <b>Accounts</b>, and each correction becomes a personal lesson. Then it asks who you&apos;re pitching this week and drafts for them.</p>
+          <p>Your AI shows you five parts, you correct up to three, and it saves. Your voice appears under <b>You</b> in the vault, past clients and pipeline under <b>Accounts</b>, and each correction becomes a personal lesson. Then it asks who you&apos;re pitching this week and drafts for them.</p>
           <div className="row"><a className="pill ring" href={`/vault/${encodeURIComponent(p.secret)}`}>Open the vault</a></div>
         </section>
 
         <details className="panel paid" open={!!p.importId}>
-          <summary>Or upload here instead (uses Anthropic API credits)</summary>
+          <summary>Or upload here instead (uses paid API credits)</summary>
           {p.keyMissing ? (
-            <p className="fine">This optional path has Persona call Claude itself, which needs a separate Anthropic API key that bills per use. You don&apos;t need it: the steps above do the same thing for free.</p>
+            <p className="fine">This optional path has Persona&apos;s own server call an AI model, which needs a separate API key that bills per use. You don&apos;t need it: the steps above do the same thing for free in whichever AI you use.</p>
           ) : (
             <>
-              <p className="fine">This path calls Claude from Persona&apos;s server with your ANTHROPIC_API_KEY, billed per use (roughly a few cents per run). Delete the key in Vercel to switch it off.</p>
+              <p className="fine">This path has Persona&apos;s server call an AI model (Claude, via your ANTHROPIC_API_KEY), billed per use (roughly a few cents per run). Delete the key in Vercel to switch it off.</p>
               <PaidFlow {...p} user={user} />
             </>
           )}

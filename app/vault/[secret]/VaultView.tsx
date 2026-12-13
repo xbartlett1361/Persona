@@ -418,7 +418,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close }: {
         {m.status === "active" && (
           <div className="links">
             <p className="hint">Connector link (goes in their Claude or ChatGPT):<br /><code>{origin}/api/{secretPath}/{m.id}/mcp</code></p>
-            <p className="hint">Onboarding (free, runs in their own Claude): <a href={`/start/${secretPath}?user=${m.id}`}>open their onboarding page</a></p>
+            <p className="hint">Onboarding (free, runs in their own AI chat): <a href={`/start/${secretPath}?user=${m.id}`}>open their onboarding page</a></p>
           </div>
         )}
       </Drawer>

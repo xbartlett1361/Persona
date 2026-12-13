@@ -11,7 +11,7 @@ export function InviteDone({ id, secretPath, done }: { id: string; secretPath: s
     <div className="invite-done">
       <p><b>Send {id} these two links:</b></p>
       <p>Connector URL (Claude → Settings → Connectors → Add custom connector):<br /><code>{origin}/api/{secretPath}/{id}/mcp</code></p>
-      <p>Onboarding (free, runs in their own Claude): <code>{origin}/start/{secretPath}?user={id}</code></p>
+      <p>Onboarding (free, runs in their own AI chat): <code>{origin}/start/{secretPath}?user={id}</code></p>
       <p className="never">Never collected: personal accounts and private chats.</p>
       <button className="btn" onClick={done}>Done</button>
     </div>
