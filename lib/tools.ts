@@ -1,30 +1,40 @@
-// The five MCP tools Claude / ChatGPT can call. The server does no AI work:
-// it only stores and returns text. The AI does all the thinking.
+// The MCP tools Claude / ChatGPT can call. The server stores and returns text;
+// the AI does the thinking.
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildContext } from "./context";
-import {
-  getVault, updateVault, resolveClient, normalizeSection, newId, clientName, scopeLabel,
-} from "./store";
+import { loadWorkspace, putItem, putAccount, logError } from "./repo";
+import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
+import { classifySection } from "./routing";
+import type { Item, Scope } from "./types";
 
-// Sent to the AI when it connects. Claude reads these; ChatGPT may not, which is
-// why the same rules are also in the tool descriptions and the standing instruction.
+// Sent to the AI when it connects. ChatGPT may ignore these, so the same rules
+// are also in the tool descriptions and the standing instruction.
 export const SERVER_INSTRUCTIONS =
   "Persona is the user's shared memory: who they are, who their clients are, and what they've learned. " +
   "Call get_context FIRST, before any writing, research or planning task, every time, and pass the client name if there is one. " +
   "When the user corrects you or states a preference, propose one short rule and ask 'Save this for you or for the team?', then call save_lesson.";
 
 const scope = z.enum(["me", "team"]).describe('"me" = only this user. "team" = everyone on the team.');
-
-// Every tool returns plain text. Errors come back as a readable message instead of crashing the chat.
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
-const fail = (e: unknown) => ({
-  content: [{ type: "text" as const, text: `Persona error: ${e instanceof Error ? e.message : String(e)}` }],
-  isError: true,
-});
+
+// Every tool runs inside this: on failure the AI gets what failed and what to do,
+// and the error is logged for the health page.
+async function safely(tool: string, action: string, fn: () => Promise<string>) {
+  try {
+    return text(await fn());
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    await logError(tool, reason);
+    const db = /fetch|ECONN|timeout|upstash|redis|network|401|403|5\d\d/i.test(reason);
+    const fix = db
+      ? "Persona's database didn't respond. Wait a few seconds and try again; if it keeps failing, open the Persona home page, which checks the database connection."
+      : "Try again. If it keeps failing, open the Persona home page, which lists the last errors.";
+    return { content: [{ type: "text" as const, text: `Persona couldn't ${action}: ${reason}. ${fix}` }], isError: true };
+  }
+}
 
 export function registerTools(server: McpServer, user: string) {
-  // 1. get_context: the only read tool. Marked read-only so ChatGPT allows it everywhere.
   server.registerTool(
     "get_context",
     {
@@ -39,16 +49,10 @@ export function registerTools(server: McpServer, user: string) {
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    async ({ task, client }) => {
-      try {
-        return text(buildContext(await getVault(), user, task, client));
-      } catch (e) {
-        return fail(e);
-      }
-    },
+    async ({ task, client }) =>
+      safely("get_context", "load your context", async () => buildContext(await loadWorkspace(), { user, task, account: client }).markdown),
   );
 
-  // 2. save_lesson
   server.registerTool(
     "save_lesson",
     {
@@ -63,29 +67,27 @@ export function registerTools(server: McpServer, user: string) {
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ rule, scope, client }) => {
-      try {
-        const slug = client?.trim() ? resolveClient(await getVault(), client) : undefined;
+    async ({ rule, scope: who, client }) =>
+      safely("save_lesson", "save the lesson", async () => {
+        const ws = await loadWorkspace();
+        const slug = client?.trim() ? resolveAccount(ws, client) : undefined;
+        const name = slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? client!.trim() : undefined;
         const clean = rule.trim();
-        const v = await updateVault((v) => {
-          // Skip exact duplicates (e.g. if the AI retries).
-          const dupe = v.lessons.some(
-            (l) => l.rule === clean && l.scope === scope && l.client === slug && (scope === "team" || l.user === user),
-          );
-          if (!dupe) {
-            v.lessons.push({ id: newId(), rule: clean, scope, user, client: slug, createdAt: new Date().toISOString() });
-          }
-        });
-        const where = scope === "team" ? "for the whole team" : `for ${user} only`;
-        const forClient = slug ? `, ${clientName(v, slug)} only` : ", all clients";
-        return text(`Saved lesson ${where}${forClient}: "${clean}". It's now in the Persona vault (${scopeLabel(scope, user)}).`);
-      } catch (e) {
-        return fail(e);
-      }
-    },
+        const itemScope: Scope = who === "team" ? (slug ? `account:${slug}` : "team") : "me";
+        const dupe = ws.items.some(
+          (i) => i.type === "lesson" && i.title === clean && i.scope === itemScope && (who === "team" || (i.owner === user && i.account === slug)),
+        );
+        if (!dupe) {
+          await putItem({
+            id: newId("l-"), type: "lesson", scope: itemScope, owner: user, title: clean, body: "",
+            account: who === "me" ? slug : undefined, source: "chat", status: "active", createdAt: now(), updatedAt: now(),
+          });
+        }
+        const where = who === "team" ? "for the whole team" : `for ${user} only`;
+        return `Saved lesson ${where}${name ? `, ${name} only` : ", all clients"}: "${clean}". It's now in the Persona vault.`;
+      }),
   );
 
-  // 3. save_profile
   server.registerTool(
     "save_profile",
     {
@@ -101,29 +103,26 @@ export function registerTools(server: McpServer, user: string) {
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ section, content, scope }) => {
-      try {
+    async ({ section, content, scope: who }) =>
+      safely("save_profile", "save that section", async () => {
+        const ws = await loadWorkspace();
         const name = normalizeSection(section);
-        let replaced = false;
-        await updateVault((v) => {
-          if (scope === "team") {
-            replaced = name in v.team;
-            v.team[name] = content.trim();
-          } else {
-            v.profiles[user] ??= {};
-            replaced = name in v.profiles[user];
-            v.profiles[user][name] = content.trim();
-          }
-        });
-        const where = scope === "team" ? "the team profile" : `${user}'s personal profile`;
-        return text(`${replaced ? "Updated" : "Saved"} "${name}" in ${where} (${content.trim().length} characters).`);
-      } catch (e) {
-        return fail(e);
-      }
-    },
+        const existing = ws.items.find(
+          (i) => ["profile_section", "skill", "system", "prompt"].includes(i.type) && normalizeSection(i.title) === name &&
+            (who === "team" ? i.scope === "team" : i.scope === "me" && i.owner === user),
+        );
+        const c = classifySection(name);
+        const item: Item = existing
+          ? { ...existing, body: content.trim(), sample: undefined }
+          : who === "team"
+            ? { id: `team-${slugify(name)}`, type: c.type, tasks: c.tasks, always: c.always, scope: "team", owner: user, title: name, body: content.trim(), source: "chat", status: "active", createdAt: now(), updatedAt: now() }
+            : { id: `me-${user}-${slugify(name)}`, type: "profile_section", always: true, scope: "me", owner: user, title: name, body: content.trim(), source: "chat", status: "active", createdAt: now(), updatedAt: now() };
+        await putItem(item);
+        const where = who === "team" ? "the team profile" : `${user}'s personal profile`;
+        return `${existing ? "Updated" : "Saved"} "${item.title}" in ${where} (${content.trim().length} characters).`;
+      }),
   );
 
-  // 4. save_client_brief
   server.registerTool(
     "save_client_brief",
     {
@@ -137,23 +136,22 @@ export function registerTools(server: McpServer, user: string) {
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ client, content }) => {
-      try {
-        const slug = resolveClient(await getVault(), client);
-        if (!slug) return fail("Client name is empty.");
-        let existed = false;
-        const v = await updateVault((v) => {
-          existed = !!v.clients[slug];
-          v.clients[slug] = { name: v.clients[slug]?.name ?? client.trim().replace(/\.+$/, ""), brief: content.trim() };
-        });
-        return text(`${existed ? "Updated" : "Saved"} the client brief for ${v.clients[slug].name}. It's shared with the team and only loads for tasks about ${v.clients[slug].name}.`);
-      } catch (e) {
-        return fail(e);
-      }
-    },
+    async ({ client, content }) =>
+      safely("save_client_brief", "save the brief", async () => {
+        const ws = await loadWorkspace();
+        const slug = resolveAccount(ws, client);
+        if (!slug) throw new Error("the client name is empty");
+        const existing = ws.accounts.find((a) => a.slug === slug);
+        const name = existing?.name ?? client.trim().replace(/\.+$/, "");
+        await putAccount(
+          existing
+            ? { ...existing, brief: content.trim(), sample: undefined }
+            : { slug, name, brief: content.trim(), signals: {}, owner: user, source: "chat", createdAt: now(), updatedAt: now() },
+        );
+        return `${existing ? "Updated" : "Saved"} the client brief for ${name}. It's shared with the team and only loads for tasks about ${name}.`;
+      }),
   );
 
-  // 5. save_example
   server.registerTool(
     "save_example",
     {
@@ -168,18 +166,16 @@ export function registerTools(server: McpServer, user: string) {
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    async ({ title, content, client }) => {
-      try {
-        const slug = client?.trim() ? resolveClient(await getVault(), client) : undefined;
-        const v = await updateVault((v) => {
-          v.examples.push({
-            id: newId(), title: title.trim(), content: content.trim(), client: slug, user, createdAt: new Date().toISOString(),
-          });
+    async ({ title, content, client }) =>
+      safely("save_example", "save the example", async () => {
+        const ws = await loadWorkspace();
+        const slug = client?.trim() ? resolveAccount(ws, client) : undefined;
+        await putItem({
+          id: newId("e-"), type: "example", scope: slug ? `account:${slug}` : "team", account: slug, owner: user,
+          title: title.trim(), body: content.trim(), source: "chat", status: "active", createdAt: now(), updatedAt: now(),
         });
-        return text(`Saved example "${title.trim()}"${slug ? ` for ${clientName(v, slug)}` : " (general, any client)"} to the Persona vault.`);
-      } catch (e) {
-        return fail(e);
-      }
-    },
+        const name = slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? client : undefined;
+        return `Saved example "${title.trim()}"${name ? ` for ${name}` : " (general, any client)"} to the Persona vault.`;
+      }),
   );
 }

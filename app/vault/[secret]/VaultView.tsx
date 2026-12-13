@@ -2,19 +2,19 @@
 // The live vault screen. Checks for changes every 2 seconds, and anything new or
 // changed glows for a few seconds so the audience sees the AI's saves land.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Vault } from "@/lib/types";
+import type { Workspace, Item as WItem } from "@/lib/types";
 
-type Kind = "profile" | "team" | "client" | "lesson" | "example";
-type Ref = { user?: string; section?: string; slug?: string; id?: string };
+type Kind = "item" | "account";
+type Ref = { id?: string; slug?: string };
 type Field = { name: string; label: string; value: string; multiline?: boolean; options?: string[] };
-type Badge = { text: string; tone: "team" | "me" | "client" };
+type Badge = { text: string; tone: "team" | "me" | "client" | "sample" };
 type Item = { key: string; kind: Kind; ref: Ref; title: string; body: string; badges?: Badge[]; meta?: string; fields: Field[] };
 
 const POLL_MS = 2000;
 const FLASH_MS = 4000;
 
 export default function VaultView({ secret, defaultUsers }: { secret: string; defaultUsers: string[] }) {
-  const [vault, setVault] = useState<Vault | null>(null);
+  const [vault, setVault] = useState<Workspace | null>(null);
   const [storage, setStorage] = useState<string>("redis");
   const [online, setOnline] = useState(true);
   const [flash, setFlash] = useState<Set<string>>(new Set());
@@ -23,8 +23,8 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
   const api = `/api/${safe}/vault`;
 
   // Whenever new data arrives, find items that are new or changed and make them glow.
-  const receive = useCallback((data: { vault: Vault; storage: string }) => {
-    const now = new Map(allItems(data.vault, defaultUsers).map((i) => [i.key, fingerprint(i)]));
+  const receive = useCallback((data: { ws: Workspace; storage: string }) => {
+    const now = new Map(allItems(data.ws, defaultUsers).map((i) => [i.key, fingerprint(i)]));
     if (seen.current) {
       const changed = [...now].filter(([k, f]) => seen.current!.get(k) !== f).map(([k]) => k);
       if (changed.length) {
@@ -33,7 +33,7 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
       }
     }
     seen.current = now;
-    setVault(data.vault);
+    setVault(data.ws);
     setStorage(data.storage);
   }, [defaultUsers]);
 
@@ -61,7 +61,9 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
 
   const send = async (body: object) => {
     const r = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (r.ok) receive(await r.json());
+    const data = await r.json();
+    if (r.ok) receive(data);
+    else alert(data.error ?? "Something went wrong. Check the Persona home page for the error.");
   };
 
   if (!vault) return <main className="vault"><p className="muted">Loading vault…</p></main>;
@@ -77,6 +79,9 @@ export default function VaultView({ secret, defaultUsers }: { secret: string; de
           <span className={`live ${online ? "" : "off"}`}>{online ? "Live" : "Reconnecting…"}</span>
         </div>
         <div className="actions">
+          <label className="btn toggle" title="Sample data only reaches the AI in demo mode">
+            <input type="checkbox" checked={vault.config.demoMode} onChange={(e) => send({ action: "demoMode", on: e.target.checked })} /> Demo mode
+          </label>
           <a className="btn" href={`${api}?download=1`}>Export JSON</a>
           <button className="btn" onClick={() => confirm("Save everything on screen now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>
             Save as demo start
@@ -146,10 +151,12 @@ function Card({ item, flash, send }: { item: Item; flash: boolean; send: (b: obj
     setEditing(true);
   };
   const save = async () => {
-    await send({ action: "edit", kind: item.kind, ref: item.ref, fields: draft });
+    await send(item.kind === "item"
+      ? { action: "item.update", id: item.ref.id, patch: draft }
+      : { action: "account.update", slug: item.ref.slug, patch: draft });
     setEditing(false);
   };
-  const del = () => confirm(`Delete "${item.title}"?`) && send({ action: "delete", kind: item.kind, ref: item.ref });
+  const del = () => confirm(`Delete "${item.title}"?`) && send(item.kind === "item" ? { action: "item.delete", id: item.ref.id } : { action: "account.delete", slug: item.ref.slug });
 
   return (
     <article className={`card ${flash ? "flash" : ""}`}>
@@ -197,59 +204,59 @@ function Card({ item, flash, send }: { item: Item; flash: boolean; send: (b: obj
 
 // ---------- turning the vault into cards ----------
 
-function columns(v: Vault, defaultUsers: string[]) {
-  const name = (slug?: string) => (slug ? v.clients[slug]?.name ?? slug : undefined);
-  const users = [...new Set([...defaultUsers, ...Object.keys(v.profiles)])];
+function columns(ws: Workspace, defaultUsers: string[]) {
+  const acct = (slug?: string) => (slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? slug : undefined);
+  const sample = (x: { sample?: boolean }): Badge[] => (x.sample ? [{ text: "SAMPLE", tone: "sample" }] : []);
+  const users = [...new Set([...defaultUsers, ...ws.members.map((m) => m.id)])];
+  const section = (i: WItem): Item => ({
+    key: `item:${i.id}`, kind: "item", ref: { id: i.id }, title: i.title, body: i.body, badges: sample(i),
+    fields: [{ name: "body", label: i.title, value: i.body, multiline: true }],
+  });
 
   const me = users.map((user) => ({
     user,
-    items: Object.entries(v.profiles[user] ?? {}).map(([section, content]): Item => ({
-      key: `profile:${user}:${section}`, kind: "profile", ref: { user, section }, title: section, body: content,
-      fields: [{ name: "content", label: section, value: content, multiline: true }],
-    })),
+    items: ws.items.filter((i) => i.scope === "me" && i.owner === user && i.type !== "lesson" && i.type !== "example").map(section),
   }));
+  const team = ws.items.filter((i) => i.scope === "team" && i.type !== "lesson" && i.type !== "example").map(section);
 
-  const team = Object.entries(v.team).map(([section, content]): Item => ({
-    key: `team:${section}`, kind: "team", ref: { section }, title: section, body: content,
-    fields: [{ name: "content", label: section, value: content, multiline: true }],
-  }));
-
-  const clients = Object.entries(v.clients).map(([slug, c]): Item => ({
-    key: `client:${slug}`, kind: "client", ref: { slug }, title: c.name, body: c.brief || "(no brief yet)",
+  const clients = ws.accounts.map((a): Item => ({
+    key: `account:${a.slug}`, kind: "account", ref: { slug: a.slug }, title: a.name, body: a.brief || "(no brief yet)", badges: sample(a),
     fields: [
-      { name: "name", label: "Name", value: c.name },
-      { name: "brief", label: "Brief", value: c.brief, multiline: true },
+      { name: "name", label: "Name", value: a.name },
+      { name: "brief", label: "Brief", value: a.brief, multiline: true },
     ],
   }));
 
-  const lessons = [...v.lessons].reverse().map((l): Item => ({
-    key: `lesson:${l.id}`, kind: "lesson", ref: { id: l.id }, title: l.rule, body: "",
-    badges: [
-      l.scope === "team" ? { text: "Team", tone: "team" } : { text: `Only ${l.user}`, tone: "me" },
-      ...(l.client ? [{ text: name(l.client)!, tone: "client" as const }] : []),
-    ],
-    meta: `saved by ${l.user} · ${ago(l.createdAt)}`,
-    fields: [
-      { name: "rule", label: "Rule", value: l.rule, multiline: true },
-      { name: "scope", label: "Who it applies to", value: l.scope, options: ["team", "me"] },
-    ],
-  }));
+  const lessons = ws.items.filter((i) => i.type === "lesson").reverse().map((l): Item => {
+    const forAccount = l.scope.startsWith("account:") ? l.scope.slice(8) : l.account;
+    return {
+      key: `item:${l.id}`, kind: "item", ref: { id: l.id }, title: l.title, body: "",
+      badges: [
+        l.scope === "me" ? { text: `Only ${l.owner}`, tone: "me" } : { text: "Team", tone: "team" },
+        ...(forAccount ? [{ text: acct(forAccount)!, tone: "client" as const }] : []),
+        ...(l.status !== "active" ? [{ text: l.status.toUpperCase(), tone: "sample" as const }] : []),
+        ...sample(l),
+      ],
+      meta: `saved by ${l.owner} · ${ago(l.createdAt)}`,
+      fields: [{ name: "title", label: "Rule", value: l.title, multiline: true }],
+    };
+  });
 
-  const examples = [...v.examples].reverse().map((e): Item => ({
-    key: `example:${e.id}`, kind: "example", ref: { id: e.id }, title: e.title, body: e.content,
-    badges: e.client ? [{ text: name(e.client)!, tone: "client" }] : [],
-    meta: `saved by ${e.user} · ${ago(e.createdAt)}`,
+  const examples = ws.items.filter((i) => i.type === "example").reverse().map((e): Item => ({
+    key: `item:${e.id}`, kind: "item", ref: { id: e.id }, title: e.title, body: e.body,
+    badges: [...(e.account ? [{ text: acct(e.account)!, tone: "client" as const }] : []), ...sample(e)],
+    meta: `saved by ${e.owner} · ${ago(e.createdAt)}`,
     fields: [
       { name: "title", label: "Title", value: e.title },
-      { name: "content", label: "Content", value: e.content, multiline: true },
+      { name: "body", label: "Content", value: e.body, multiline: true },
     ],
   }));
 
   return { me, team, clients, lessons, examples };
 }
 
-function allItems(v: Vault, defaultUsers: string[]): Item[] {
-  const c = columns(v, defaultUsers);
+function allItems(ws: Workspace, defaultUsers: string[]): Item[] {
+  const c = columns(ws, defaultUsers);
   return [...c.me.flatMap((g) => g.items), ...c.team, ...c.clients, ...c.lessons, ...c.examples];
 }
 

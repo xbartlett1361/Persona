@@ -1,8 +1,8 @@
 // The vault page: /vault/YOUR_SECRET.
 // Wrong secret: shows the length and first 3 characters of what YOU typed
 // (never the real secret), so you can compare it with the status page.
-import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/store";
-import { DEFAULT_USERS } from "@/lib/seed";
+import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
+const DEFAULT_USERS = ["xander", "teammate"];
 import VaultView from "./VaultView";
 
 export const dynamic = "force-dynamic";

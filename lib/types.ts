@@ -1,29 +1,100 @@
-// The shape of everything Persona remembers. It all lives in ONE JSON document in Redis.
+// The shape of everything Persona remembers (version 2).
+//
+// Three visible areas:  You (per user) · Team (shared) · Accounts (shared, filtered by assignment)
+// Underneath, everything is a typed Item, stored under its own key so two saves
+// at the same moment can't overwrite each other.
 
-export type Scope = "me" | "team";
+export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "profile_section";
 
-export type Lesson = {
+// "me" = only the owner · "team" = everyone · "account:<slug>" = everyone who can see that account
+export type Scope = "me" | "team" | `account:${string}`;
+
+export type Source = "chat" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration";
+
+// pending = waiting in the lesson inbox · trial = new rule still being proven
+export type Status = "active" | "trial" | "retired" | "pending";
+
+export type Item = {
   id: string;
-  rule: string; // one short rule, e.g. "Never open a proposal with our credentials"
-  scope: Scope; // "me" = only the person who saved it, "team" = everyone
-  user: string; // who saved it
-  client?: string; // client slug, if the lesson only applies to one client
+  type: ItemType;
+  scope: Scope;
+  owner: string; // who created it (a member id, e.g. "xander")
+  createdAt: string;
+  updatedAt: string;
+  source: Source;
+  status: Status;
+  title: string; // section name, lesson rule, example title...
+  body: string; // the content (empty for lessons: the rule is the title)
+  tasks?: string[]; // task types this serves (proposal, cold_email...). Empty = always included
+  always?: boolean; // voice, design, hard rules: included in every get_context
+  account?: string; // a personal lesson that only applies to one account, or the account an example was for
+  sample?: boolean; // demo data: never returned outside demo mode
+  // Examples only: the two layers (client content = body, pattern notes travel to similar accounts)
+  patternNotes?: string;
+  why?: string; // why it worked
+  signals?: Record<string, string>; // the account's signals when the example was made
+  group?: string;
+  runId?: string;
+};
+
+export type Account = {
+  slug: string; // "acme" (see clientSlug)
+  name: string; // "Acme Inc."
+  brief: string;
+  signals: Record<string, string>; // axis id -> value, e.g. { who_pays: "SMB" }
+  group?: string;
+  owner: string;
+  createdAt: string;
+  updatedAt: string;
+  source: Source;
+  sample?: boolean;
+};
+
+export type Member = {
+  id: string; // the name used in the MCP URL
+  name: string;
+  role: string;
+  accounts: string[]; // assigned account slugs
+  allAccounts: boolean; // sees every account (owners, and the original demo users)
+  status: "active" | "left";
   createdAt: string;
 };
 
-export type Example = {
+export type Outcome = "replied" | "meeting" | "won" | "lost" | "no_response";
+
+export type RunItem = { id: string; type: ItemType | "brief"; title: string; why: string };
+
+// One get_context call = one run: what was asked, what Persona chose, and how it turned out.
+export type Run = {
   id: string;
-  title: string;
-  content: string; // a finished piece of work the user approved
-  client?: string; // client slug, if it was for a specific client
   user: string;
+  task: string;
+  taskType: string;
+  account?: string;
+  group?: string;
+  diagnosis: string;
+  matched?: { slug: string; name: string; score: number };
+  used: RunItem[];
+  createdAt: string;
+  outcome?: Outcome;
+  outcomeNote?: string;
+  outcomeAt?: string;
+};
+
+export type Axis = { id: string; name: string; hint?: string };
+
+export type Config = {
+  schema: 2;
+  demoMode: boolean; // only in demo mode does sample data reach get_context
+  kit?: string;
+  axes: Axis[];
   createdAt: string;
 };
 
-export type Vault = {
-  profiles: { [user: string]: { [section: string]: string } }; // personal: voice, preferences
-  team: { [section: string]: string }; // agency voice and skills (proposal, email, research...)
-  clients: { [clientSlug: string]: { name: string; brief: string } };
-  lessons: Lesson[];
-  examples: Example[];
+export type Workspace = {
+  config: Config;
+  items: Item[];
+  accounts: Account[];
+  members: Member[];
+  runs: Run[];
 };

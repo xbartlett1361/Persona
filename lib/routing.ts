@@ -1,0 +1,55 @@
+// Task types and the keyword rules that recognise them.
+// Every skill/system is tagged with the task types it serves; get_context picks
+// items by classifying the task text (or using the task_type the AI passes).
+// To teach Persona a new kind of task, add a line here.
+
+export const TASK_TYPES: Record<string, { label: string; keywords: RegExp }> = {
+  proposal: { label: "Proposal / plan", keywords: /\b(proposals?|growth plan|outbound plan|plan pdf|statement of work|sow|scope of work|pitch doc|strategy doc)\b/ },
+  cold_email: { label: "Cold email / outbound", keywords: /\b(cold (e-?mail|outreach|message)|outbound|outreach|prospecting|sequence|first touch)\b/ },
+  email: { label: "Email / reply", keywords: /\b(e-?mails?|reply|follow[- ]?up|intro note|thank[- ]you note|nudge)\b/ },
+  call_script: { label: "Call script / call prep", keywords: /\b(call scripts?|cold call|discovery call|call prep|talk track|objections?)\b/ },
+  research: { label: "Research", keywords: /\b(research|look up|dossier|competitors?|analy[sz]e|teardown|find out)\b/ },
+  ad_plan: { label: "Ad plan", keywords: /\b(ads?|meta|facebook|instagram ads|paid social|ad plan|creatives?|campaign)\b/ },
+  one_pager: { label: "One-pager", keywords: /\b(one[- ]?pager|leave[- ]?behind|onepager|case study)\b/ },
+  deck: { label: "Deck / slides", keywords: /\b(deck|slides?|presentation)\b/ },
+  post: { label: "Social post", keywords: /\b(linkedin post|post|tweet|thread|caption|content calendar)\b/ },
+};
+
+// Which task types a piece of text asks for. Order matters only for the "main" type.
+export function classifyTask(text: string): string[] {
+  const t = text.toLowerCase();
+  const hits = Object.entries(TASK_TYPES).filter(([, v]) => v.keywords.test(t)).map(([k]) => k);
+  // "cold email" also matches plain "email": keep both, cold first.
+  return hits;
+}
+
+// Sections that are always included, whatever the task: voice, design, hard rules.
+export const ALWAYS_SECTION = /\b(voice|tone|design|format|brand|style guide|hard rules?|about)\b/;
+export const SYSTEM_SECTION = /\b(system|map|diagnostic|framework|playbook|method)\b/;
+
+// Known section names from the original data, with the tasks they serve.
+// Anything not listed is tagged from its name with classifyTask; if nothing
+// matches it's included always (safer than silently dropping it).
+const KNOWN: Record<string, { type: "skill" | "system" | "profile_section"; tasks?: string[]; always?: boolean }> = {
+  voice: { type: "profile_section", always: true },
+  "pdf design": { type: "profile_section", always: true },
+  "pdf format": { type: "profile_section", always: true },
+  design: { type: "profile_section", always: true },
+  email: { type: "skill", tasks: ["email", "cold_email"] },
+  proposal: { type: "skill", tasks: ["proposal", "one_pager", "deck"] },
+  research: { type: "skill", tasks: ["research", "proposal", "cold_email", "call_script"] },
+  outbound: { type: "skill", tasks: ["cold_email", "call_script"] },
+  "gtm diagnostic": { type: "system", tasks: ["proposal", "ad_plan", "research", "one_pager", "deck", "call_script"] },
+  "diagnostic map": { type: "system", tasks: ["proposal", "ad_plan", "research", "one_pager", "deck", "call_script"] },
+  "outbound system": { type: "system", tasks: ["cold_email", "call_script", "proposal"] },
+  "meta ads system": { type: "system", tasks: ["ad_plan", "proposal"] },
+};
+
+export function classifySection(name: string): { type: "skill" | "system" | "profile_section"; tasks?: string[]; always?: boolean } {
+  const n = name.toLowerCase().trim();
+  if (KNOWN[n]) return KNOWN[n];
+  if (ALWAYS_SECTION.test(n)) return { type: "profile_section", always: true };
+  const tasks = classifyTask(n);
+  const type = SYSTEM_SECTION.test(n) ? "system" : "skill";
+  return tasks.length ? { type, tasks } : { type, always: true };
+}

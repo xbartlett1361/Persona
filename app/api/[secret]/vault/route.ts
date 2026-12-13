@@ -1,79 +1,69 @@
 // What the vault web page talks to.
-//   GET                -> the whole vault as JSON (polled every 2 seconds)
+//   GET                -> the whole workspace as JSON (polled every 2 seconds)
 //   GET ?download=1    -> the same, as a downloadable file (Export JSON)
-//   POST {action: ...} -> edit, delete, reset, save as demo start, or clear all
-import { getVault, updateVault, resetVault, saveAsDemoStart, clearVault, isValidSecret, storageMode, normalizeSection } from "@/lib/store";
-import type { Vault } from "@/lib/types";
+//   POST {action: ...} -> edit, delete, reset, save as demo start, clear all, demo mode
+import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
+import { storageMode } from "@/lib/kv";
+import { isValidSecret, WRONG_SECRET } from "@/lib/util";
+import type { Item, Account } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ secret: string }> };
+const deny = () => Response.json({ error: WRONG_SECRET }, { status: 404 });
 
 export async function GET(req: Request, { params }: Ctx) {
-  const { secret } = await params;
-  if (!isValidSecret(secret)) return new Response("Not found", { status: 404 });
-  const vault = await getVault();
-
+  if (!isValidSecret((await params).secret)) return deny();
+  const ws = await loadWorkspace();
   if (new URL(req.url).searchParams.get("download")) {
-    return new Response(JSON.stringify(vault, null, 2), {
+    return new Response(JSON.stringify(ws, null, 2), {
       headers: {
         "Content-Type": "application/json",
-        "Content-Disposition": `attachment; filename="persona-vault-${new Date().toISOString().slice(0, 10)}.json"`,
+        "Content-Disposition": `attachment; filename="persona-workspace-${new Date().toISOString().slice(0, 10)}.json"`,
       },
     });
   }
-  return Response.json({ vault, storage: storageMode }, { headers: { "Cache-Control": "no-store" } });
+  return Response.json({ ws, storage: storageMode }, { headers: { "Cache-Control": "no-store" } });
 }
 
-// The things the page can ask for.
 type Body =
   | { action: "reset" | "saveStart" | "clear" }
-  | { action: "delete"; kind: Kind; ref: Ref }
-  | { action: "edit"; kind: Kind; ref: Ref; fields: Record<string, string> };
-type Kind = "profile" | "team" | "client" | "lesson" | "example";
-type Ref = { user?: string; section?: string; slug?: string; id?: string };
+  | { action: "demoMode"; on: boolean }
+  | { action: "item.update"; id: string; patch: Partial<Item> }
+  | { action: "item.delete"; id: string }
+  | { action: "account.update"; slug: string; patch: Partial<Account> }
+  | { action: "account.delete"; slug: string };
 
 export async function POST(req: Request, { params }: Ctx) {
-  const { secret } = await params;
-  if (!isValidSecret(secret)) return new Response("Not found", { status: 404 });
+  if (!isValidSecret((await params).secret)) return deny();
   const body = (await req.json()) as Body;
-
-  if (body.action === "reset") return Response.json({ vault: await resetVault(), storage: storageMode });
-  if (body.action === "saveStart") return Response.json({ vault: await saveAsDemoStart(), storage: storageMode });
-  if (body.action === "clear") return Response.json({ vault: await clearVault(), storage: storageMode });
-
-  const vault = await updateVault((v) => {
-    if (body.action === "delete") remove(v, body.kind, body.ref);
-    if (body.action === "edit") edit(v, body.kind, body.ref, body.fields);
-  });
-  return Response.json({ vault, storage: storageMode });
-}
-
-function remove(v: Vault, kind: Kind, ref: Ref) {
-  if (kind === "profile" && ref.user && ref.section) delete v.profiles[ref.user]?.[ref.section];
-  if (kind === "team" && ref.section) delete v.team[ref.section];
-  if (kind === "client" && ref.slug) delete v.clients[ref.slug];
-  if (kind === "lesson") v.lessons = v.lessons.filter((l) => l.id !== ref.id);
-  if (kind === "example") v.examples = v.examples.filter((e) => e.id !== ref.id);
-}
-
-function edit(v: Vault, kind: Kind, ref: Ref, f: Record<string, string>) {
-  if (kind === "profile" && ref.user && ref.section && v.profiles[ref.user]) {
-    v.profiles[ref.user][ref.section] = f.content;
-  }
-  if (kind === "team" && ref.section) v.team[normalizeSection(ref.section)] = f.content;
-  if (kind === "client" && ref.slug && v.clients[ref.slug]) {
-    v.clients[ref.slug] = { name: f.name || v.clients[ref.slug].name, brief: f.brief };
-  }
-  if (kind === "lesson") {
-    const l = v.lessons.find((l) => l.id === ref.id);
-    if (l) {
-      l.rule = f.rule;
-      if (f.scope === "me" || f.scope === "team") l.scope = f.scope;
+  try {
+    switch (body.action) {
+      case "reset": await resetToDemoStart(); break;
+      case "saveStart": await saveAsDemoStart(); break;
+      case "clear": await clearAll(); break;
+      case "demoMode": await setConfig({ demoMode: body.on }); break;
+      case "item.update": {
+        const ws = await loadWorkspace();
+        const item = ws.items.find((i) => i.id === body.id);
+        if (!item) throw new Error("that item no longer exists (it may have been deleted)");
+        await putItem({ ...item, ...body.patch, id: item.id });
+        break;
+      }
+      case "item.delete": await deleteItem(body.id); break;
+      case "account.update": {
+        const ws = await loadWorkspace();
+        const a = ws.accounts.find((x) => x.slug === body.slug);
+        if (!a) throw new Error("that account no longer exists");
+        await putAccount({ ...a, ...body.patch, slug: a.slug });
+        break;
+      }
+      case "account.delete": await deleteAccount(body.slug); break;
     }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await logError(`vault ${body.action}`, msg);
+    return Response.json({ error: `Couldn't ${body.action.replace(".", " ")}: ${msg}` }, { status: 500 });
   }
-  if (kind === "example") {
-    const e = v.examples.find((e) => e.id === ref.id);
-    if (e) Object.assign(e, { title: f.title, content: f.content });
-  }
+  return Response.json({ ws: await loadWorkspace(), storage: storageMode });
 }

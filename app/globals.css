@@ -83,3 +83,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .edit input, .edit textarea, .edit select { background: #000; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; resize: vertical; }
 .edit input:focus, .edit textarea:focus { outline: none; border-color: #555; }
 .edit-actions { display: flex; gap: 6px; }
+.h-small { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-top: 28px; }
+.errors { font-size: 13px; line-height: 1.6 !important; }
+.badge.sample { color: #f5d90a; border-color: #5c5200; background: #2a2500; }
+.toggle { display: inline-flex; align-items: center; gap: 6px; }

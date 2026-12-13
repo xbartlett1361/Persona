@@ -1,6 +1,6 @@
 // Starter data so the vault isn't empty after deploy. "Reset demo" restores exactly this.
 // Edit freely: it's just text. Everything here is fictional.
-import type { Vault } from "./types";
+import type { Vault } from "./v1";
 
 // These users always show up on the vault page, even before they've saved anything.
 export const DEFAULT_USERS = ["xander", "teammate"];
