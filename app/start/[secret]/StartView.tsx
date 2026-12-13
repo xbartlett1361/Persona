@@ -1,5 +1,7 @@
 "use client";
-// The onboarding flow, one screen: 1 upload, 2 what Persona learned, 3 pitch.
+// Onboarding. The main path is free: connect, then paste a prompt into your own
+// Claude chat, which saves through the save_onboarding tool. The optional
+// upload-here path (1 upload, 2 what Persona learned, 3 pitch) uses API credits.
 import { useEffect, useRef, useState } from "react";
 import type { Learned } from "@/lib/prompts";
 import { cardParts, PARTS, MAX_CORRECTIONS, type Part } from "@/lib/onboard-shared";
@@ -16,9 +18,84 @@ type Pitch = {
   rationale: { account_type: string; matched_past_work: string; rules_applied: string[] };
 };
 
-export default function StartView(p: { secret: string; initialUser: string; importId?: string; google: boolean; keyMissing?: string }) {
-  const api = `/api/${encodeURIComponent(p.secret)}/onboard`;
+type Props = { secret: string; initialUser: string; importId?: string; google: boolean; keyMissing?: string };
+
+// The prompt the user pastes into Claude for the free path.
+const chatPrompt = (user: string) => `I've attached some of my own work (proposals, decks, sent emails). Learn how I work from it, for Persona.
+
+1. Call Persona's get_context first so you know the grouping axes.
+2. Show me "Here's what I learned about you" in five parts: my voice, the templates and structures I reuse, how I research, my past clients grouped by signal, and my open pipeline. Only include what the files actually show.
+3. Ask me to correct up to 3 things.
+4. When I say it looks right, save everything with Persona's save_onboarding tool (my corrections included).
+5. Then ask me "Who are you pitching this week?" and draft for them with get_context, ending with the Persona rationale.
+
+(I'm ${user} in Persona.)`;
+
+export default function StartView(p: Props) {
   const [user, setUser] = useState(p.initialUser);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [origin, setOrigin] = useState(""); // set after load, so server and browser render the same first
+  useEffect(() => setOrigin(window.location.origin), []);
+  const connector = `${origin}/api/${encodeURIComponent(p.secret)}/${user}/mcp`;
+  const copy = async (what: string, text: string) => {
+    try { await navigator.clipboard.writeText(text); setCopied(what); setTimeout(() => setCopied(null), 2500); }
+    catch { prompt("Copy this:", text); }
+  };
+  return (
+    <main className="start">
+      <header className="bar">
+        <b>Persona</b>
+        <a href={`/vault/${encodeURIComponent(p.secret)}`}>Open the vault</a>
+      </header>
+
+      <section className="band hero">
+        <div className="inner">
+          <h1>Teach Persona how you work.</h1>
+          <p>It happens in your own Claude chat, so it&apos;s free: it runs on the Claude plan you already have, not on API credits. Takes about five minutes.</p>
+          <label className="who">Your name <input value={user} onChange={(e) => setUser(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} /></label>
+        </div>
+      </section>
+
+      <div className="wrap">
+        <section className="panel">
+          <h2><span className="step">1</span> Connect Persona to Claude</h2>
+          <p>In Claude: <b>Settings → Connectors → Add custom connector</b>, name it Persona, and paste this link. (ChatGPT: Settings → Connectors → Create.) Already connected? Skip this.</p>
+          <div className="copy-row"><code>{connector}</code><button className="pill dark" onClick={() => copy("link", connector)}>{copied === "link" ? "Copied" : "Copy link"}</button></div>
+        </section>
+
+        <section className="panel">
+          <h2><span className="step">2</span> Start a new chat, attach your work, paste this</h2>
+          <p>Attach 3 to 10 things you wrote: proposals, decks as PDF, sent emails. Then paste:</p>
+          <textarea className="prompt" readOnly rows={14} value={chatPrompt(user)} onFocus={(e) => e.target.select()} />
+          <div className="row"><button className="pill dark" onClick={() => copy("prompt", chatPrompt(user))}>{copied === "prompt" ? "Copied" : "Copy the prompt"}</button></div>
+          <p className="fine">Tip: if Gmail or Google Drive is connected in Claude, add &quot;also read my last 30 sent emails&quot; instead of attaching files. Never collected: personal accounts and private chats.</p>
+        </section>
+
+        <section className="panel">
+          <h2><span className="step">3</span> Watch it land</h2>
+          <p>Claude shows you five parts, you correct up to three, and it saves. Your voice appears under <b>You</b> in the vault, past clients and pipeline under <b>Accounts</b>, and each correction becomes a personal lesson. Then it asks who you&apos;re pitching this week and drafts for them.</p>
+          <div className="row"><a className="pill ring" href={`/vault/${encodeURIComponent(p.secret)}`}>Open the vault</a></div>
+        </section>
+
+        <details className="panel paid" open={!!p.importId}>
+          <summary>Or upload here instead (uses Anthropic API credits)</summary>
+          {p.keyMissing ? (
+            <p className="fine">This optional path has Persona call Claude itself, which needs a separate Anthropic API key that bills per use. You don&apos;t need it: the steps above do the same thing for free.</p>
+          ) : (
+            <>
+              <p className="fine">This path calls Claude from Persona&apos;s server with your ANTHROPIC_API_KEY, billed per use (roughly a few cents per run). Delete the key in Vercel to switch it off.</p>
+              <PaidFlow {...p} user={user} />
+            </>
+          )}
+        </details>
+      </div>
+    </main>
+  );
+}
+
+function PaidFlow(p: Props & { user: string }) {
+  const api = `/api/${encodeURIComponent(p.secret)}/onboard`;
+  const user = p.user;
   const [files, setFiles] = useState<File[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -82,22 +159,7 @@ export default function StartView(p: { secret: string; initialUser: string; impo
   };
 
   return (
-    <main className="start">
-      <header className="bar">
-        <b>Persona</b>
-        <a href={`/vault/${encodeURIComponent(p.secret)}`}>Open the vault</a>
-      </header>
-
-      <section className="band hero">
-        <div className="inner">
-          <h1>Teach Persona how you work.</h1>
-          <p>Drop in a few things you wrote: proposals, decks as PDF, sent emails. Persona reads them, tells you what it learned, and drafts for this week&apos;s prospect in your voice.</p>
-          <label className="who">Your name <input value={user} onChange={(e) => setUser(e.target.value.toLowerCase())} /></label>
-        </div>
-      </section>
-
-      <div className="wrap">
-        {p.keyMissing && <div className="notice">{p.keyMissing}</div>}
+      <div className="paid-flow">
         {error && <div className="notice err" role="alert">{error}</div>}
         {busy && <div className="notice busy" aria-live="polite">{busy}</div>}
 
@@ -199,6 +261,5 @@ export default function StartView(p: { secret: string; initialUser: string; impo
           </section>
         )}
       </div>
-    </main>
   );
 }

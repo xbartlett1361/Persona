@@ -10,19 +10,22 @@ import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope, Outcome } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
+import { learnedRecords } from "./onboard-records";
+import type { Learned } from "./prompts";
 
 // Sent to the AI when it connects. ChatGPT may ignore these, so the same rules
 // are also in the tool descriptions and the standing instruction.
 export const SERVER_INSTRUCTIONS =
   "Persona is the user's shared memory: who they are, who their clients are, and what they've learned. " +
   "Call get_context FIRST, before any writing, research or planning task, every time, and pass the client name if there is one. " +
-  "When the user corrects you or states a preference, propose one short rule and ask 'Save this for you or for the team?', then call save_lesson.";
+  "When the user corrects you or states a preference, propose one short rule and ask 'Save this for you or for the team?', then call save_lesson. " +
+  "When the user shares their own past work so you can learn how they work, follow the save_onboarding steps.";
 
 const scope = z.enum(["me", "team"]).describe('"me" = only this user. "team" = everyone on the team.');
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
 const notAssigned = (user: string, name: string) =>
-  `${user} isn't assigned to ${name}. Ask the account's owner to assign it in the Persona vault (Team → Members).`;
+  `${user} isn't assigned to ${name}. Ask the account's owner to assign it in the Persona vault (Team → People).`;
 
 // Every tool runs inside this: on failure the AI gets what failed and what to do,
 // and the error is logged for the health page.
@@ -272,4 +275,76 @@ export function registerTools(server: McpServer, user: string) {
         ].join("\n");
       }),
   );
+
+  // Free onboarding: the AI the user already pays for reads their files in the
+  // chat, and this tool only stores what it learned. No API credits involved.
+  const sig = () => z.array(z.object({ axis: z.string(), value: z.string() })).optional()
+    .describe("Signals on the grouping axes get_context lists, e.g. [{axis: 'who_pays', value: 'SMB'}]. Leave out what the files don't show.");
+  server.registerTool(
+    "save_onboarding",
+    {
+      title: "Save what you learned about me",
+      description:
+        "Onboarding. Use when the user shares their own past work (proposals, emails, decks) and asks you to learn how they work. " +
+        "First show them 'Here's what I learned about you' in five parts: voice, templates, research, past clients grouped by signal, open pipeline. " +
+        "Let them correct up to 3 things, then call this once with all five parts and their corrections. " +
+        "Saves to their personal profile; past clients and pipeline become shared accounts. Then ask 'Who are you pitching this week?' and call get_context for that prospect.",
+      inputSchema: z.object({
+        voice: z.object({ summary: z.string(), rules: z.array(z.string()) }).optional().describe("How they write: a two-sentence summary and 4-8 concrete rules."),
+        templates: z.array(z.object({ name: z.string(), structure: z.string(), used_for: z.string() })).optional()
+          .describe("Structures they reuse, each with numbered steps."),
+        research: z.object({ summary: z.string(), steps: z.array(z.string()) }).optional().describe("How they research a prospect."),
+        past_clients: z.array(z.object({
+          name: z.string(), signals: sig(), what_worked: z.string(),
+          pattern: z.string().optional().describe("The reusable reasoning, with no client names or identifying details."),
+        })).optional(),
+        pipeline: z.array(z.object({ name: z.string(), stage: z.string(), next_step: z.string(), signals: sig() })).optional(),
+        corrections: z.array(z.object({
+          part: z.enum(["voice", "templates", "research", "past_clients", "pipeline"]),
+          text: z.string().describe("The correction as a short rule, e.g. 'I never use bullet points in cold emails.'"),
+        })).optional().describe("Up to 3. Each becomes a personal lesson."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) =>
+      safely("save_onboarding", "save what you learned", async () => {
+        const ws = await loadWorkspace();
+        const learned = toLearned(ws, input);
+        const { items, accounts } = learnedRecords(ws, learned, user, input.corrections ?? []);
+        // Never touch an existing account this person isn't assigned to.
+        const blocked = new Set(accounts.filter((a) => ws.accounts.some((x) => x.slug === a.slug) && !canSeeAccount(ws, user, a.slug)).map((a) => a.slug));
+        const okItems = items.filter((i) => !i.account || !blocked.has(i.account));
+        const okAccounts = accounts.filter((a) => !blocked.has(a.slug));
+        await Promise.all([...okItems.map(putItem), ...okAccounts.map(putAccount)]);
+        const sections = okItems.filter((i) => i.type === "profile_section").length;
+        const lessons = okItems.filter((i) => i.type === "lesson").length;
+        const examples = okItems.filter((i) => i.type === "example").length;
+        return [
+          `Saved for ${user}: ${sections} profile section${sections === 1 ? "" : "s"}, ${okAccounts.length} account${okAccounts.length === 1 ? "" : "s"}, ${examples} past-work pattern${examples === 1 ? "" : "s"}, ${lessons} lesson${lessons === 1 ? "" : "s"} from corrections. It's in the Persona vault now.`,
+          ...(blocked.size ? [`Skipped ${blocked.size} account${blocked.size === 1 ? "" : "s"} ${user} isn't assigned to.`] : []),
+          "",
+          "Next: ask the user \"Who are you pitching this week?\", then call get_context with that client and draft for them.",
+        ].join("\n");
+      }),
+  );
+}
+
+type SigIn = { axis: string; value: string }[] | undefined;
+type OnboardingIn = {
+  voice?: Learned["voice"]; templates?: Learned["templates"]; research?: Learned["research"];
+  past_clients?: { name: string; signals?: SigIn; what_worked: string; pattern?: string }[];
+  pipeline?: { name: string; stage: string; next_step: string; signals?: SigIn }[];
+};
+
+// Fill gaps and map axis names ("Who pays") to their ids ("who_pays").
+export function toLearned(ws: Parameters<typeof normalizeSignals>[0], x: OnboardingIn): Learned {
+  const sigs = (list: SigIn) =>
+    Object.entries(normalizeSignals(ws, Object.fromEntries((list ?? []).map((s) => [s.axis, s.value])))).map(([axis, value]) => ({ axis, value }));
+  return {
+    voice: x.voice ?? { summary: "", rules: [] },
+    templates: x.templates ?? [],
+    research: x.research ?? { summary: "", steps: [] },
+    past_clients: (x.past_clients ?? []).map((c) => ({ name: c.name, signals: sigs(c.signals), what_worked: c.what_worked, pattern: c.pattern ?? "" })),
+    pipeline: (x.pipeline ?? []).map((d) => ({ name: d.name, stage: d.stage, next_step: d.next_step, signals: sigs(d.signals) })),
+  };
 }

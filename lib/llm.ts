@@ -16,7 +16,7 @@ export interface Llm {
 }
 
 export const NO_KEY =
-  "Persona needs an Anthropic API key for this step. In Vercel: Settings → Environment Variables → add ANTHROPIC_API_KEY (from platform.claude.com → API keys), tick Production, save, then redeploy.";
+  "This optional upload-here step needs an Anthropic API key (billed per use). The free way is to do onboarding inside your own Claude chat: see steps 1-3 on this page. To use this step anyway, in Vercel: Settings → Environment Variables → add ANTHROPIC_API_KEY (from platform.claude.com → API keys), tick Production, save, then redeploy.";
 
 export const hasKey = () => !!process.env.ANTHROPIC_API_KEY?.trim();
 

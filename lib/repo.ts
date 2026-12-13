@@ -25,13 +25,27 @@ const K = {
 async function ensureConfig(): Promise<Config> {
   const c = await kv().get<Config>(K.config);
   if (c) return c;
+  // Safety: if v2 data already exists, the config read just came back empty
+  // (a blip, or it was deleted). Recreate the config only; never wipe the data.
+  const existing = await kv().hgetall<Item>(K.items);
+  if (Object.keys(existing).length) {
+    const fresh = sampleWorkspace().config;
+    const config: Config = { ...fresh, demoMode: Object.values(existing).some((i) => i.sample) };
+    await kv().set(K.config, config);
+    return config;
+  }
   const v1 = await kv().get<Vault>(K.v1);
   const ws = v1 ? migrateV1(v1) : sampleWorkspace();
   await writeWorkspace(ws);
   return ws.config;
 }
 
-const byCreated = <T extends { createdAt: string }>(a: T, b: T) => a.createdAt.localeCompare(b.createdAt);
+// Ties (e.g. everything from one migration shares a timestamp) break on the id,
+// so the order never changes between refreshes. The database returns hash
+// fields in no fixed order.
+const idOf = (x: object) => String((x as { id?: string; slug?: string }).id ?? (x as { slug?: string }).slug ?? "");
+const byCreated = <T extends { createdAt: string }>(a: T, b: T) =>
+  a.createdAt.localeCompare(b.createdAt) || idOf(a).localeCompare(idOf(b));
 
 export async function loadWorkspace(): Promise<Workspace> {
   const config = await ensureConfig();

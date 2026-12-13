@@ -1,33 +1,24 @@
 "use client";
-// Members (invite, assign accounts, offboard) and the lesson inbox.
+// Members (invite, assign accounts, offboard) and lesson-inbox cards.
 import { useState } from "react";
 import type { Workspace, Member, Item } from "@/lib/types";
-import type { Send } from "./VaultView";
+import type { Send } from "./cards";
 
-export function MembersPanel({ ws, send, api, secretPath }: { ws: Workspace; send: Send; api: string; secretPath: string }) {
-  const [inviting, setInviting] = useState(false);
-  const [invited, setInvited] = useState<string | null>(null);
+// Shown once after an invite: the two links to send the new member.
+export function InviteDone({ id, secretPath, done }: { id: string; secretPath: string; done: () => void }) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   return (
-    <div className="sub">
-      <h3>Members<span className="count">{ws.members.filter((m) => m.status === "active").length}</span></h3>
-      {ws.members.map((m) => <MemberRow key={m.id} ws={ws} m={m} send={send} api={api} />)}
-      {invited && (
-        <div className="invite-done">
-          <p><b>Send {invited} these two links:</b></p>
-          <p>Connector URL (Claude → Settings → Connectors → Add custom connector):<br /><code>{origin}/api/{secretPath}/{invited}/mcp</code></p>
-          <p>Onboarding: <code>{origin}/start/{secretPath}?user={invited}</code></p>
-          <p className="never">Never collected: personal accounts and private chats.</p>
-          <button className="btn" onClick={() => setInvited(null)}>Done</button>
-        </div>
-      )}
-      {inviting ? <InviteForm ws={ws} send={send} done={(id) => { setInviting(false); setInvited(id); }} cancel={() => setInviting(false)} />
-        : <button className="btn" onClick={() => setInviting(true)}>Invite a member</button>}
+    <div className="invite-done">
+      <p><b>Send {id} these two links:</b></p>
+      <p>Connector URL (Claude → Settings → Connectors → Add custom connector):<br /><code>{origin}/api/{secretPath}/{id}/mcp</code></p>
+      <p>Onboarding (free, runs in their own Claude): <code>{origin}/start/{secretPath}?user={id}</code></p>
+      <p className="never">Never collected: personal accounts and private chats.</p>
+      <button className="btn" onClick={done}>Done</button>
     </div>
   );
 }
 
-function InviteForm({ ws, send, done, cancel }: { ws: Workspace; send: Send; done: (id: string) => void; cancel: () => void }) {
+export function InviteForm({ ws, send, done, cancel }: { ws: Workspace; send: Send; done: (id: string) => void; cancel: () => void }) {
   const [m, setM] = useState({ name: "", role: "member", email: "", accounts: [] as string[], allAccounts: false });
   const id = m.name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
   const submit = async () => {
@@ -64,7 +55,7 @@ function AccountPicker({ ws, value, all, onChange }: { ws: Workspace; value: str
   );
 }
 
-function MemberRow({ ws, m, send, api }: { ws: Workspace; m: Member; send: Send; api: string }) {
+export function MemberRow({ ws, m, send, api }: { ws: Workspace; m: Member; send: Send; api: string }) {
   const [editing, setEditing] = useState(false);
   const [d, setD] = useState(m);
   const names = m.allAccounts ? "all accounts" : m.accounts.map((s) => ws.accounts.find((a) => a.slug === s)?.name ?? s).join(", ") || "no accounts yet (only the ones they create)";
@@ -112,19 +103,7 @@ function MemberRow({ ws, m, send, api }: { ws: Workspace; m: Member; send: Send;
 
 // ---------- inbox ----------
 
-export function InboxPanel({ ws, send, isFlash }: { ws: Workspace; send: Send; isFlash: (k: string) => boolean }) {
-  const pending = ws.items.filter((i) => i.status === "pending").reverse();
-  if (!pending.length) return null;
-  return (
-    <div className="sub inbox">
-      <h3>Lesson inbox<span className="count">{pending.length}</span></h3>
-      <p className="hint">Emailed in. Nothing here reaches the AI until you approve it.</p>
-      {pending.map((l) => <PendingCard key={l.id} ws={ws} l={l} send={send} flash={isFlash(`item:${l.id}`)} />)}
-    </div>
-  );
-}
-
-function PendingCard({ ws, l, send, flash }: { ws: Workspace; l: Item; send: Send; flash: boolean }) {
+export function PendingCard({ ws, l, send, flash }: { ws: Workspace; l: Item; send: Send; flash: boolean }) {
   const active = ws.members.filter((m) => m.status === "active");
   const [target, setTarget] = useState(l.owner !== "inbox" && active.some((m) => m.id === l.owner) ? `me:${l.owner}` : "team");
   const [text, setText] = useState(l.title);

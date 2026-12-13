@@ -1,42 +1,68 @@
 "use client";
-// The live vault: You · Team · Accounts. Checks for changes every 2 seconds;
-// anything new or changed glows for a few seconds.
+// The live vault, as one dashboard that fits a laptop screen without scrolling:
+// You · Team · Accounts across the top, Runs along the bottom. Everything is a
+// compact tile in a carousel; click a tile to open it in the side drawer.
+// Checks for changes every 2 seconds. New things glow and pop a toast; nothing
+// switches by itself.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Workspace, Item, Account, Axis, Run, Outcome } from "@/lib/types";
-import { Card, Highlighted, type CardData, type Badge } from "./Card";
-import { MembersPanel, InboxPanel } from "./People";
-import { DEFAULT_KIT, KITS } from "@/lib/kits";
-import { lessonStats, lessonFlags, canPromote, OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
+import type { Workspace, Item, Account, Run, Member } from "@/lib/types";
+import { Card } from "./Card";
+import { InviteForm, InviteDone, MemberRow, PendingCard } from "./People";
+import { KITS } from "@/lib/kits";
+import { OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
+import { bucketAccounts, GROUP } from "@/lib/grouping-shared";
+import {
+  itemCard, lessonCard, exampleCard, accountCard, RunCard, AxesEditor, ProposalPanel,
+  effectiveAxes, fingerprints, ago, accountName, type Send, type Proposal,
+} from "./cards";
+import { Carousel, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
+
+export type { Send } from "./cards";
 
 const POLL_MS = 2000;
 const FLASH_MS = 4000;
-
-export type Send = (body: object) => Promise<Record<string, unknown> | null>;
-type Proposal = { axes: string[]; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
+const TOAST_MS = 7000;
 
 export default function VaultView({ secret }: { secret: string }) {
   const [ws, setWs] = useState<Workspace | null>(null);
   const [storage, setStorage] = useState("redis");
   const [online, setOnline] = useState(true);
   const [flash, setFlash] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState<string | null>(null); // what the drawer shows
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [viewerPref, setViewer] = useStored<string>("persona:viewer", "");
+  const [help, setHelp] = useStored<"open" | "closed">("persona:help", "open");
   const seen = useRef<Map<string, string> | null>(null);
+  const lastRaw = useRef("");
+  const toastId = useRef(0);
   const safe = encodeURIComponent(secret);
   const api = `/api/${safe}/vault`;
 
-  // New data in: find what's new or changed and make it glow.
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const toast = useCallback((text: string, key?: string) => {
+    const id = ++toastId.current;
+    setToasts((t) => [...t.slice(-3), { id, text, open: key ? () => setOpen(key) : undefined }]);
+    setTimeout(() => dismiss(id), TOAST_MS);
+  }, [dismiss]);
+
+  // New data in: glow what changed, toast what's new. Never moves the view.
   const receive = useCallback((data: { ws: Workspace; storage: string }) => {
     const now = fingerprints(data.ws);
     if (seen.current) {
-      const changed = [...now].filter(([k, f]) => seen.current!.get(k) !== f).map(([k]) => k);
+      const prev = seen.current;
+      const changed = [...now].filter(([k, f]) => prev.get(k) !== f).map(([k]) => k);
       if (changed.length) {
         setFlash((s) => new Set([...s, ...changed]));
         setTimeout(() => setFlash((s) => new Set([...s].filter((k) => !changed.includes(k)))), FLASH_MS);
       }
+      const added = changed.filter((k) => !prev.has(k));
+      if (added.length > 3) toast(`Vault updated: ${added.length} new things`);
+      else for (const k of added) toast(describe(data.ws, k), k);
     }
     seen.current = now;
     setWs(data.ws);
     setStorage(data.storage);
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     let busy = false;
@@ -46,7 +72,8 @@ export default function VaultView({ secret }: { secret: string }) {
       try {
         const r = await fetch(api, { cache: "no-store" });
         if (!r.ok) throw new Error(String(r.status));
-        receive(await r.json());
+        const raw = await r.text();
+        if (raw !== lastRaw.current) { lastRaw.current = raw; receive(JSON.parse(raw)); } // unchanged: don't re-render
         setOnline(true);
       } catch {
         setOnline(false);
@@ -59,6 +86,13 @@ export default function VaultView({ secret }: { secret: string }) {
     return () => clearInterval(t);
   }, [api, receive]);
 
+  // Close an open menu when clicking anywhere else.
+  useEffect(() => {
+    const close = (e: MouseEvent) => document.querySelectorAll("details.menu[open]").forEach((d) => { if (!d.contains(e.target as Node)) d.removeAttribute("open"); });
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, []);
+
   const send: Send = async (body) => {
     const r = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await r.json();
@@ -66,34 +100,48 @@ export default function VaultView({ secret }: { secret: string }) {
       alert(data.error ?? "Something went wrong. The Persona home page lists recent errors.");
       return null;
     }
+    lastRaw.current = "";
     receive(data);
     return data;
   };
 
   if (!ws) return <main className="vault"><p className="muted">Loading vault…</p></main>;
   const isFlash = (k: string) => flash.has(k);
+  const active = ws.members.filter((m) => m.status === "active");
+  // Default to the first real person, not the sample "teammate".
+  const viewer = active.find((m) => m.id === viewerPref)?.id ?? (active.find((m) => m.id !== "teammate") ?? active[0])?.id ?? "xander";
+  const p: AreaProps = { ws, send, isFlash, openKey: setOpen };
 
   return (
-    <main className="vault">
+    <main className="vault dash">
       <header className="top">
         <div className="brand">
           Persona <span className="muted">vault</span>
           <span className={`live ${online ? "" : "off"}`}>{online ? "Live" : "Reconnecting…"}</span>
         </div>
+        <label className="viewer" title="Changes only the You column and the connector link below it">
+          <span>Viewing as</span>
+          <select value={viewer} onChange={(e) => setViewer(e.target.value)}>
+            {active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            {!active.length && <option value="xander">xander</option>}
+          </select>
+        </label>
         <div className="actions">
+          <button className={`btn ${help === "open" ? "on" : ""}`} onClick={() => setHelp(help === "open" ? "closed" : "open")}>How it works</button>
           <details className="menu">
-            <summary className="btn">Demo{ws.config.demoMode ? ": on" : ""}</summary>
+            <summary className="btn">Demo{ws.config.demoMode ? ": sample on" : ""} ▾</summary>
             <div className="menu-body">
-              <label className="btn toggle" title="Sample data only reaches the AI in demo mode">
-                <input type="checkbox" checked={ws.config.demoMode} onChange={(e) => send({ action: "demoMode", on: e.target.checked })} /> Demo mode
-              </label>
+              <p className="hint">Sample data is <b>{ws.config.demoMode ? "visible to the AI" : "hidden from the AI"}</b>.</p>
+              <button className="btn" onClick={() => send({ action: "demoMode", on: !ws.config.demoMode })}>
+                {ws.config.demoMode ? "Hide sample data from the AI" : "Show sample data to the AI"}
+              </button>
               <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save as demo start</button>
               <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
               <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
             </div>
           </details>
           <details className="menu">
-            <summary className="btn">Export / import</summary>
+            <summary className="btn">Export ▾</summary>
             <div className="menu-body">
               <a className="btn" href={`${api}?download=1`}>Everything (JSON)</a>
               <a className="btn" href={`${api}?format=zip`}>Markdown files (zip)</a>
@@ -114,401 +162,383 @@ export default function VaultView({ secret }: { secret: string }) {
       </header>
 
       {storage !== "redis" && <div className="warn">No database connected. Saves are only in memory. Add Upstash Redis in Vercel → Storage, then redeploy.</div>}
+      {help === "open" && <HowItWorks ws={ws} viewer={viewer} close={() => setHelp("closed")} />}
 
-      <div className="frame">
-        <YouArea ws={ws} send={send} isFlash={isFlash} secret={safe} />
-        <TeamArea ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} />
-        <AccountsArea ws={ws} send={send} isFlash={isFlash} />
+      <div className="board">
+        <YouArea {...p} viewer={viewer} secret={safe} toast={toast} />
+        <TeamArea {...p} />
+        <AccountsArea {...p} />
       </div>
-      <RunsArea ws={ws} send={send} isFlash={isFlash} />
+      <RunsArea {...p} />
+
+      {open && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} />}
+      <Toasts toasts={toasts} dismiss={dismiss} />
     </main>
   );
 }
 
-type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean };
+type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean; openKey: (k: string) => void };
+
+// ---------- how it works ----------
+
+function HowItWorks({ ws, viewer, close }: { ws: Workspace; viewer: string; close: () => void }) {
+  const others = ws.members.filter((m) => m.status === "active" && m.id !== viewer).map((m) => m.name);
+  const sample = ws.members.some((m) => m.id === "teammate" && m.status === "active");
+  return (
+    <section className="how" aria-label="How Persona works">
+      <ol>
+        <li><b>Connect.</b> Each person adds their own connector link to Claude (or ChatGPT) once. Copy yours under You.</li>
+        <li><b>Work as usual.</b> Ask Claude to write anything. It pulls your voice, the playbook, the client and the lessons from here first. Each pull shows up in Runs.</li>
+        <li><b>It learns.</b> Correct Claude and it saves a lesson. Tell it how a pitch went and Persona learns which lessons work for which accounts.</li>
+      </ol>
+      <p className="who-note">
+        <b>{sample ? "Who's \"teammate\"?" : `Who's ${others.length ? others.join(", ") : "on the team"}?`}</b>{" "}
+        {sample
+          ? "A sample second person, to show that personal lessons stay private while team ones are shared (in the demo: xander = Claude, teammate = ChatGPT). Swap in real people under Team → People."
+          : "Everyone on the team has their own link and private lessons; team lessons and the playbook are shared. Manage people under Team → People."}
+        {" "}No API credits: the thinking happens in the Claude you already pay for.
+      </p>
+      <button className="btn" onClick={close}>Got it</button>
+    </section>
+  );
+}
 
 // ---------- You ----------
 
-function YouArea({ ws, send, isFlash, secret }: AreaProps & { secret: string }) {
-  const members = ws.members.filter((m) => m.status === "active").map((m) => m.id);
-  if (!members.length) members.push("xander");
-  const [who, setWho] = useState(members[0]);
-  const mine = ws.items.filter((i) => i.scope === "me" && i.owner === who);
+function YouArea({ ws, isFlash, openKey, viewer, secret, toast }: AreaProps & { viewer: string; secret: string; toast: (t: string) => void }) {
+  const mine = ws.items.filter((i) => i.scope === "me" && i.owner === viewer && i.status !== "pending");
   const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const link = `${origin}/api/${secret}/${viewer}/mcp`;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); toast("Connector link copied. In Claude: Settings → Connectors → Add custom connector."); }
+    catch { prompt("Copy this connector link:", link); }
+  };
+  const tiles = (list: Item[]) => list.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />);
+  const profile = mine.filter((i) => i.type === "profile_section" || i.type === "skill");
+  const lessons = mine.filter((i) => i.type === "lesson").reverse();
+  const prompts = mine.filter((i) => i.type === "prompt");
   return (
-    <section className="area">
-      <h2>You</h2>
-      <div className="chips">
-        {members.map((m) => <button key={m} className={`chip ${m === who ? "on" : ""}`} onClick={() => setWho(m)}>{m}</button>)}
+    <section className="area you">
+      <div className="area-head">
+        <h2>You <span className="as">{viewer}</span></h2>
       </div>
-      <p className="hint">Connector URL: <code>{origin}/api/{secret}/{who}/mcp</code></p>
-      <p className="hint"><a href={`/start/${secret}?user=${who}`}>Onboarding: teach Persona from your files →</a></p>
-      <Sub title="Voice and how I work" cards={mine.filter((i) => i.type === "profile_section" || i.type === "skill").map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
-      <Sub title="Personal lessons" cards={mine.filter((i) => i.type === "lesson").reverse().map((i) => lessonCard(ws, i, send))} isFlash={isFlash} />
-      <Sub title="My go-to prompts" cards={mine.filter((i) => i.type === "prompt").map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
+      <div className="row tight">
+        <button className="btn small" onClick={copy}>Copy my connector link</button>
+        <a className="btn small" href={`/start/${secret}?user=${viewer}`}>Teach it my style</a>
+      </div>
+      <div className="area-body">
+        <Shelf title="Voice and how I work" count={profile.length} empty={<>Not set yet. Use <b>Teach it my style</b>, or tell Claude &quot;save my writing voice to Persona&quot;.</>}>
+          {tiles(profile)}
+        </Shelf>
+        <Shelf title="Personal lessons" count={lessons.length} empty={<>Correct Claude and say &quot;save that for me&quot;. Only {viewer} gets these.</>}>
+          {tiles(lessons)}
+        </Shelf>
+        <Shelf title="My go-to prompts" count={prompts.length} empty="None yet.">
+          {tiles(prompts)}
+        </Shelf>
+      </div>
     </section>
   );
 }
 
 // ---------- Team ----------
 
-function TeamArea({ ws, send, isFlash, api, secretPath }: AreaProps & { api: string; secretPath: string }) {
+type TeamTab = "playbook" | "lessons" | "examples" | "prompts" | "people" | "inbox";
+const TEAM_TABS: TeamTab[] = ["playbook", "lessons", "examples", "prompts", "people", "inbox"];
+const TEAM_HINT: Record<TeamTab, string> = {
+  playbook: "Shared voice and skills. Persona loads the right ones for each kind of task.",
+  lessons: "Rules for everyone, or for one account. Trial lessons become active after a win.",
+  examples: "Approved work. Its pattern notes help similar accounts; its text stays with its client.",
+  prompts: "Shared go-to prompts.",
+  people: "Each person has their own connector link and private lessons. Click someone to edit, assign accounts or offboard.",
+  inbox: "Lessons emailed to Persona wait here. Nothing reaches the AI until you approve it.",
+};
+const EMPTY: Record<string, string> = {
+  playbook: "No playbook yet. Add a starter kit, or tell Claude \"save our proposal structure for the team\".",
+  lessons: "No team lessons yet. Correct Claude and say \"save that for the team\".",
+  examples: "No examples yet. When you like a draft, tell Claude \"save this as an example\".",
+  prompts: "No shared prompts yet.",
+  inbox: "Inbox is empty.",
+};
+
+function TeamArea({ ws, isFlash, openKey, send }: AreaProps) {
+  const [tabPref, setTab] = useStored<TeamTab>("persona:teamTab", "playbook");
+  const tab = TEAM_TABS.includes(tabPref) ? tabPref : "playbook";
   const team = ws.items.filter((i) => i.scope === "team");
-  const playbook = team.filter((i) => ["profile_section", "skill", "system"].includes(i.type));
-  const lessons = ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse();
-  const examples = ws.items.filter((i) => i.type === "example").reverse();
+  const lists: Record<Exclude<TeamTab, "people">, Item[]> = {
+    playbook: team.filter((i) => ["profile_section", "skill", "system"].includes(i.type)),
+    lessons: ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse(),
+    examples: ws.items.filter((i) => i.type === "example").reverse(),
+    prompts: team.filter((i) => i.type === "prompt"),
+    inbox: ws.items.filter((i) => i.status === "pending").reverse(),
+  };
+  const tabs = TEAM_TABS.map((id) => {
+    const keys = id === "people" ? ws.members.map((m) => `member:${m.id}`) : lists[id].map((i) => `item:${i.id}`);
+    const label = id[0].toUpperCase() + id.slice(1);
+    return { id, label, count: id === "people" ? ws.members.filter((m) => m.status === "active").length : keys.length, dot: keys.some(isFlash) };
+  });
+  const kit = KITS.find((k) => k.id === ws.config.kit)?.name;
+
   return (
-    <section className="area">
-      <h2>Team</h2>
-      <div className="row">
-        <span className="hint">Starter kit: {KITS.find((k) => k.id === ws.config.kit)?.name ?? (ws.config.kit === "none" ? "none" : "not applied")}</span>
-        {KITS.map((k) => (
-          <button key={k.id} className="btn" onClick={() => confirm(`Add the "${k.name}" kit? Sections you already have are kept; only missing ones are added.`) && send({ action: "kit.apply", kit: k.id })}>
-            Add {k.name} kit
-          </button>
-        ))}
+    <section className="area team">
+      <div className="area-head">
+        <h2>Team</h2>
+        <details className="menu">
+          <summary className="btn small">Starter kit ▾</summary>
+          <div className="menu-body">
+            <p className="hint">Now: {kit ?? (ws.config.kit === "none" ? "none" : "not applied")}. Adding a kit keeps what you have and fills in missing sections.</p>
+            {KITS.map((k) => (
+              <button key={k.id} className="btn" onClick={() => send({ action: "kit.apply", kit: k.id })}>Add {k.name} kit</button>
+            ))}
+          </div>
+        </details>
       </div>
-      <InboxPanel ws={ws} send={send} isFlash={isFlash} />
-      <MembersPanel ws={ws} send={send} api={api} secretPath={secretPath} />
-      <Sub title="Playbook" cards={playbook.map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
-      <Sub title="Team lessons" cards={lessons.map((i) => lessonCard(ws, i, send))} isFlash={isFlash} />
-      <Sub title="Best examples" cards={examples.map((i) => exampleCard(ws, i, send))} isFlash={isFlash} />
-      <Sub title="Go-to prompts" cards={team.filter((i) => i.type === "prompt").map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
+      <Tabs tabs={tabs} value={tab} onChange={(t) => setTab(t as TeamTab)} label="Team sections" />
+      <p className="hint tab-hint">{TEAM_HINT[tab]}</p>
+      <div className="area-body">
+        {tab === "people" ? (
+          <Carousel label="People" rows={2}>
+            {[
+              ...ws.members.map((m) => <Tile key={m.id} t={memberTile(ws, m)} flash={isFlash(`member:${m.id}`)} onOpen={() => openKey(`member:${m.id}`)} />),
+              <AddTile key="+" label="Invite a member" onClick={() => openKey("invite")} />,
+            ]}
+          </Carousel>
+        ) : (
+          <Carousel label={tab} rows={2} empty={EMPTY[tab]}>
+            {lists[tab].map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
+          </Carousel>
+        )}
+      </div>
     </section>
   );
 }
 
 // ---------- Accounts ----------
 
-function AccountsArea({ ws, send, isFlash }: AreaProps) {
+function AccountsArea({ ws, isFlash, openKey }: AreaProps) {
   const axes = effectiveAxes(ws);
-  const [proposal, setProposal] = useState<Proposal | undefined>(undefined);
-  const [editAxes, setEditAxes] = useState(false);
-  const groups = [...new Set(ws.accounts.map((a) => a.group).filter(Boolean))] as string[];
-
-  const propose = async () => {
-    const r = await send({ action: "groups.propose" });
-    setProposal((r?.proposal as Proposal) ?? null);
-  };
+  const hasGroups = ws.accounts.some((a) => a.group);
+  const [byPref, setBy] = useStored<string>("persona:groupBy", "");
+  const options = [{ id: GROUP, name: "Learned group" }, ...axes.map((a) => ({ id: a.id, name: a.name }))];
+  const by = options.some((o) => o.id === byPref) ? byPref : hasGroups || !axes.length ? GROUP : axes[0].id;
+  const buckets = bucketAccounts(ws.accounts, by);
 
   return (
-    <section className="area">
-      <h2>Accounts</h2>
-      <div className="panel">
-        <div className="panel-head">
-          <b>Grouped by</b>
-          <button className="link" onClick={() => setEditAxes(!editAxes)}>{editAxes ? "Done" : "Edit axes"}</button>
-        </div>
-        {editAxes ? <AxesEditor axes={axes} send={send} /> : <div className="chips">{axes.map((a) => <span key={a.id} className="chip static">{a.name}</span>)}</div>}
-        {groups.length > 0 && (
-          <div className="chips">
-            {groups.map((g) => (
-              <button key={g} className="chip" title="Rename group" onClick={() => { const to = prompt(`Rename group "${g}" to:`, g); if (to && to !== g) send({ action: "group.rename", from: g, to }); }}>{g} ✎</button>
-            ))}
-          </div>
-        )}
-        <button className="btn" onClick={propose}>Propose groupings</button>
-        {proposal === null && <p className="hint">Not enough signals yet. Add signals to at least two accounts (or ask Claude to diagnose them).</p>}
-        {proposal && <ProposalPanel p={proposal} ws={ws} send={send} done={() => setProposal(undefined)} />}
+    <section className="area accounts">
+      <div className="area-head">
+        <h2>Accounts <span className="count">{ws.accounts.length}</span></h2>
+        <button className="btn small" onClick={() => openKey("grouping")}>Grouping settings</button>
       </div>
-      {ws.accounts.length ? ws.accounts.map((a) => <AccountCard key={a.slug} ws={ws} a={a} axes={axes} send={send} isFlash={isFlash} />) : <p className="empty">No accounts yet</p>}
+      <div className="groupby" role="group" aria-label="Group accounts by">
+        <span className="hint">Group by</span>
+        {options.map((o) => (
+          <button key={o.id} className={`chip ${o.id === by ? "on" : ""}`} aria-pressed={o.id === by} onClick={() => setBy(o.id)}>{o.name}</button>
+        ))}
+      </div>
+      <div className="area-body">
+        {ws.accounts.length ? buckets.map((b) => (
+          <Shelf key={b.label} title={b.label} count={b.accounts.length}>
+            {b.accounts.map((a) => <Tile key={a.slug} t={accountTile(ws, a, by)} flash={isFlash(`account:${a.slug}`)} onOpen={() => openKey(`account:${a.slug}`)} />)}
+          </Shelf>
+        )) : <p className="tile-empty">No accounts yet. Ask Claude to write for a client and it saves the brief here.</p>}
+      </div>
     </section>
-  );
-}
-
-function AccountCard({ ws, a, axes, send, isFlash }: AreaProps & { a: Account; axes: Axis[] }) {
-  const lessons = ws.items.filter((i) => i.type === "lesson" && (i.scope === `account:${a.slug}` || i.account === a.slug));
-  const c: CardData = {
-    key: `account:${a.slug}`,
-    title: a.name,
-    body: a.brief || "(no brief yet)",
-    badges: [
-      ...(a.group ? [{ text: a.group, tone: "type" as const }] : []),
-      ...axes.filter((x) => a.signals?.[x.id]).map((x) => ({ text: `${x.name}: ${a.signals[x.id]}`, tone: "client" as const })),
-      ...(a.sample ? [{ text: "SAMPLE", tone: "sample" as const }] : []),
-    ],
-    meta: lessons.length ? `${lessons.length} account lesson${lessons.length > 1 ? "s" : ""}` : undefined,
-    fields: [
-      { name: "name", label: "Name", value: a.name },
-      { name: "group", label: "Group", value: a.group ?? "" },
-      ...axes.map((x) => ({ name: `signal:${x.id}`, label: `${x.name}${x.hint ? ` (${x.hint})` : ""}`, value: a.signals?.[x.id] ?? "" })),
-      { name: "brief", label: "Brief", value: a.brief, multiline: true },
-    ],
-    onSave: async (d) => {
-      const signals = { ...a.signals };
-      for (const [k, v] of Object.entries(d)) if (k.startsWith("signal:")) signals[k.slice(7)] = v.trim();
-      await send({ action: "account.update", slug: a.slug, patch: { name: d.name, group: d.group.trim() || undefined, brief: d.brief, signals } });
-    },
-    onDelete: () => send({ action: "account.delete", slug: a.slug }).then(() => undefined),
-  };
-  return <Card c={c} flash={isFlash(c.key)} />;
-}
-
-function AxesEditor({ axes, send }: { axes: Axis[]; send: Send }) {
-  const [list, setList] = useState(axes.map((a) => ({ ...a })));
-  return (
-    <div className="edit">
-      {list.map((a, i) => (
-        <div key={i} className="row">
-          <input value={a.name} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} aria-label="Axis name" />
-          <button className="btn" onClick={() => setList(list.filter((_, j) => j !== i))}>Remove</button>
-        </div>
-      ))}
-      <div className="row">
-        <button className="btn" onClick={() => setList([...list, { id: `axis_${Date.now().toString(36)}`, name: "" }])}>Add axis</button>
-        <button className="btn primary" onClick={() => send({ action: "axes.set", axes: list })}>Save axes</button>
-      </div>
-      <p className="hint">e.g. &quot;Practice area&quot; or &quot;Firm size&quot; for a company selling to law firms. Renaming keeps existing values.</p>
-    </div>
-  );
-}
-
-function ProposalPanel({ p, ws, send, done }: { p: NonNullable<Proposal>; ws: Workspace; send: Send; done: () => void }) {
-  const [labels, setLabels] = useState(p.groups.map((g) => g.label));
-  const name = (slug: string) => ws.accounts.find((a) => a.slug === slug)?.name ?? slug;
-  return (
-    <div className="proposal">
-      <p><b>Suggested:</b> {p.explanation}</p>
-      {p.groups.map((g, i) => (
-        <div key={g.label} className="prop-group">
-          <input value={labels[i]} onChange={(e) => setLabels(labels.map((l, j) => (j === i ? e.target.value : l)))} aria-label="Group name" />
-          <span className="hint">{g.accounts.map(name).join(", ")}</span>
-        </div>
-      ))}
-      <div className="row">
-        <button className="btn primary" onClick={async () => { await send({ action: "groups.apply", groups: p.groups.map((g, i) => ({ label: labels[i], accounts: g.accounts })) }); done(); }}>Confirm</button>
-        <button className="btn" onClick={done}>Reject</button>
-      </div>
-    </div>
-  );
-}
-
-// ---------- cards ----------
-
-export function Sub({ title, cards, isFlash }: { title: string; cards: CardData[]; isFlash: (k: string) => boolean }) {
-  return (
-    <div className="sub">
-      <h3>{title}{cards.length ? <span className="count">{cards.length}</span> : null}</h3>
-      {cards.length ? cards.map((c) => <Card key={c.key} c={c} flash={isFlash(c.key)} />) : <p className="empty">Nothing saved yet</p>}
-    </div>
-  );
-}
-
-const accountName = (ws: Workspace, slug?: string) => (slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? slug : undefined);
-const sampleBadge = (x: { sample?: boolean }): Badge[] => (x.sample ? [{ text: "SAMPLE", tone: "sample" }] : []);
-
-function itemCard(ws: Workspace, i: Item, send: Send): CardData {
-  return {
-    key: `item:${i.id}`,
-    title: i.title,
-    body: i.body,
-    badges: [
-      { text: i.type === "profile_section" ? (i.always ? "always" : "section") : i.type, tone: "type" },
-      ...(i.tasks?.length ? [{ text: i.tasks.join(", ").replace(/_/g, " "), tone: "client" as const }] : []),
-      ...(i.source === "starter-kit" ? [{ text: "starter kit", tone: "client" as const }] : []),
-      ...sampleBadge(i),
-    ],
-    fields: [
-      { name: "title", label: "Name", value: i.title },
-      ...(i.type === "skill" || i.type === "system" || i.type === "prompt" ? [{ name: "tasks", label: "Task types (comma separated, empty = always)", value: (i.tasks ?? []).join(", ") }] : []),
-      { name: "body", label: "Content", value: i.body, multiline: true },
-    ],
-    onSave: async (d) => {
-      const patch: Partial<Item> = { title: d.title, body: d.body };
-      if ("tasks" in d) patch.tasks = d.tasks.split(",").map((t) => t.trim().toLowerCase().replace(/\s+/g, "_")).filter(Boolean);
-      await send({ action: "item.update", id: i.id, patch });
-    },
-    onDelete: () => send({ action: "item.delete", id: i.id }).then(() => undefined),
-  };
-}
-
-export function lessonCard(ws: Workspace, l: Item, send: Send): CardData {
-  const forAccount = l.scope.startsWith("account:") ? l.scope.slice(8) : l.account;
-  return {
-    key: `item:${l.id}`,
-    title: l.title,
-    badges: [
-      ...(Date.now() - new Date(l.createdAt).getTime() < 86_400_000 ? [{ text: "New lesson", tone: "new" as const }] : []),
-      l.scope === "me" ? { text: `Only ${l.owner}`, tone: "me" } : { text: "Team", tone: "team" },
-      ...(forAccount ? [{ text: accountName(ws, forAccount)!, tone: "client" as const }] : []),
-      ...(l.status !== "active" ? [{ text: l.status, tone: "warm" as const }] : []),
-      ...sampleBadge(l),
-    ],
-    meta: `saved by ${l.owner} · ${ago(l.createdAt)}`,
-    fields: [
-      { name: "title", label: "Rule", value: l.title, multiline: true },
-      { name: "status", label: "Status", value: l.status, options: ["active", "trial", "retired"] },
-    ],
-    onSave: async (d) => { await send({ action: "item.update", id: l.id, patch: { title: d.title, status: d.status } }); },
-    onDelete: () => send({ action: "item.delete", id: l.id }).then(() => undefined),
-    extra: <LessonJudging ws={ws} l={l} send={send} />,
-  };
-}
-
-// Per-lesson results split by account group, the conflict flag, and promote.
-function LessonJudging({ ws, l, send }: { ws: Workspace; l: Item; send: Send }) {
-  const stats = lessonStats(ws, l.id);
-  const flags = lessonFlags(ws, l);
-  const promote = canPromote(ws, l);
-  if (!stats.length && !promote) return null;
-  const change = () => {
-    const t = prompt("Rewrite the rule:", l.title);
-    if (t?.trim()) send({ action: "item.update", id: l.id, patch: { title: t.trim(), flagKeptAt: new Date().toISOString() } });
-  };
-  return (
-    <div className="judging">
-      {stats.map((s) => (
-        <div key={s.group} className="stat">
-          <b>{s.group}</b>: used {s.runs}× · {s.judged ? `${s.wins} good, ${s.losses} bad${s.won ? `, ${s.won} won` : ""}` : "no outcomes yet"}
-        </div>
-      ))}
-      {flags.map((f) => (
-        <div key={f.group} className="flagbox">
-          <p>{f.text}</p>
-          <div className="row">
-            <button className="btn" onClick={() => send({ action: "lesson.keep", id: l.id })}>Keep</button>
-            <button className="btn" onClick={change}>Change</button>
-            <button className="btn danger" onClick={() => send({ action: "item.update", id: l.id, patch: { status: "retired" } })}>Retire</button>
-          </div>
-        </div>
-      ))}
-      {promote && (
-        <div className="row">
-          <span className="hint">Trial lesson with a win.</span>
-          <button className="btn primary" onClick={() => send({ action: "lesson.promote", id: l.id })}>Promote to active</button>
-        </div>
-      )}
-    </div>
   );
 }
 
 // ---------- Runs ----------
 
-const OUTCOMES: Outcome[] = ["replied", "meeting", "won", "lost", "no_response"];
-
-function RunsArea({ ws, send, isFlash }: AreaProps) {
-  const [n, setN] = useState(10);
+function RunsArea({ ws, isFlash, openKey }: AreaProps) {
   const runs = [...ws.runs].reverse();
   return (
     <section className="area runs">
-      <h2>Runs <span className="count">{runs.length}</span></h2>
-      <p className="hint">Every get_context call. Mark how it went, and correct any line of the rationale into a lesson.</p>
-      {runs.length ? runs.slice(0, n).map((r) => <RunCard key={r.id} ws={ws} r={r} send={send} flash={isFlash(`run:${r.id}`)} />) : <p className="empty">No runs yet. Ask Claude to write something.</p>}
-      {runs.length > n && <button className="more" onClick={() => setN(n + 10)}>Show older runs</button>}
+      <Shelf title="Runs" count={runs.length}
+        action={<span className="hint">Every time the AI asked Persona for context. Open one to see why, mark how it went, or correct it.</span>}
+        empty="No runs yet. Ask Claude to write something for a client.">
+        {runs.slice(0, 60).map((r) => <Tile key={r.id} wide t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}
+      </Shelf>
     </section>
   );
 }
 
-function RunCard({ ws, r, send, flash }: { ws: Workspace; r: Run; send: Send; flash: boolean }) {
-  const [note, setNote] = useState(r.outcomeNote ?? "");
-  const acct = accountName(ws, r.account);
-  const lines: { label: string; text: string }[] = [
-    { label: "Account type", text: r.diagnosis },
-    { label: "Matched past account", text: r.matched ? `${r.matched.name} (${Math.round(r.matched.score * 100)}% alike)` : "none" },
-    ...r.used.map((u) => ({ label: u.type === "brief" ? "brief" : u.type.replace("_section", ""), text: `${u.title} (${u.why})` })),
-  ];
+// ---------- the drawer ----------
+
+function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close }: {
+  k: string; ws: Workspace; send: Send; isFlash: (k: string) => boolean; api: string; secretPath: string; openKey: (k: string) => void; close: () => void;
+}) {
+  const colon = k.indexOf(":");
+  const kind = colon < 0 ? k : k.slice(0, colon);
+  const id = k.slice(colon + 1);
+  const flash = isFlash(k);
+
+  if (k === "invite") return <InviteDrawer ws={ws} send={send} secretPath={secretPath} close={close} />;
+  if (k === "grouping") return <Drawer title="Grouping settings" onClose={close}><GroupingSettings ws={ws} send={send} /></Drawer>;
+
+  if (kind === "item") {
+    const i = ws.items.find((x) => x.id === id);
+    if (!i) return <Gone close={close} />;
+    const title = i.status === "pending" ? "Inbox" : i.type === "lesson" ? "Lesson" : i.type === "example" ? "Example" : i.scope === "me" ? `${i.owner}'s profile` : "Team playbook";
+    const c = i.status === "pending" ? null : i.type === "lesson" ? lessonCard(ws, i, send) : i.type === "example" ? exampleCard(ws, i, send) : itemCard(ws, i, send);
+    return (
+      <Drawer title={title} onClose={close}>
+        {c ? <Card key={k} c={c} flash={flash} /> : <PendingCard key={k} ws={ws} l={i} send={send} flash={flash} />}
+      </Drawer>
+    );
+  }
+  if (kind === "account") {
+    const a = ws.accounts.find((x) => x.slug === id);
+    if (!a) return <Gone close={close} />;
+    const lessons = ws.items.filter((i) => i.type === "lesson" && i.status !== "pending" && (i.scope === `account:${a.slug}` || i.account === a.slug));
+    const examples = ws.items.filter((i) => i.type === "example" && i.account === a.slug);
+    const runs = ws.runs.filter((r) => r.account === a.slug).reverse();
+    return (
+      <Drawer title={a.name} onClose={close}>
+        <Card key={k} c={accountCard(ws, a, effectiveAxes(ws), send)} flash={flash} />
+        {lessons.length > 0 && <h3>Lessons for this account</h3>}
+        {lessons.map((l) => <Card key={l.id} c={lessonCard(ws, l, send)} flash={isFlash(`item:${l.id}`)} />)}
+        {examples.length > 0 && <h3>Examples</h3>}
+        {examples.map((e) => <Card key={e.id} c={exampleCard(ws, e, send)} flash={isFlash(`item:${e.id}`)} />)}
+        {runs.length > 0 && <h3>Runs</h3>}
+        <div className="drawer-tiles">{runs.map((r) => <Tile key={r.id} t={runTile(ws, r)} flash={false} onOpen={() => openKey(`run:${r.id}`)} />)}</div>
+      </Drawer>
+    );
+  }
+  if (kind === "run") {
+    const r = ws.runs.find((x) => x.id === id);
+    if (!r) return <Gone close={close} />;
+    return <Drawer title="Run" onClose={close}><RunCard key={k} ws={ws} r={r} send={send} flash={flash} /></Drawer>;
+  }
+  if (kind === "member") {
+    const m = ws.members.find((x) => x.id === id);
+    if (!m) return <Gone close={close} />;
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return (
+      <Drawer title={m.name} onClose={close}>
+        <MemberRow key={k} ws={ws} m={m} send={send} api={api} />
+        {m.status === "active" && (
+          <div className="links">
+            <p className="hint">Connector link (goes in their Claude or ChatGPT):<br /><code>{origin}/api/{secretPath}/{m.id}/mcp</code></p>
+            <p className="hint">Onboarding (free, runs in their own Claude): <a href={`/start/${secretPath}?user=${m.id}`}>open their onboarding page</a></p>
+          </div>
+        )}
+      </Drawer>
+    );
+  }
+  return <Gone close={close} />;
+}
+
+function Gone({ close }: { close: () => void }) {
+  return <Drawer title="Gone" onClose={close}><p className="empty">This was deleted.</p></Drawer>;
+}
+
+function InviteDrawer({ ws, send, secretPath, close }: { ws: Workspace; send: Send; secretPath: string; close: () => void }) {
+  const [done, setDone] = useState<string | null>(null);
   return (
-    <article className={`card run ${flash ? "flash" : ""}`}>
-      <div className="card-head"><span className="card-title">{r.task}</span></div>
-      <div className="badges">
-        <span className="badge type">{r.taskType.replace(/_/g, " ")}</span>
-        {acct && <span className="badge client">{acct}</span>}
-        {r.group && <span className="badge type">{r.group}</span>}
-        {r.outcome && <span className={`badge ${POSITIVE.includes(r.outcome) ? "team" : "me"}`}>{OUTCOME_LABEL[r.outcome]}</span>}
-      </div>
-      <details>
-        <summary>Persona rationale ({r.used.length} items)</summary>
-        <ul className="rationale">
-          {lines.map((l, i) => <RationaleLine key={i} label={l.label} text={l.text} r={r} send={send} />)}
-        </ul>
-      </details>
-      {r.output && (
-        <details>
-          <summary>Draft Persona wrote</summary>
-          <p className="body"><Highlighted text={r.output} /></p>
-        </details>
-      )}
-      <div className="outcomes">
-        {OUTCOMES.map((o) => (
-          <button key={o} className={`chip ${r.outcome === o ? "on" : ""}`}
-            onClick={() => send({ action: "run.outcome", id: r.id, outcome: r.outcome === o ? null : o, note })}>
-            {OUTCOME_LABEL[o]}
-          </button>
-        ))}
-        <input className="note" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)}
-          onBlur={() => r.outcome && note !== (r.outcomeNote ?? "") && send({ action: "run.outcome", id: r.id, outcome: r.outcome, note })} />
-      </div>
-      <div className="meta">{r.user} · {ago(r.createdAt)} · {r.id}</div>
-    </article>
+    <Drawer title="Invite a member" onClose={close}>
+      {done ? <InviteDone id={done} secretPath={secretPath} done={close} /> : <InviteForm ws={ws} send={send} done={setDone} cancel={close} />}
+    </Drawer>
   );
 }
 
-function RationaleLine({ label, text, r, send }: { label: string; text: string; r: Run; send: Send }) {
-  const [open, setOpen] = useState(false);
-  const [rule, setRule] = useState("");
-  const [scope, setScope] = useState<"me" | "team" | "account">("team");
-  const save = async () => {
-    if (!rule.trim()) return;
-    if (await send({ action: "lesson.fromRun", runId: r.id, text: rule, scope })) { setOpen(false); setRule(""); }
+function GroupingSettings({ ws, send }: { ws: Workspace; send: Send }) {
+  const axes = effectiveAxes(ws);
+  const [proposal, setProposal] = useState<Proposal | undefined>(undefined);
+  const groups = [...new Set(ws.accounts.map((a) => a.group).filter(Boolean))] as string[];
+  const propose = async () => {
+    const r = await send({ action: "groups.propose" });
+    setProposal((r?.proposal as Proposal) ?? null);
   };
   return (
-    <li>
-      <span className="label">{label}:</span> {text}{" "}
-      {!open && <button className="link" onClick={() => setOpen(true)}>Correct</button>}
-      {open && (
-        <div className="correct">
-          <input autoFocus placeholder="The rule, e.g. 'For owner-led SMBs, lead with the founder's time saved.'" value={rule} onChange={(e) => setRule(e.target.value)} />
-          <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
-            <option value="me">Only {r.user}</option>
-            <option value="team">Team</option>
-            {r.account && <option value="account">This account</option>}
-          </select>
-          <button className="btn primary" onClick={save}>Save lesson</button>
-          <button className="btn" onClick={() => setOpen(false)}>Cancel</button>
-        </div>
+    <div className="settings">
+      <h3>Axes</h3>
+      <p className="hint">The questions Persona asks about every account. Accounts that answer them alike count as similar and share pattern notes. Each axis is also a Group by option.</p>
+      <AxesEditor axes={axes} send={send} />
+      <h3>Learned groups</h3>
+      <p className="hint">Persona can suggest groups from the axes. Nothing changes until you confirm.</p>
+      <div><button className="btn" onClick={propose}>Propose groupings</button></div>
+      {proposal === null && <p className="hint">Not enough signals yet. Add signals to at least two accounts (or ask Claude to diagnose them).</p>}
+      {proposal && <ProposalPanel p={proposal} ws={ws} send={send} done={() => setProposal(undefined)} />}
+      {groups.length > 0 && (
+        <>
+          <p className="hint">Rename a group:</p>
+          <div className="chips">
+            {groups.map((g) => (
+              <button key={g} className="chip" onClick={() => { const to = prompt(`Rename group "${g}" to:`, g); if (to && to !== g) send({ action: "group.rename", from: g, to }); }}>{g} ✎</button>
+            ))}
+          </div>
+        </>
       )}
-    </li>
+    </div>
   );
 }
 
-function exampleCard(ws: Workspace, e: Item, send: Send): CardData {
+// ---------- tiles ----------
+
+const noSend: Send = async () => null;
+
+function itemTile(ws: Workspace, i: Item): TileData {
+  const c = i.type === "lesson" ? lessonCard(ws, i, noSend) : i.type === "example" ? exampleCard(ws, i, noSend) : itemCard(ws, i, noSend);
+  const badges = i.status === "pending" ? [{ text: "Pending", tone: "new" as const }, ...(c.badges ?? []).filter((b) => b.tone !== "new" && b.text !== "pending")] : c.badges;
   return {
-    key: `item:${e.id}`,
-    title: e.title,
-    body: e.body,
-    badges: [...(e.account ? [{ text: accountName(ws, e.account)!, tone: "client" as const }] : []), ...(e.group ? [{ text: e.group, tone: "type" as const }] : []), ...sampleBadge(e)],
-    meta: `saved by ${e.owner} · ${ago(e.createdAt)}`,
-    fields: [
-      { name: "title", label: "Title", value: e.title },
-      { name: "body", label: "Client content (only loads for this client)", value: e.body, multiline: true },
-      { name: "patternNotes", label: "Pattern notes (structure, angle, why it fit; loads for similar accounts; never name the client)", value: e.patternNotes ?? "", multiline: true },
-      { name: "why", label: "Why it worked", value: e.why ?? "", multiline: true },
-    ],
-    onSave: async (d) => { await send({ action: "item.update", id: e.id, patch: d }); },
-    onDelete: () => send({ action: "item.delete", id: e.id }).then(() => undefined),
+    key: c.key, title: c.title, badges,
+    snippet: i.type === "lesson" ? (i.status === "pending" ? i.body : undefined) : i.patternNotes || i.body,
+    meta: i.type === "example" ? `${i.owner} · ${ago(i.createdAt)}` : undefined,
   };
 }
 
-// ---------- helpers ----------
-
-function effectiveAxes(ws: Workspace): Axis[] {
-  // Same rule as axesOf in lib/accounts (kept here so no server code reaches the browser).
-  return ws.config.axes.length ? ws.config.axes : ws.config.kit === "none" ? [] : DEFAULT_KIT.axes;
+function accountTile(ws: Workspace, a: Account, by: string): TileData {
+  const lessons = ws.items.filter((i) => i.type === "lesson" && (i.scope === `account:${a.slug}` || i.account === a.slug)).length;
+  const runs = ws.runs.filter((r) => r.account === a.slug).length;
+  const other = effectiveAxes(ws).find((x) => x.id !== by && a.signals?.[x.id]);
+  return {
+    key: `account:${a.slug}`, title: a.name, snippet: a.brief || "No brief yet.",
+    badges: [
+      ...(a.sample ? [{ text: "SAMPLE", tone: "sample" as const }] : []),
+      ...(by !== GROUP && a.group ? [{ text: a.group, tone: "type" as const }] : []),
+      ...(other ? [{ text: a.signals[other.id], tone: "client" as const }] : []),
+    ].slice(0, 2),
+    meta: [lessons && `${lessons} lesson${lessons > 1 ? "s" : ""}`, runs && `${runs} run${runs > 1 ? "s" : ""}`].filter(Boolean).join(" · ") || undefined,
+  };
 }
 
-// A fingerprint per visible thing; when it changes, the card glows.
-function fingerprints(ws: Workspace): Map<string, string> {
-  const m = new Map<string, string>();
-  for (const i of ws.items) m.set(`item:${i.id}`, JSON.stringify([i.title, i.body, i.status, i.scope, i.tasks, i.patternNotes, i.why]));
-  for (const a of ws.accounts) m.set(`account:${a.slug}`, JSON.stringify([a.name, a.brief, a.group, a.signals]));
-  for (const r of ws.runs) m.set(`run:${r.id}`, JSON.stringify([r.outcome, r.outcomeNote]));
-  return m;
+function runTile(ws: Workspace, r: Run): TileData {
+  const acct = accountName(ws, r.account);
+  return {
+    key: `run:${r.id}`, title: r.task, snippet: r.diagnosis,
+    badges: [
+      ...(acct ? [{ text: acct, tone: "client" as const }] : []),
+      r.outcome ? { text: OUTCOME_LABEL[r.outcome], tone: POSITIVE.includes(r.outcome) ? ("team" as const) : ("me" as const) } : { text: "How did it go?", tone: "type" as const },
+    ],
+    meta: `${r.user} · ${ago(r.createdAt)}`,
+  };
 }
 
-export function ago(iso: string) {
-  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  return new Date(iso).toLocaleDateString();
+function memberTile(ws: Workspace, m: Member): TileData {
+  const sees = m.allAccounts ? "all accounts" : m.accounts.map((s) => accountName(ws, s)).join(", ") || "only accounts they create";
+  const lessons = ws.items.filter((i) => i.type === "lesson" && i.scope === "me" && i.owner === m.id).length;
+  return {
+    key: `member:${m.id}`, title: m.name, snippet: `Sees ${sees}.`,
+    badges: [{ text: m.role, tone: "type" }, ...(m.status === "left" ? [{ text: "left", tone: "warm" as const }] : [])],
+    meta: `${lessons} private lesson${lessons === 1 ? "" : "s"}`,
+  };
+}
+
+// The toast line for something that just appeared.
+function describe(ws: Workspace, k: string): string {
+  const id = k.slice(k.indexOf(":") + 1);
+  if (k.startsWith("item:")) {
+    const i = ws.items.find((x) => x.id === id);
+    if (!i) return "Vault updated";
+    if (i.status === "pending") return "New lesson waiting in Team → Inbox";
+    if (i.type === "lesson") return `New lesson (${i.scope === "me" ? `only ${i.owner}` : "team"}): “${i.title.slice(0, 80)}”`;
+    if (i.type === "example") return `New example: ${i.title}`;
+    return `Saved “${i.title}” to ${i.scope === "me" ? `${i.owner}'s profile` : "the team playbook"}`;
+  }
+  if (k.startsWith("account:")) return `New account: ${accountName(ws, id)}`;
+  if (k.startsWith("run:")) {
+    const r = ws.runs.find((x) => x.id === id);
+    return r ? `${r.user} asked Persona: “${r.task.slice(0, 70)}”` : "New run";
+  }
+  if (k.startsWith("member:")) return `New member: ${id}`;
+  return "Vault updated";
 }

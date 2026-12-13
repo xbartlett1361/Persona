@@ -1,14 +1,14 @@
 # Persona: setup, connectors, and checklist
 
-Next.js on Vercel, Upstash Redis for storage, an MCP server with seven tools, a live vault, and an onboarding page. Claude or ChatGPT do the thinking in chat; Persona itself only calls Claude on the onboarding page.
+Next.js on Vercel, Upstash Redis for storage, an MCP server with eight tools, a live vault, and an onboarding page. Claude or ChatGPT do the thinking in chat, on the plan you already pay for. Persona needs no API credits; the only thing that can use them is the optional upload-here path on /start, and only if you add an Anthropic key.
 
 ## What's where
 
 ```
 app/
   page.tsx                          Home: health check (secret, database, MCP self-test, keys, last 5 errors)
-  vault/[secret]/                   The vault: You · Team · Accounts, runs, members, inbox, exports
-  start/[secret]/                   Onboarding: upload → what I learned → pitch with rationale
+  vault/[secret]/                   The vault dashboard: You · Team (tabs) · Accounts (group by), Runs, side drawer
+  start/[secret]/                   Onboarding: free in-chat path (connect + paste a prompt); optional paid upload path
   api/[secret]/[user]/mcp/          The MCP endpoint Claude/ChatGPT connect to
   api/[secret]/vault/               What the vault reads and writes (+ JSON/zip/CSV/member exports)
   api/[secret]/onboard/             Onboarding's server side
@@ -24,11 +24,12 @@ lib/
   routing.ts      Task types → which skills and systems load
   accounts.ts     Axes, signals, similarity, diagnosis, proposed groupings, starter kits
   judging.ts      Lesson stats by group, conflict flags, promotion
-  tools.ts        The seven MCP tools and their descriptions
+  tools.ts        The eight MCP tools and their descriptions
   prompts.ts      Every prompt Persona sends to Claude, in one place
   llm.ts          The only code that calls Claude
   extract.ts      PDF / DOCX / TXT / MD / EML / MBOX → text
-  onboard.ts      Learn, save, pitch, correct
+  onboard.ts      Paid path: learn, pitch, correct (onboard-records.ts turns what was learned into records; both paths use it)
+  grouping-shared.ts  "Group by" buckets on the vault
   exchange.ts     Exports and import
   inbox.ts        Emailed lessons → pending lessons
   kits/           Starter kits: add a file to add a kit
@@ -54,7 +55,7 @@ The code is already in your GitHub repo `xbartlett1361/Persona`. You don't need 
    - When asked to connect it to a project, choose **Persona** and leave all environments ticked → **Connect**.
 7. Redeploy so the app picks up the database keys: **Deployments** tab → the top deployment → **⋯** → **Redeploy** → **Redeploy**.
 8. Open `https://YOUR-PROJECT.vercel.app/`. You should see ✅ for DEMO_SECRET, the database and the MCP self-test. A ❌ tells you exactly what's missing.
-9. Open `https://YOUR-PROJECT.vercel.app/vault/YOUR_SECRET`. You should see You · Team · Accounts and a green **Live** dot. Your connector URL is under **You**. (A fresh install starts with SAMPLE data, which only reaches the AI while **Demo → Demo mode** is on.)
+9. Open `https://YOUR-PROJECT.vercel.app/vault/YOUR_SECRET`. You should see You · Team · Accounts and a green **Live** dot. Copy your connector link under **You**. (A fresh install starts with SAMPLE data, which only reaches the AI while **Demo → Show sample data to the AI** is on.)
 
 Changed a setting later? Env vars only take effect after a **Redeploy** (step 7).
 
@@ -109,10 +110,11 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 5. When I correct your output or state a preference, turn it into one short, reusable rule and ask exactly: "Save this for you or for the team?" Then call save_lesson with scope "me" or "team" (add the client only if the rule is specific to that client; set standing=true if I say it's a standing rule).
 6. When I tell you how something went (replied, meeting, won, lost, no response), call record_outcome with the run ID from get_context.
 7. When I approve a final draft, offer to save it with save_example, including pattern notes (the reusable reasoning, no client names) and why it worked.
-8. When I share finished work and ask you to learn from it, save each part with save_profile (voice, proposal, email, etc.).
+8. When I share my own past work so you can learn how I work, show me "Here's what I learned about you" in five parts (voice, templates, research, past clients grouped by signal, open pipeline), let me correct up to 3 things, then save it all with save_onboarding and ask who I'm pitching this week.
+9. When I ask you to save a single section of how I or the team work (voice, proposal structure, email style), use save_profile.
 ```
 
-### The seven tools
+### The eight tools
 
 | Tool | What it does |
 |---|---|
@@ -123,6 +125,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `save_client_brief` | Saves a client's brief and signals. |
 | `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
 | `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
+| `save_onboarding` | Free onboarding: after Claude reads your files in chat and you confirm the five parts, it saves your voice, templates and research to your profile, past clients and pipeline as accounts, and corrections as personal lessons. |
 
 ---
 
@@ -130,12 +133,12 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 
 Have the vault open in a browser tab next to the chat.
 
-1. **Reset:** vault → **Demo** → **Reset demo**. Set the vault up how you want prospects to see it, then **Demo → Save as demo start** once. Turn **Demo mode** on if you want the SAMPLE data visible to the AI.
+1. **Reset:** vault → **Demo** → **Reset demo**. Set the vault up how you want prospects to see it, then **Demo → Save as demo start** once. **Demo → Show sample data to the AI** if you want the SAMPLE data visible to the AI.
 2. **Routing.** In Claude: *"Write a cold email to a gym owner."* → the first line says `Persona loaded N items`, and the second names the task type. The email skill and outbound system are in; the proposal skill isn't.
-3. **Unknown client.** *"Draft a proposal for Client A."* → no brief, so Claude researches and calls `save_client_brief` with signals. A new account card **glows green within ~2 seconds**.
-4. **Diagnosis and rationale.** The draft opens with a one-line diagnosis and ends with **Persona rationale**. On the vault, the new **Run** shows the same rationale. Click **Correct** on any line to turn it into a lesson.
-5. **"Me" lesson stays private.** In Claude (xander): correct something → **"for me"** → the lesson shows **Only xander**. In ChatGPT (teammate): get context for a proposal → that lesson is absent.
-6. **Team lesson is shared.** Correct something → **"for the team"** → badge **Team** → ChatGPT gets it.
+3. **Unknown client.** *"Draft a proposal for Client A."* → no brief, so Claude researches and calls `save_client_brief` with signals. A toast says **New account** and the tile **glows green within ~2 seconds**. Nothing on screen switches by itself.
+4. **Diagnosis and rationale.** The draft opens with a one-line diagnosis and ends with **Persona rationale**. On the vault, click the new tile in **Runs** (bottom row): the drawer shows the same rationale. Click **Correct** on any line to turn it into a lesson.
+5. **"Me" lesson stays private.** In Claude (xander): correct something → **"for me"** → it appears under **You → Personal lessons**. Switch **Viewing as** to teammate: it's not there. In ChatGPT (teammate): get context for a proposal → that lesson is absent.
+6. **Team lesson is shared.** Correct something → **"for the team"** → it appears under **Team → Lessons** → ChatGPT gets it.
 7. **No copy-paste.** Save an approved example for Client A with pattern notes. Then ask for a similar Client B → B gets A's pattern notes but none of A's text or name.
 8. **Outcomes.** *"That email got a meeting."* → Claude calls `record_outcome` → the run shows **Meeting booked** and the lessons it used get a data point.
 9. **Demo → Reset demo** again before the call.
@@ -144,18 +147,21 @@ If something breaks: refresh the vault. Tool errors start with `Persona couldn't
 
 ---
 
-## 5. Onboarding page (/start) and the Anthropic key
+## 5. Onboarding page (/start): free by default
 
-`https://YOUR-PROJECT.vercel.app/start/YOUR_SECRET?user=xander` lets someone upload their own work (PDF, DOCX, TXT, MD, .eml, .mbox) or paste text. Persona reads it, shows "Here's what I learned about you" (voice, templates, research, past clients by signal, open pipeline), takes up to 3 corrections (each becomes a lesson), then drafts for "Who are you pitching this week?" with a rationale panel.
+`https://YOUR-PROJECT.vercel.app/start/YOUR_SECRET?user=xander` walks someone through onboarding **inside their own Claude chat**, so it costs nothing beyond the Claude plan they already have:
 
-This is the only place Persona itself calls Claude (model `claude-opus-5-5`), so it needs a key:
+1. Connect Persona to Claude (the page shows their connector link with a Copy button).
+2. Start a new chat, attach 3 to 10 things they wrote (proposals, decks as PDF, sent emails), and paste the prompt the page gives them.
+3. Claude shows "Here's what I learned about you" (voice, templates, research, past clients by signal, open pipeline), takes up to 3 corrections, saves it all with `save_onboarding`, then asks "Who are you pitching this week?" and drafts with `get_context`. Everything shows up in the vault live.
 
-1. Go to **platform.claude.com** → sign in → **API keys** → **Create key**. Copy it (starts `sk-ant-`). Add a few dollars of credit under **Billing** if the account is new.
-2. Vercel → your project → **Settings** → **Environment Variables** → **Add**: Key `ANTHROPIC_API_KEY`, Value the key, tick **Production** (and Preview if you use it) → **Save**.
-3. **Deployments** → top deployment → **⋯** → **Redeploy**.
-4. The home page now shows ✅ ANTHROPIC_API_KEY.
+**Why API credits are separate from a Claude subscription:** a Claude Pro/Max/Team plan covers chatting in Claude. When a *server* (like Persona's) calls Claude on its own, Anthropic bills that per use through an API key from platform.claude.com, which is a separate account and bill. The free path avoids that entirely, because Claude does the reading in your chat and Persona only stores the result.
 
-Uploads are limited to 4.5 MB per batch (Vercel's limit). Upload in batches if needed. A batch of files usually takes about a minute to read.
+### Optional: upload here instead (uses API credits)
+
+At the bottom of /start, "Or upload here instead" lets someone upload files (PDF, DOCX, TXT, MD, .eml, .mbox) and have Persona call Claude itself (model `claude-opus-5-5`). It only works if `ANTHROPIC_API_KEY` is set in Vercel, and each run is billed to that key (typically cents). To make sure nothing ever bills: Vercel → Settings → Environment Variables → delete `ANTHROPIC_API_KEY` → Redeploy. The home page then shows ➖ ANTHROPIC_API_KEY "not set (fine)".
+
+Uploads are limited to 4.5 MB per batch (Vercel's limit).
 
 ### Optional: Gmail and Drive import (off by default)
 
@@ -167,13 +173,13 @@ Read-only: the last 40 sent emails and your 15 most recently edited Google Docs.
 4. **Audience → Test users**: add the Google accounts that will try it. While the app is in **Testing** mode, only listed test users (max 100) can sign in, and Google shows an "unverified app" warning (click **Continue**). Going beyond that means Google's verification review, which for Gmail read access includes a security assessment.
 5. **Clients → Create client** → type **Web application**. Authorized redirect URI: `https://YOUR-PROJECT.vercel.app/api/google/callback` (exactly). Copy the **Client ID** and **Client secret**.
 6. Vercel → Environment Variables: `GOOGLE_IMPORT` = `on`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. Redeploy.
-7. The /start page now shows **Import from Gmail and Drive (read-only)**.
+7. The upload-here section of /start now shows **Import from Gmail and Drive (read-only)**. This path uses API credits. (Free alternative: connect Gmail and Drive inside Claude itself and say "also read my last 30 sent emails" during onboarding.)
 
 ---
 
 ## 6. Members, exports and lessons from outside chat
 
-**Members** (vault → Team → Members). xander and teammate see every account, as before. **Invite a member** gives a name, role, optional work email and the accounts they may see. They get the team playbook plus only those accounts (and any account they create themselves). The invite screen gives you their connector URL and onboarding link. **Offboard** switches their connector off and downloads their export (personal sections, lessons and examples they saved, their runs). Their team contributions stay. **Reactivate** undoes it.
+**Members** (vault → Team → People). xander and teammate see every account, as before. **Invite a member** gives a name, role, optional work email and the accounts they may see. They get the team playbook plus only those accounts (and any account they create themselves). The invite screen gives you their connector URL and onboarding link. **Offboard** switches their connector off and downloads their export (personal sections, lessons and examples they saved, their runs). Their team contributions stay. **Reactivate** undoes it.
 
 **Exports** (vault header → Export / import):
 - Everything (JSON): the full workspace. This is the file **Import JSON…** takes back (import replaces everything, so export first).
@@ -212,7 +218,9 @@ Any other service that POSTs JSON with `from`, `subject` and `text` to the same 
 - **Starter kit text is generic,** written for this repo, because the repo is public. Your own playbook lives in the database, never in code.
 - **Similarity** = share of grouping axes with the same value, plus a bonus for the same group. Simple and explainable; groupings are only applied when you confirm them.
 - **Lesson judging:** a flag appears when a lesson lost in 3+ runs that make up 75%+ of its judged runs within one group. "Keep" hides it until a newer loss.
-- **Model:** onboarding uses `claude-opus-5-5` with structured outputs and Anthropic's server-side fallback (if a safety check declines, the API retries on its recommended fallback model).
+- **No credits by default:** onboarding runs in the user's own Claude chat and saves through `save_onboarding`. The server-side upload path stays as an option for people who'd rather not use chat, and is off unless a key is set.
+- **Vault layout:** one screen, no page scroll on a laptop. Long lists are carousels; anything opens in a side drawer. Polls that bring no change don't re-render, records with equal timestamps sort by id, and the vault never switches tabs or people on its own; new things show as toasts and green dots. Choices (viewing as, tab, group by) are remembered per browser.
+- **Model:** the optional upload path uses `claude-opus-5-5` with structured outputs and Anthropic's server-side fallback (if a safety check declines, the API retries on its recommended fallback model).
 - **Email-in uses Postmark,** not Resend (see section 6).
 - **Assignment:** members marked "all accounts" (xander, teammate, anyone migrated) see everything; new members see their assigned accounts plus ones they create. Pattern notes from other accounts still reach them, with names removed.
 - **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.
