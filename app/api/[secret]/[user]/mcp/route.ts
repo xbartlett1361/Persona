@@ -23,7 +23,8 @@ async function handle(req: Request, { params }: Ctx) {
   if (m?.status === "left") {
     return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32003, message: `${m.name} has left the team, so this Persona connector is switched off. An admin can reactivate them in the vault.` } }, { status: 403 });
   }
-  return mcpHandler(who)(req);
+  // Cards link back to the vault on the same domain the connector uses.
+  return mcpHandler(who, { vault: `${new URL(req.url).origin}/vault/${secret}` })(req);
 }
 
 // Every connector link follows the workspace marked active on the admin page.

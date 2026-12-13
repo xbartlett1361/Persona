@@ -8,6 +8,7 @@ Next.js on Vercel, Upstash Redis for storage, an MCP server with eight tools, a 
 app/
   page.tsx                          Home: health check (secret, database, MCP self-test, keys, last 5 errors)
   admin/[secret]/                   Workspaces: yours + one per prospect; make active, clone, reset, delete
+  cards/[secret]/                   Preview of the in-chat cards with sample data
   vault/[secret]/                   The vault dashboard: You · Team (tabs) · Accounts (group by), Runs, side drawer
   start/[secret]/                   Onboarding: free in-chat path (connect + paste a prompt); optional paid upload path
   api/[secret]/[user]/mcp/          The MCP endpoint Claude/ChatGPT connect to
@@ -25,6 +26,8 @@ lib/
   scope.ts        Which workspace a request reads and writes (the active one)
   workspaces.ts   Create / clone / reset / delete workspaces, auto-delete
   linking.ts      Every run links to an account: the client given, one named in the task, or a new one
+  cards.ts        The in-chat cards: what each shows and its plain-text version
+cards/            The card script and styles (bundled by scripts/build-cards.mjs before build/test)
   migrate.ts      One-time upgrade from the old single-document vault (the old copy is kept)
   context.ts      get_context: what the AI may see, routing, two-layer examples, the run record
   routing.ts      Task types → which skills and systems load
@@ -112,15 +115,15 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 1. Before any writing, research or planning task, call Persona's get_context FIRST, every time, including in new chats. Pass the client's name whenever the task is for a client. Don't ask me for background Persona can give you.
 2. Diagnose first: state the account's diagnosis in one line before drafting. If get_context or diagnose_account says signals or the brief are missing, research the client on the web and save them with save_client_brief, then continue.
 3. Reuse reasoning from other clients, never their sentences, and never name another client. Write [[YOU: …]] where only I can write the line.
-4. End every draft with the "Persona rationale" block get_context gives you.
-5. When I correct your output or state a preference, turn it into one short, reusable rule and ask exactly: "Save this for you or for the team?" Then call save_lesson with scope "me" or "team" (add the client only if the rule is specific to that client; set standing=true if I say it's a standing rule).
+4. After every draft, call Persona's review_output with the run ID (rationale, where my taste matters, next prompts, proposed lessons, up to 2 automation ideas). Lessons and suggestions go in that card, never as questions in chat. Don't repeat the card in chat. If I say "Show the Persona card", show its plain-text version.
+5. When I correct your output or state a preference, call review_output again with the same run ID and only the new lessons.
 6. When I tell you how something went (replied, meeting, won, lost, no response), call record_outcome with the run ID from get_context.
 7. When I approve a final draft, offer to save it with save_example, including pattern notes (the reusable reasoning, no client names) and why it worked.
-8. When I share my own past work so you can learn how I work, show me "Here's what I learned about you" in five parts (voice, templates, research, past clients grouped by signal, open pipeline), let me correct up to 3 things, then save it all with save_onboarding and ask who I'm pitching this week.
+8. When I share my own past work so you can learn how I work, show me "Here's what I learned about you" in five parts (voice, templates, research, past clients grouped by signal, open pipeline), let me correct up to 3 things, save it all with save_onboarding, call show_learned_profile, and ask who I'm pitching this week.
 9. When I ask you to save a single section of how I or the team work (voice, proposal structure, email style), use save_profile.
 ```
 
-### The eight tools
+### The tools
 
 | Tool | What it does |
 |---|---|
@@ -132,6 +135,18 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
 | `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
 | `save_onboarding` | Free onboarding: after Claude reads your files in chat and you confirm the five parts, it saves your voice, templates and research to your profile, past clients and pipeline as accounts, and corrections as personal lessons. |
+| `review_output` | **Card.** Required after every draft: why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Also returns the full plain text. |
+| `show_learned_profile` | **Card.** What Persona learned: a formula per deliverable, voice, research method, client groups with their signals, open pipeline. Each part has a Correct field. |
+| `create_skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
+| `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
+
+### Cards (MCP Apps)
+
+`review_output` and `show_learned_profile` render as interactive cards in chat apps that support MCP Apps (Claude, ChatGPT and others). Nothing to switch on in Persona: the cards are `ui://persona/...` resources linked from the tools. In Claude, a connector added before this update may need **Settings → Connectors → Persona → Disconnect/Connect** (or remove and re-add) so Claude fetches the new tool list.
+
+- Preview them with sample data at `https://YOUR-PROJECT.vercel.app/cards/YOUR_SECRET`. That page plays the chat app through the same MCP Apps bridge; buttons don't save there, and a log shows the exact tool call each one makes.
+- If a card doesn't render, the AI has the full plain-text version. Say **"Show the Persona card"** and reply in chat ("1 me, 2 team", "build A for me").
+- The card's buttons save through Persona's own tools, so a read-only teammate gets *"Saving isn't available in this app. Open the vault to save."* on the button itself.
 
 ---
 
@@ -154,7 +169,7 @@ Have the vault open in a browser tab next to the chat.
 1. **Reset:** vault → **Demo** → **Reset demo**. Set the vault up how you want prospects to see it, then **Demo → Save as demo start** once. **Demo → Show sample data to the AI** if you want the SAMPLE data visible to the AI.
 2. **Routing.** In Claude: *"Write a cold email to a gym owner."* → the first line says `Persona loaded N items`, and the second names the task type. The email skill and outbound system are in; the proposal skill isn't.
 3. **Unknown client.** *"Draft a proposal for Client A."* → no brief, so Claude researches and calls `save_client_brief` with signals. A toast says **New account** and the tile **glows green within ~2 seconds**. Nothing on screen switches by itself.
-4. **Diagnosis and rationale.** The draft opens with a one-line diagnosis and ends with **Persona rationale**. On the vault, click the new tile in **Runs** (bottom row): the drawer shows the same rationale. Click **Correct** on any line to turn it into a lesson.
+4. **Diagnosis and the card.** The draft opens with a one-line diagnosis; then the **Persona card** appears (Why it looks like this · Lessons · Your 30%). Click **Me** on a lesson → it glows in the vault within ~2 seconds. If no card shows, say "Show the Persona card".
 5. **"Me" lesson stays private.** In Claude (xander): correct something → **"for me"** → it appears under **You → Personal lessons**. Switch **Viewing as** to teammate: it's not there. In ChatGPT (teammate): get context for a proposal → that lesson is absent.
 6. **Team lesson is shared.** Correct something → **"for the team"** → it appears under **Team → Lessons** → ChatGPT gets it.
 7. **No copy-paste.** Save an approved example for Client A with pattern notes. Then ask for a similar Client B → B gets A's pattern notes but none of A's text or name.
@@ -245,4 +260,6 @@ Any other service that POSTs JSON with `from`, `subject` and `text` to the same 
 - **Runs always link to an account:** the client the AI passes, else an existing account named in the task (fuzzy: "Acme" finds "Acme Robotics"; two possible matches = no guess), else a new account for a company named in the task. A new account starts empty and the AI is told to research it and save its signals; `diagnose_account` shows what's still missing.
 - **Groupings are suggested, never applied:** with 3+ accounts the vault shows a suggested grouping under Accounts. Confirm, edit names or reject; a rejected suggestion doesn't come back unless the accounts change.
 - **ChatGPT read-only:** ChatGPT decides on its side whether a connector may write, so Persona can't change that. It tells the AI the exact sentence to say, and the optional per-person **Read-only from chat** switch makes Persona itself refuse saves from that link with the same sentence.
+- **Cards follow the MCP Apps spec with the official SDK:** `registerAppTool` / `registerAppResource` on the server, the `App` class in the card. The card script is bundled at build time (about 570 KB, mostly the official bridge and its validation) and inlined, so the card needs no network access and no custom UI domain.
+- **The review is kept on the run,** so the vault can show the same three sections later. `review_output` and `show_learned_profile` are marked read-only (they display), so ChatGPT plans that only allow reads still show them.
 - **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.

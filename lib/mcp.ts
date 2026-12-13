@@ -1,11 +1,11 @@
 // Builds the MCP request handler for one user. Used by the MCP route and by the
 // health page's self-test.
 import { createMcpHandler } from "mcp-handler";
-import { registerTools, SERVER_INSTRUCTIONS } from "./tools";
+import { registerTools, SERVER_INSTRUCTIONS, type ToolOptions } from "./tools";
 
-export function mcpHandler(user: string) {
-  return createMcpHandler((server) => registerTools(server, user), {
-    serverInfo: { name: "persona", version: "0.2.0" },
+export function mcpHandler(user: string, opts: ToolOptions = {}) {
+  return createMcpHandler((server) => registerTools(server, user, opts), {
+    serverInfo: { name: "persona", version: "0.3.0" },
     instructions: SERVER_INSTRUCTIONS,
   });
 }

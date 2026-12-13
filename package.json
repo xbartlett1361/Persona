@@ -3,13 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "cards": "node scripts/build-cards.mjs",
+    "predev": "node scripts/build-cards.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/build-cards.mjs",
     "build": "next build",
     "start": "next start",
+    "pretest": "node scripts/build-cards.mjs",
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/server": "^2.5.0",
     "@upstash/redis": "^1.41.1",
     "fflate": "^0.8.4",
@@ -25,6 +30,7 @@
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^5"
   },

@@ -48,6 +48,14 @@ export default function VaultView({ secret }: { secret: string }) {
     setTimeout(() => dismiss(id), TOAST_MS);
   }, [dismiss]);
 
+  // Links from the chat cards: /vault/SECRET?account=acme or ?run=r-123 open that drawer once.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const a = q.get("account"), r = q.get("run");
+    if (a) setOpen(`account:${a}`);
+    else if (r) setOpen(`run:${r}`);
+  }, []);
+
   // New data in: glow what changed, toast what's new. Never moves the view.
   const receive = useCallback((data: { ws: Workspace; storage: string; workspace?: typeof meta; suggestion?: Suggestion }) => {
     const now = fingerprints(data.ws);

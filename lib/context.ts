@@ -59,11 +59,12 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const accountSlug = account?.slug ?? (found && !allowed ? undefined : slug);
 
   const live = ws.items.filter((i) => canSee(ws, i, user, accountSlug));
-  const profile = live.filter((i) => i.scope === "me" && i.type !== "lesson" && i.type !== "example");
-
   // Routing: classify the task (or use the type the AI passed), then pick the
   // skills/systems tagged for it. Voice, design and hard rules always load.
   const taskTypes = req.taskType && TASK_TYPES[req.taskType] ? [req.taskType] : classifyTask(task);
+  // Personal profile: sections and prompts always; personal skills/systems routed like the team's.
+  const profile = live.filter((i) => i.scope === "me" && i.type !== "lesson" && i.type !== "example")
+    .filter((i) => (i.type !== "skill" && i.type !== "system") || routeItem(i, taskTypes).ok);
   const playbook = live
     .filter((i) => i.scope === "team" && i.type in ORDER)
     .map((i) => ({ i, r: routeItem(i, taskTypes) }))
@@ -136,7 +137,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   out.push(taskTypes.length
     ? `Task type: ${taskTypes.map((t) => TASK_TYPES[t].label).join(", ")}. Persona picked the playbook for it; you don't need to ask for a system by name.`
     : "Task type: unclear, so every team skill and system was loaded.");
-  out.push(`Run ID: ${run.id} (pass it to record_outcome when the user reports how this went)`);
+  out.push(`Run ID: ${run.id} (pass it to review_output after the draft, and to record_outcome when the user reports how this went)`);
   out.push(
     "",
     "## How to use this",
@@ -144,7 +145,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     "2. Reuse reasoning, never sentences: pattern notes from other clients show structure and angle only. Never copy their wording and never name them.",
     "3. Lessons are hard rules; they override the skills and your defaults. Lessons marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one.",
     "4. Mark the lines only a person can write (a personal opener, their own story, a relationship detail) as [[YOU: what goes here]].",
-    "5. End your output with a short block titled \"Persona rationale\" (see the bottom). Don't otherwise recite this context.",
+    "5. After the draft you MUST call review_output with this run ID: the rationale (see the bottom), where the user's taste matters, 2-3 next prompts, lessons worth saving and up to 2 automation ideas. Lessons and suggestions go in that card, never as questions in chat. Don't recite this context or paste the rationale in chat.",
   );
 
   if (profile.length) {
@@ -191,8 +192,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
 
   out.push(
     "",
-    "## Persona rationale (end your output with this, filled in)",
-    "Persona rationale",
+    "## Persona rationale (send this as review_output's rationale, filled in)",
     `- Account type: ${account ? diagnosis : "no account"}`,
     `- Matched past work: ${patterns.length ? patterns.map((p) => `a past account${p.group ? ` in "${p.group}"` : ""}`).join("; ") : match ? `closest is a past account${match.account.group ? ` in "${match.account.group}"` : ""} (no pattern notes yet)` : "none"}`,
     `- Rules applied: <list the lessons and playbook rules you actually used>`,

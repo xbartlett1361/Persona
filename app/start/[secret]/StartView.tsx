@@ -36,8 +36,8 @@ const chatPrompt = (name: string) => `I've attached some of my own work (proposa
 1. Call Persona's get_context first so you know the grouping axes.
 2. Show me "Here's what I learned about you" in five parts: my voice, the templates and structures I reuse, how I research, my past clients grouped by signal, and my open pipeline. Only include what the files actually show.
 3. Ask me to correct up to 3 things.
-4. When I say it looks right, save everything with Persona's save_onboarding tool (my corrections included).
-5. Then ask me "Who are you pitching this week?" and draft for them with get_context, ending with the Persona rationale.
+4. When I say it looks right, save everything with Persona's save_onboarding tool (my corrections included), then call show_learned_profile so I can see and correct it.
+5. Then ask me "Who are you pitching this week?", draft for them with get_context, and call review_output after the draft.
 
 (I'm ${name} in Persona.)`;
 

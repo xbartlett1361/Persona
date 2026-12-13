@@ -5,3 +5,4 @@ out
 .env*
 next-env.d.ts
 *.tsbuildinfo
+lib/cards-html.generated.ts

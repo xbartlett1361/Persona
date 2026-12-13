@@ -6,13 +6,15 @@ import { buildContext, canSeeAccount } from "./context";
 import { loadWorkspace, putItem, putAccount, putRun, logError } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
-import { classifySection, TASK_TYPES } from "./routing";
+import { classifySection, classifyTask, TASK_TYPES } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope, Outcome, Account } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
 import { learnedRecords } from "./onboard-records";
 import type { Learned } from "./prompts";
+import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
+import { CARD, cardHtml, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
 
 // What the user sees when a save can't happen from this app (ChatGPT plans that
 // only allow read tools, or a member set to read-only in the vault).
@@ -22,9 +24,11 @@ export const READ_ONLY = "Saving isn't available in this app. Open the vault to 
 // are also in the tool descriptions and the standing instruction.
 export const SERVER_INSTRUCTIONS =
   "Persona is the user's shared memory: who they are, who their clients are, and what they've learned. " +
-  "Call get_context FIRST, before any writing, research or planning task, every time, and pass the client name if there is one. " +
-  "When the user corrects you or states a preference, propose one short rule and ask 'Save this for you or for the team?', then call save_lesson. " +
-  "When the user shares their own past work so you can learn how they work, follow the save_onboarding steps. " +
+  "1) Call get_context FIRST, before any writing, research or planning task, every time, and pass the client name if there is one. " +
+  "2) After any draft you MUST call review_output with the run ID: the rationale, where the user's taste matters, next prompts, proposed lessons and up to 2 automation ideas. " +
+  "Lessons and suggestions go in that card, never as plain questions in chat. " +
+  "3) When the user later corrects you or states a preference, call review_output again with the new lessons only (same run ID). " +
+  "When the user shares their own past work so you can learn how they work, follow the save_onboarding steps, then call show_learned_profile. " +
   `If this app won't let you call a save tool, or a save is refused, tell the user exactly: "${READ_ONLY}"`;
 
 const scope = z.enum(["me", "team"]).describe('"me" = only this user. "team" = everyone on the team.');
@@ -56,7 +60,31 @@ async function safely(tool: string, action: string, fn: () => Promise<string>) {
   }
 }
 
-export function registerTools(server: McpServer, user: string) {
+type ToolText = { content: { type: "text"; text: string }[]; isError?: boolean };
+
+// A card tool: the full plain text for the AI (and as the fallback), plus the
+// card's data for the chat app to render.
+async function card(tool: string, action: string, fn: () => Promise<{ text: string; data: object }>) {
+  let out: { text: string; data: object } | undefined;
+  const r: ToolText = await safely(tool, action, async () => {
+    out = await fn();
+    return out.text;
+  });
+  return out && !r.isError ? { ...r, structuredContent: out.data as Record<string, unknown> } : r;
+}
+
+export type ToolOptions = { vault?: string }; // the vault URL, for links in cards
+
+export function registerTools(server: McpServer, user: string, opts: ToolOptions = {}) {
+  // The two card resources (ui://persona/...), served as MCP Apps HTML.
+  if (typeof (server as Partial<McpServer>).registerResource === "function") {
+    for (const kind of Object.keys(CARD) as CardKind[]) {
+      registerAppResource(server, `Persona ${kind} card`, CARD[kind], { description: `The Persona ${kind} card` }, async () => ({
+        contents: [{ uri: CARD[kind], mimeType: RESOURCE_MIME_TYPE, text: cardHtml(kind) }],
+      }));
+    }
+  }
+
   server.registerTool(
     "get_context",
     {
@@ -65,8 +93,8 @@ export function registerTools(server: McpServer, user: string) {
         "Call this FIRST, before starting any writing, research or planning task, every time. " +
         "Returns the user's voice, the team's skills, saved lessons (hard rules), the client brief and approved examples relevant to this task. " +
         "Pass the client's name whenever the task is for a specific client. " +
-        "Diagnose the account first, reuse reasoning but never sentences from another client, and end your output with the 'Persona rationale' block it gives you. " +
-        "It returns a run ID: keep it for record_outcome.",
+        "Diagnose the account first, and reuse reasoning but never sentences from another client. " +
+        "It returns a run ID: after the draft you MUST call review_output with it (and later record_outcome).",
       inputSchema: z.object({
         task: z.string().describe("What the user wants done, in a sentence, e.g. 'Draft a proposal for Acme'."),
         client: z.string().optional().describe("The client or prospect this task is for, if any."),
@@ -125,18 +153,19 @@ export function registerTools(server: McpServer, user: string) {
     {
       title: "Save a lesson",
       description:
-        "When the user corrects your output or states a preference, propose the lesson as one short rule and ask 'Save this for you or for the team?' Only call this after they answer. " +
-        "Pass client only if the rule applies to that one client.",
+        "Saves one lesson. Usually called by the Persona card's Me / Team buttons. Don't ask 'for you or the team?' in chat: propose lessons through review_output instead. " +
+        "Call it yourself only when the user explicitly answers in chat (for example they can't see the card). Pass client only if the rule applies to that one client.",
       inputSchema: z.object({
         rule: z.string().describe("One short, reusable rule in the imperative, e.g. 'Put pricing before the timeline in proposals.'"),
         scope,
         client: z.string().optional().describe("Only if the rule is specific to one client."),
+        run_id: z.string().optional().describe("The run this lesson came from, if any."),
         standing: z.boolean().optional()
           .describe("true if the user said this is a standing rule. Otherwise a lesson for a new kind of account starts as a trial until it wins."),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ rule, scope: who, client, standing }) =>
+    async ({ rule, scope: who, client, standing, run_id }) =>
       writing("save_lesson", "save the lesson", user, async () => {
         const ws = await loadWorkspace();
         const slug = client?.trim() ? resolveAccount(ws, client) : undefined;
@@ -151,7 +180,8 @@ export function registerTools(server: McpServer, user: string) {
         if (!dupe) {
           await putItem({
             id: newId("l-"), type: "lesson", scope: itemScope, owner: user, title: clean, body: "",
-            account: who === "me" ? slug : undefined, source: "chat", status, createdAt: now(), updatedAt: now(),
+            account: who === "me" ? slug : undefined, source: run_id ? "card" : "chat", status, createdAt: now(), updatedAt: now(),
+            runId: run_id && ws.runs.some((r) => r.id === run_id) ? run_id : undefined,
           });
         }
         const where = who === "team" ? "for the whole team" : `for ${user} only`;
@@ -353,8 +383,139 @@ export function registerTools(server: McpServer, user: string) {
           `Saved for ${user}: ${sections} profile section${sections === 1 ? "" : "s"}, ${okAccounts.length} account${okAccounts.length === 1 ? "" : "s"}, ${examples} past-work pattern${examples === 1 ? "" : "s"}, ${lessons} lesson${lessons === 1 ? "" : "s"} from corrections. It's in the Persona vault now.`,
           ...(blocked.size ? [`Skipped ${blocked.size} account${blocked.size === 1 ? "" : "s"} ${user} isn't assigned to.`] : []),
           "",
-          "Next: ask the user \"Who are you pitching this week?\", then call get_context with that client and draft for them.",
+          "Next: call show_learned_profile so the user sees what was saved (they can correct any part there), then ask \"Who are you pitching this week?\" and call get_context with that client.",
         ].join("\n");
+      }),
+  );
+
+  // ---------- cards (MCP Apps) ----------
+  const lessonIn = z.object({
+    text: z.string().describe("One short reusable rule, in the imperative."),
+    suggested_scope: z.enum(["me", "team", "account"]).describe('"me" = only this user; "team" = everyone; "account" = the team, for this account only.'),
+    why: z.string().optional().describe("One line: what in this draft or correction it comes from."),
+  });
+  registerAppTool(
+    server,
+    "review_output",
+    {
+      title: "Persona review card",
+      description:
+        "REQUIRED after every draft (email, proposal, plan, script, post...): call this once with the run ID from get_context. " +
+        "It shows the user a card: why the draft looks like this, lessons to save (Me / Team / Skip) and 'Your 30%' (up to 2 automations of non-taste work they could hand off). " +
+        "Put lessons and suggestions here, never as plain questions in chat. When the user later corrects you, call it again with the same run ID and proposed_lessons only. " +
+        "After calling it, don't repeat its content in chat; one line pointing to the card is enough.",
+      inputSchema: z.object({
+        run_id: z.string().describe("The Run ID get_context returned."),
+        account: z.string().optional().describe("The client this draft is for."),
+        rationale: z.object({
+          account_type: z.string().describe("The account's diagnosis in one line: its signals and group."),
+          matched_past_work: z.string().optional().describe("Which past work you matched, as get_context described it."),
+          rules_applied: z.array(z.string()).describe("The lessons and playbook rules you actually used."),
+        }).optional().describe("Leave out on a follow-up that only proposes new lessons."),
+        taste_points: z.array(z.string()).optional().describe("2-3 places where only the user's judgment or taste can decide (the [[YOU: ...]] lines and similar)."),
+        next_prompts: z.array(z.string()).optional().describe("2-3 short prompts the user could send next, written as the user would type them."),
+        proposed_lessons: z.array(lessonIn).optional().describe("Rules worth keeping from this draft or the user's correction. Empty if none."),
+        automation_ideas: z.array(z.object({
+          title: z.string().describe("A short name, e.g. 'Prospect research brief'."),
+          what_it_saves: z.string().describe("What it takes off their plate, in plain words (time or steps)."),
+          setup_questions: z.array(z.string()).describe("1-3 questions to make it fit how they work."),
+        })).max(2).optional().describe("Up to 2 parts of this kind of work that aren't taste and could be automated as a skill."),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      _meta: { ui: { resourceUri: CARD.review } },
+    },
+    async (input) =>
+      card("review_output", "build the review card", async () => {
+        const ws = await loadWorkspace();
+        const run = ws.runs.find((r) => r.id === input.run_id.trim());
+        const data = reviewData(ws, run, input, opts.vault);
+        // Keep it on the run so the vault's run detail shows the same sections.
+        const me = ws.members.find((m) => m.id === user);
+        if (run && !me?.readOnly) await putRun({ ...run, review: mergeReview(run.review, data) });
+        const missing = run ? "" : `\n(Note: no run "${input.run_id}" in Persona. Call get_context first next time so the card links to the run.)`;
+        return { text: reviewText(data) + missing, data };
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "show_learned_profile",
+    {
+      title: "What Persona learned about you",
+      description:
+        "Shows the user a card of what Persona has learned about how they work: the formula for each kind of deliverable, voice, research method, client groups with their defining signals, and open pipeline. " +
+        "Each part has a Correct field. Call it right after save_onboarding, or when the user asks what Persona knows about them.",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      _meta: { ui: { resourceUri: CARD.profile } },
+    },
+    async () =>
+      card("show_learned_profile", "show what it learned", async () => {
+        const data = learnedProfile(await loadWorkspace(), user, opts.vault);
+        return { text: profileText(data), data };
+      }),
+  );
+
+  server.registerTool(
+    "correct_profile",
+    {
+      title: "Correct part of the learned profile",
+      description: "Used by the learned-profile card's Correct field: saves the correction as a personal lesson and shows it under that part.",
+      inputSchema: z.object({
+        part: z.string().describe("The part key shown in the card, e.g. 'voice' or 'formula:<id>'."),
+        label: z.string().optional(),
+        text: z.string().describe("The correction, as a short rule."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+    async ({ part, label, text: fix }) =>
+      writing("correct_profile", "save the correction", user, async () => {
+        const ws = await loadWorkspace();
+        const clean = fix.trim();
+        if (!clean) throw new Error("the correction is empty");
+        const body = correctionBody(part.trim(), (label ?? part).trim());
+        if (!ws.items.some((i) => i.type === "lesson" && i.owner === user && i.title === clean && i.body === body)) {
+          await putItem({ id: newId("l-"), type: "lesson", scope: "me", owner: user, title: clean, body, source: "card", status: "active", createdAt: now(), updatedAt: now() });
+        }
+        return `Saved as a personal lesson for ${user}: "${clean}" (correcting ${label ?? part}). It's in the Persona vault and applies from the next draft.`;
+      }),
+  );
+
+  server.registerTool(
+    "create_skill",
+    {
+      title: "Add a skill",
+      description:
+        "Adds a skill (a reusable way of doing one kind of task) for this user or the team. Usually called by the review card's 'Build for me / Build for team' buttons after the user answers the setup questions. " +
+        "Persona loads it automatically on future get_context calls for those task types.",
+      inputSchema: z.object({
+        title: z.string(),
+        scope: z.enum(["me", "team"]),
+        task_types: z.array(z.string()).describe(`Which kinds of task it serves: ${Object.keys(TASK_TYPES).join(", ")}. Empty = Persona works it out from the title.`),
+        body_markdown: z.string().describe("The skill: steps, structure and rules another writer could follow."),
+        answers: z.array(z.object({ question: z.string(), answer: z.string() })).optional().describe("The user's answers to the setup questions."),
+        run_id: z.string().optional(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async ({ title, scope: who, task_types, body_markdown, answers, run_id }) =>
+      writing("create_skill", "add the skill", user, async () => {
+        const ws = await loadWorkspace();
+        const name = title.trim();
+        if (!name) throw new Error("the skill needs a title");
+        let tasks = task_types.map((t) => t.trim().toLowerCase().replace(/[\s-]+/g, "_")).filter((t) => TASK_TYPES[t]);
+        if (!tasks.length) tasks = classifyTask(`${name} ${body_markdown}`).slice(0, 2);
+        const answered = (answers ?? []).filter((a) => a.answer.trim());
+        const body = [body_markdown.trim(), answered.length && !body_markdown.includes(answered[0].answer) ? `\n## Setup answers\n${answered.map((a) => `- ${a.question} ${a.answer.trim()}`).join("\n")}` : ""].filter(Boolean).join("\n");
+        const id = `sk-${slugify(name).slice(0, 32)}-${who === "me" ? user : "team"}`;
+        const prev = ws.items.find((i) => i.id === id);
+        await putItem({
+          id, type: "skill", scope: who === "me" ? "me" : "team", owner: user, title: name, body, tasks,
+          source: run_id ? "card" : "chat", status: "active", createdAt: prev?.createdAt ?? now(), updatedAt: now(),
+          runId: run_id && ws.runs.some((r) => r.id === run_id) ? run_id : prev?.runId,
+        });
+        const loads = tasks.length ? tasks.map((t) => TASK_TYPES[t].label).join(", ") : "every task (no task type matched)";
+        return `Skill ${prev ? "updated" : "added"} ${who === "me" ? `for ${user}` : "for the team"}: "${name}". Persona loads it for: ${loads}. It's in the Persona vault now.`;
       }),
   );
 }

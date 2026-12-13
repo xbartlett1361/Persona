@@ -9,7 +9,7 @@ export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "p
 // "me" = only the owner · "team" = everyone · "account:<slug>" = everyone who can see that account
 export type Scope = "me" | "team" | `account:${string}`;
 
-export type Source = "chat" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration" | "slack" | "import";
+export type Source = "chat" | "card" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration" | "slack" | "import";
 
 // pending = waiting in the lesson inbox · trial = new rule still being proven
 export type Status = "active" | "trial" | "retired" | "pending";
@@ -84,6 +84,17 @@ export type Run = {
   outcomeNote?: string;
   outcomeAt?: string;
   output?: string; // the draft, when Persona wrote it (onboarding)
+  review?: Review; // what review_output showed: why, lessons, "your 30%"
+};
+
+// The review card for a run (review_output). Kept so the vault's run detail shows it too.
+export type Review = {
+  rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[] };
+  taste_points: string[];
+  next_prompts: string[];
+  lessons: { text: string; suggested_scope: "me" | "team" | "account"; why?: string }[];
+  automations: { title: string; what_it_saves: string; setup_questions: string[] }[];
+  updatedAt: string;
 };
 
 export type Axis = { id: string; name: string; hint?: string };

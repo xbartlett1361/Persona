@@ -1,0 +1,62 @@
+// Card preview: /cards/YOUR_SECRET. The three in-chat cards with sample data,
+// rendered through the real MCP Apps bridge (this page plays the chat app).
+// Buttons don't save here: the log shows the exact tool call each one makes.
+import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
+import { cardHtml, reviewText, profileText, type ReviewData, type ProfileData } from "@/lib/cards";
+import CardsPreview from "./CardsPreview";
+
+export const dynamic = "force-dynamic";
+
+// Fictional sample data (the repo is public).
+function samples(vault: string) {
+  const review: ReviewData = {
+    kind: "review", run_id: "r-sample1", vault, lessons_only: false, task_types: ["proposal"],
+    account: { name: "Client A (sample)", url: vault },
+    rationale: {
+      account_type: "Who pays: SMB owner · Deal size: $5-50K · Group: Owner-led SMB",
+      matched_past_work: "a past account in \"Owner-led SMB\"",
+      matched: { name: "Fictional Bakery Co (sample)", url: vault },
+      rules_applied: ["Price it as a two-week pilot", "One ask, near the end", "Open with one line about their news"],
+    },
+    taste_points: ["The opening line about their new location", "Which of the two pilot prices to lead with"],
+    next_prompts: ["Make it half as long", "Write the follow-up for day 3", "Turn this into a one-pager"],
+    lessons: [
+      { text: "Lead with the pilot price, before the timeline", suggested_scope: "me", why: "You moved the price above the plan in your edit." },
+      { text: "For owner-led SMBs, keep proposals to one page", suggested_scope: "team", why: "Your last two wins in this group were one page." },
+      { text: "Mention their delivery partner by name", suggested_scope: "account", why: "Specific to this client's setup." },
+    ],
+    automations: [
+      { title: "Prospect research brief", what_it_saves: "About 20 minutes of tab-hopping per prospect", setup_questions: ["Which sources do you trust most?", "What should the brief always include?"] },
+      { title: "Pilot pricing table", what_it_saves: "Rebuilding the same table for every proposal", setup_questions: ["What are your standard pilot lengths?"] },
+    ],
+  };
+  const correction: ReviewData = {
+    kind: "review", run_id: "r-sample1", vault, lessons_only: true, task_types: ["proposal"],
+    account: { name: "Client A (sample)", url: vault }, taste_points: [], next_prompts: [], automations: [],
+    lessons: [{ text: "Never use exclamation marks in proposals", suggested_scope: "team", why: "You removed all three in your correction." }],
+  };
+  const profile: ProfileData = {
+    kind: "profile", user: "xander", vault,
+    parts: [
+      { key: "formula:sample-proposal", label: "Pilot proposal", heading: "yours · Proposal / plan", lines: ["Inputs: their site, last 3 posts, the call notes", "Steps: problem in their words → two-week pilot → price → one ask", "Changes by client: SMB owners get one page; enterprise gets a security section"], corrections: [] },
+      { key: "voice", label: "Voice", heading: "yours", lines: ["Short and warm; one idea per paragraph", "Default: no exclamation marks (reads as salesy to owners)"], corrections: [] },
+      { key: "research", label: "Research method", lines: ["Read their last 3 posts", "Check press and hiring for the last 90 days", "Find who pays vs who uses"], corrections: [] },
+      { key: "groups", label: "Client groups", lines: ["Owner-led SMB (3): who pays SMB owner, deal size $5-50K", "Enterprise buyers (2): who pays enterprise, deal size $50K+"], corrections: [] },
+      { key: "pipeline", label: "Open pipeline", lines: ["Example Dental (sample): first call done → send proposal"], corrections: [] },
+    ],
+  };
+  return [
+    { id: "review", title: "1 · Review card (after a draft)", tool: "review_output", html: cardHtml("review"), data: review, text: reviewText(review) },
+    { id: "lessons", title: "2 · Review card, lessons only (after a correction)", tool: "review_output", html: cardHtml("review"), data: correction, text: reviewText(correction) },
+    { id: "profile", title: "3 · What Persona learned about you", tool: "show_learned_profile", html: cardHtml("profile"), data: profile, text: profileText(profile) },
+  ];
+}
+
+export default async function CardsPage({ params }: { params: Promise<{ secret: string }> }) {
+  const { secret } = await params;
+  if (!isValidSecret(secret)) {
+    return <main className="home"><h1>Wrong secret</h1><p className="muted">Open /cards/ followed by the same secret you use for the vault.</p></main>;
+  }
+  const clean = cleanSecret(decodeSegment(secret));
+  return <CardsPreview secret={clean} cards={samples(`/vault/${encodeURIComponent(clean)}`)} />;
+}
