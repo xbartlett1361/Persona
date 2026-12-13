@@ -82,7 +82,7 @@ export default function StartView(p: { secret: string; initialUser: string; impo
   };
 
   return (
-    <main className="light start">
+    <main className="start">
       <header className="bar">
         <b>Persona</b>
         <a href={`/vault/${encodeURIComponent(p.secret)}`}>Open the vault</a>

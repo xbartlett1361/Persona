@@ -28,8 +28,8 @@ export default async function Home() {
   return (
     <main className="home">
       <h1>Persona</h1>
-      <p className="muted">Health</p>
-      <ul>
+      <p className="muted">Health check for this deployment</p>
+      <ul className="health">
         <li>
           {secret ? "✅" : "❌"} DEMO_SECRET{" "}
           {secret
@@ -50,7 +50,9 @@ export default async function Home() {
           ))}
         </ul>
       ) : <p className="muted">None.</p>}
-      <p className="muted">Open the vault at /vault/YOUR_SECRET</p>
+      <div className="home-links">
+        <span className="muted">Open the vault at <code>/vault/YOUR_SECRET</code> and onboarding at <code>/start/YOUR_SECRET</code>.</span>
+      </div>
     </main>
   );
 }

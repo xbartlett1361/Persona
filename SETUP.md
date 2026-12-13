@@ -1,23 +1,38 @@
-# Persona demo: setup, connectors, and pre-call checklist
+# Persona: setup, connectors, and checklist
 
-Throwaway demo. One Next.js app on Vercel, one JSON document in Upstash Redis, five MCP tools. The server does no AI work. Claude/ChatGPT do all the thinking.
+Next.js on Vercel, Upstash Redis for storage, an MCP server with seven tools, a live vault, and an onboarding page. Claude or ChatGPT do the thinking in chat; Persona itself only calls Claude on the onboarding page.
 
 ## What's where
 
 ```
 app/
-  page.tsx                          Home page: shows ✅/❌ for DEMO_SECRET and Redis (setup check)
-  layout.tsx, globals.css           Page shell + dark styling
-  vault/[secret]/page.tsx           /vault/SECRET: checks the secret, shows the vault
-  vault/[secret]/VaultView.tsx      The live vault screen (polls every 2s, glow, edit/delete/reset/export)
-  api/[secret]/[user]/mcp/route.ts  The MCP endpoint Claude/ChatGPT connect to
-  api/[secret]/vault/route.ts       What the vault page reads and writes
+  page.tsx                          Home: health check (secret, database, MCP self-test, keys, last 5 errors)
+  vault/[secret]/                   The vault: You · Team · Accounts, runs, members, inbox, exports
+  start/[secret]/                   Onboarding: upload → what I learned → pitch with rationale
+  api/[secret]/[user]/mcp/          The MCP endpoint Claude/ChatGPT connect to
+  api/[secret]/vault/               What the vault reads and writes (+ JSON/zip/CSV/member exports)
+  api/[secret]/onboard/             Onboarding's server side
+  api/[secret]/context/             Read-only context for other tools
+  api/[secret]/email-in/            Lessons by email (Postmark inbound)
+  api/[secret]/slack/               Placeholder (Slack app not built)
+  api/[secret]/google/start, api/google/callback   Optional Gmail/Drive import
 lib/
-  types.ts                          Shape of the data
-  seed.ts                           Starter data ("Reset demo" restores this)
-  store.ts                          Redis read/write, client-name matching, secret check
-  context.ts                        get_context: decides what the AI is allowed to see
-  tools.ts                          The five MCP tools and their descriptions
+  types.ts        The data model: items (scope me / team / account), accounts, members, runs
+  repo.ts, kv.ts  Storage (one Redis hash per collection, so simultaneous saves don't collide)
+  migrate.ts      One-time upgrade from the old single-document vault (the old copy is kept)
+  context.ts      get_context: what the AI may see, routing, two-layer examples, the run record
+  routing.ts      Task types → which skills and systems load
+  accounts.ts     Axes, signals, similarity, diagnosis, proposed groupings, starter kits
+  judging.ts      Lesson stats by group, conflict flags, promotion
+  tools.ts        The seven MCP tools and their descriptions
+  prompts.ts      Every prompt Persona sends to Claude, in one place
+  llm.ts          The only code that calls Claude
+  extract.ts      PDF / DOCX / TXT / MD / EML / MBOX → text
+  onboard.ts      Learn, save, pitch, correct
+  exchange.ts     Exports and import
+  inbox.ts        Emailed lessons → pending lessons
+  kits/           Starter kits: add a file to add a kit
+tests/            npm test (no test calls the real Claude API)
 ```
 
 ---
@@ -38,8 +53,8 @@ The code is already in your GitHub repo `xbartlett1361/Persona`. You don't need 
    - Plan: **Free**. Region: **Washington, D.C., USA (iad1)**, the same region as Vercel's default (faster). Name it anything → **Create**.
    - When asked to connect it to a project, choose **Persona** and leave all environments ticked → **Connect**.
 7. Redeploy so the app picks up the database keys: **Deployments** tab → the top deployment → **⋯** → **Redeploy** → **Redeploy**.
-8. Open `https://YOUR-PROJECT.vercel.app/`. You should see two ✅. A ❌ tells you exactly what's missing.
-9. Open `https://YOUR-PROJECT.vercel.app/vault/YOUR_SECRET`. You should see the seed data (Northlight Studio voice, proposal and email skills, client Brightwater Outdoors) and a green **Live** dot. The **Connector URLs** dropdown shows the exact MCP URLs to copy.
+8. Open `https://YOUR-PROJECT.vercel.app/`. You should see ✅ for DEMO_SECRET, the database and the MCP self-test. A ❌ tells you exactly what's missing.
+9. Open `https://YOUR-PROJECT.vercel.app/vault/YOUR_SECRET`. You should see You · Team · Accounts and a green **Live** dot. Your connector URL is under **You**. (A fresh install starts with SAMPLE data, which only reaches the AI while **Demo → Demo mode** is on.)
 
 Changed a setting later? Env vars only take effect after a **Redeploy** (step 7).
 
@@ -53,7 +68,7 @@ MCP URL format:
 https://YOUR-PROJECT.vercel.app/api/YOUR_SECRET/USER/mcp
 ```
 
-`USER` is a name, lowercase letters, numbers or dashes. It decides whose personal ("Only xander") profile and lessons are used. Suggested setup: **Claude = `xander`**, **ChatGPT = `teammate`**. That makes step 5 of the demo also prove "my personal lessons don't leak to my teammate."
+`USER` is a name, lowercase letters, numbers or dashes. It decides whose personal ("Only xander") profile and lessons are used. Suggested setup: **Claude = `xander`**, **ChatGPT = `teammate`**. That makes the checklist below also prove "my personal lessons don't leak to my teammate." New people get their own name via **Invite a member** (section 6).
 
 ### Claude (claude.ai)
 
@@ -82,34 +97,50 @@ Notes: the Free plan allows one custom connector. On a Team/Enterprise plan, an 
 - **Claude:** Settings → **Profile** → "What personal preferences should Claude consider in responses?"
 - **ChatGPT:** Settings → **Personalization** → **Custom instructions**.
 
-Use a **separate demo account** if you can. Your real preferences contain private material you don't want surfacing on a screen share, and they'd also muddy the "zero context" claim.
+Use a **separate demo account** if you can, so your real preferences don't surface on a screen share.
 
 ```
 I use Persona (a connected MCP tool) as my shared memory for work.
 
-1. Before any writing, research or planning task, call Persona's get_context FIRST, every time, including in brand-new chats. Pass the client's name whenever the task is for a client. Don't ask me for background Persona can give you.
-2. If get_context says there is no brief for a client, research the client on the web, save a concise brief with save_client_brief, then do the task.
-3. When I correct your output or state a preference, turn it into one short, reusable rule and ask exactly: "Save this for you or for the team?" After I answer, call save_lesson with scope "me" or "team" (add the client only if the rule is specific to that client). Then apply the fix.
-4. When I share finished work and ask you to learn from it, extract the voice and how each type of work is structured, and save each part with save_profile (one section per topic: voice, proposal, email, etc.).
-5. When I approve a final draft, offer to save it as an example with save_example.
+1. Before any writing, research or planning task, call Persona's get_context FIRST, every time, including in new chats. Pass the client's name whenever the task is for a client. Don't ask me for background Persona can give you.
+2. Diagnose first: state the account's diagnosis in one line before drafting. If get_context or diagnose_account says signals or the brief are missing, research the client on the web and save them with save_client_brief, then continue.
+3. Reuse reasoning from other clients, never their sentences, and never name another client. Write [[YOU: …]] where only I can write the line.
+4. End every draft with the "Persona rationale" block get_context gives you.
+5. When I correct your output or state a preference, turn it into one short, reusable rule and ask exactly: "Save this for you or for the team?" Then call save_lesson with scope "me" or "team" (add the client only if the rule is specific to that client; set standing=true if I say it's a standing rule).
+6. When I tell you how something went (replied, meeting, won, lost, no response), call record_outcome with the run ID from get_context.
+7. When I approve a final draft, offer to save it with save_example, including pattern notes (the reusable reasoning, no client names) and why it worked.
+8. When I share finished work and ask you to learn from it, save each part with save_profile (voice, proposal, email, etc.).
 ```
+
+### The seven tools
+
+| Tool | What it does |
+|---|---|
+| `get_context` | Call first. Loads your voice, the playbook for this task type, lessons, the client brief, and pattern notes from similar past accounts. Records a run and returns its ID. Read-only for your data. |
+| `diagnose_account` | An account's signals on the grouping axes, its group, the closest past account, and what's missing. |
+| `save_lesson` | Saves a correction as a rule for you or the team (optionally one client). A lesson for a new kind of account starts as a trial until it wins. |
+| `save_profile` | Saves a section of how you or the team write and work. |
+| `save_client_brief` | Saves a client's brief and signals. |
+| `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
+| `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
 
 ---
 
-## 4. Pre-call checklist (about 5 minutes)
+## 4. Pre-call checklist (about 10 minutes)
 
 Have the vault open in a browser tab next to the chat.
 
-1. **Reset:** click **Reset demo** on the vault. It restores your saved demo start (or the seed data). Set up the vault how you want prospects to see it, then click **Save as demo start** once.
-2. **Context, no client.** In Claude: *"Call get_context for the task 'write a cold email'."* → Response starts with `Persona loaded N items: …` and includes the email skill.
-3. **Context, unknown client.** *"Get context to draft a proposal for Client A."* → It says there's no brief and tells Claude to research and call `save_client_brief`. Let it run. A new client card **glows green on the vault within ~2 seconds**.
-4. **"Me" lesson stays private.** In Claude (xander): correct something → answer **"for me"** → the lesson shows **Only xander**. In ChatGPT (teammate): *"Get context for a proposal for Client B."* → that lesson is **not** in the output.
-5. **Team lesson is shared.** In Claude: correct something → answer **"for the team"** → badge **Team**. In ChatGPT: get context again → the team lesson **is** listed.
-6. **Client isolation.** Ask ChatGPT: *"Get context for a proposal for Client B and show me exactly what you received."* → Client A's name, brief, client-specific lessons and examples appear **nowhere** in it.
-7. **Vault speed.** Every save above glowed on the vault within about 2 seconds (the page checks every 2s, so worst case is ~2.5s).
-8. **Reset demo** again before the call so the prospect sees a clean vault.
+1. **Reset:** vault → **Demo** → **Reset demo**. Set the vault up how you want prospects to see it, then **Demo → Save as demo start** once. Turn **Demo mode** on if you want the SAMPLE data visible to the AI.
+2. **Routing.** In Claude: *"Write a cold email to a gym owner."* → the first line says `Persona loaded N items`, and the second names the task type. The email skill and outbound system are in; the proposal skill isn't.
+3. **Unknown client.** *"Draft a proposal for Client A."* → no brief, so Claude researches and calls `save_client_brief` with signals. A new account card **glows green within ~2 seconds**.
+4. **Diagnosis and rationale.** The draft opens with a one-line diagnosis and ends with **Persona rationale**. On the vault, the new **Run** shows the same rationale. Click **Correct** on any line to turn it into a lesson.
+5. **"Me" lesson stays private.** In Claude (xander): correct something → **"for me"** → the lesson shows **Only xander**. In ChatGPT (teammate): get context for a proposal → that lesson is absent.
+6. **Team lesson is shared.** Correct something → **"for the team"** → badge **Team** → ChatGPT gets it.
+7. **No copy-paste.** Save an approved example for Client A with pattern notes. Then ask for a similar Client B → B gets A's pattern notes but none of A's text or name.
+8. **Outcomes.** *"That email got a meeting."* → Claude calls `record_outcome` → the run shows **Meeting booked** and the lessons it used get a data point.
+9. **Demo → Reset demo** again before the call.
 
-If something breaks on the call: refresh the vault page; if a tool errors, the message starts with `Persona error:` and says why. Check `https://YOUR-PROJECT.vercel.app/` for the two ✅.
+If something breaks: refresh the vault. Tool errors start with `Persona couldn't …` and say why. The home page lists the last 5 errors.
 
 ---
 
@@ -176,11 +207,12 @@ Any other service that POSTs JSON with `from`, `subject` and `text` to the same 
 
 ## Decisions made (and why)
 
-- **mcp-handler 2.x** (current) is built on MCP SDK v2. It no longer takes a `basePath` and ignores the URL path, so the `/api/[secret]/[user]/mcp` route works with no workarounds. Redis is no longer needed by mcp-handler itself; Upstash is only our data store.
-- **Client name matching:** case-insensitive, punctuation ignored, and company suffixes (inc, llc, ltd, co, corp, the, company, group…) dropped. So "Acme", "acme inc" and "The Acme Company" are one client. Pure lowercase+trim would not have merged "Acme" and "acme inc".
-- **get_context sends everything shareable:** the caller's whole personal profile and ALL team voice/skills on every call. Privacy filtering applies only to clients and personal lessons.
-- **Vault buttons:** *Save as demo start* stores the current vault as the starting point; *Reset demo* restores it (or the seed file if none was saved); *Clear all* empties the vault (the saved demo start is kept).
-- **Tests:** `npm test` checks client lookup by name (including the Brightwater Outdoors call), all-skills, and that clients and personal lessons never leak.
-- **Lessons** can be switched between Team and Only-me from the vault's Edit button.
-- **No locking:** two saves in the same instant could overwrite each other. Not an issue when one person demos at a time.
-- **Upstash usage:** the open vault tab reads Redis every 2s (~1,800 reads/hour). The free tier easily covers demos; close the tab when you're not presenting.
+- **Storage:** one Redis hash per collection (items, accounts, members, runs). Each save writes one field, so two simultaneous saves both land (tested). The old single-document vault is migrated once and left in place as a backup.
+- **Routing replaces "always include every skill".** Voice, design and hard rules always load; skills and systems load for the task types they serve. If the task type is unclear, everything loads. The run log says why each item was chosen.
+- **Starter kit text is generic,** written for this repo, because the repo is public. Your own playbook lives in the database, never in code.
+- **Similarity** = share of grouping axes with the same value, plus a bonus for the same group. Simple and explainable; groupings are only applied when you confirm them.
+- **Lesson judging:** a flag appears when a lesson lost in 3+ runs that make up 75%+ of its judged runs within one group. "Keep" hides it until a newer loss.
+- **Model:** onboarding uses `claude-opus-5-5` with structured outputs and Anthropic's server-side fallback (if a safety check declines, the API retries on its recommended fallback model).
+- **Email-in uses Postmark,** not Resend (see section 6).
+- **Assignment:** members marked "all accounts" (xander, teammate, anyone migrated) see everything; new members see their assigned accounts plus ones they create. Pattern notes from other accounts still reach them, with names removed.
+- **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.

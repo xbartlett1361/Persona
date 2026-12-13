@@ -81,9 +81,17 @@ export default function VaultView({ secret }: { secret: string }) {
           <span className={`live ${online ? "" : "off"}`}>{online ? "Live" : "Reconnecting…"}</span>
         </div>
         <div className="actions">
-          <label className="btn toggle" title="Sample data only reaches the AI in demo mode">
-            <input type="checkbox" checked={ws.config.demoMode} onChange={(e) => send({ action: "demoMode", on: e.target.checked })} /> Demo mode
-          </label>
+          <details className="menu">
+            <summary className="btn">Demo{ws.config.demoMode ? ": on" : ""}</summary>
+            <div className="menu-body">
+              <label className="btn toggle" title="Sample data only reaches the AI in demo mode">
+                <input type="checkbox" checked={ws.config.demoMode} onChange={(e) => send({ action: "demoMode", on: e.target.checked })} /> Demo mode
+              </label>
+              <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save as demo start</button>
+              <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
+              <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
+            </div>
+          </details>
           <details className="menu">
             <summary className="btn">Export / import</summary>
             <div className="menu-body">
@@ -102,9 +110,6 @@ export default function VaultView({ secret }: { secret: string }) {
               </label>
             </div>
           </details>
-          <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save as demo start</button>
-          <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
-          <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
         </div>
       </header>
 
@@ -323,6 +328,7 @@ export function lessonCard(ws: Workspace, l: Item, send: Send): CardData {
     key: `item:${l.id}`,
     title: l.title,
     badges: [
+      ...(Date.now() - new Date(l.createdAt).getTime() < 86_400_000 ? [{ text: "New lesson", tone: "new" as const }] : []),
       l.scope === "me" ? { text: `Only ${l.owner}`, tone: "me" } : { text: "Team", tone: "team" },
       ...(forAccount ? [{ text: accountName(ws, forAccount)!, tone: "client" as const }] : []),
       ...(l.status !== "active" ? [{ text: l.status, tone: "warm" as const }] : []),
@@ -408,7 +414,7 @@ function RunCard({ ws, r, send, flash }: { ws: Workspace; r: Run; send: Send; fl
         <span className="badge type">{r.taskType.replace(/_/g, " ")}</span>
         {acct && <span className="badge client">{acct}</span>}
         {r.group && <span className="badge type">{r.group}</span>}
-        {r.outcome && <span className={`badge ${POSITIVE.includes(r.outcome) ? "team" : "flag"}`}>{OUTCOME_LABEL[r.outcome]}</span>}
+        {r.outcome && <span className={`badge ${POSITIVE.includes(r.outcome) ? "team" : "me"}`}>{OUTCOME_LABEL[r.outcome]}</span>}
       </div>
       <details>
         <summary>Persona rationale ({r.used.length} items)</summary>

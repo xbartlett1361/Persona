@@ -1,10 +1,12 @@
-# Persona demo
+# Persona
 
-A disposable demo of Persona, a shared context layer for AI tools. Claude or ChatGPT connect over MCP. Persona stores the user's voice and skills, client briefs and lessons, and hands each task only the relevant slice. Corrections become lessons, saved for one person or for the whole team.
+A shared context layer for AI tools. Claude or ChatGPT connect over MCP. Persona stores how you and your team work (voice, playbook, lessons), what you know about each account, and what happened last time, then hands each task only the relevant slice. Corrections become lessons; outcomes judge them.
 
 - MCP endpoint: `/api/[DEMO_SECRET]/[user]/mcp`
-- Live vault: `/vault/[DEMO_SECRET]`
+- Vault: `/vault/[DEMO_SECRET]`
+- Onboarding: `/start/[DEMO_SECRET]`
+- Health: `/`
 
-**Setup, connector steps, standing instructions and the pre-call checklist are in [SETUP.md](SETUP.md).**
+**Setup, connector steps, the standing instruction and the checklist are in [SETUP.md](SETUP.md).**
 
-Stack: Next.js (App Router) on Vercel · `mcp-handler` · Upstash Redis. No AI calls from the server and no auth beyond the secret in the URL.
+Stack: Next.js (App Router) on Vercel · `mcp-handler` · Upstash Redis · Anthropic SDK (onboarding only). `npm test` runs the test suite.
