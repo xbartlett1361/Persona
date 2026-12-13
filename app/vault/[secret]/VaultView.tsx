@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Workspace, Item, Account, Axis, Run, Outcome } from "@/lib/types";
 import { Card, Highlighted, type CardData, type Badge } from "./Card";
+import { MembersPanel, InboxPanel } from "./People";
 import { DEFAULT_KIT, KITS } from "@/lib/kits";
 import { lessonStats, lessonFlags, canPromote, OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
 
@@ -83,7 +84,24 @@ export default function VaultView({ secret }: { secret: string }) {
           <label className="btn toggle" title="Sample data only reaches the AI in demo mode">
             <input type="checkbox" checked={ws.config.demoMode} onChange={(e) => send({ action: "demoMode", on: e.target.checked })} /> Demo mode
           </label>
-          <a className="btn" href={`${api}?download=1`}>Export JSON</a>
+          <details className="menu">
+            <summary className="btn">Export / import</summary>
+            <div className="menu-body">
+              <a className="btn" href={`${api}?download=1`}>Everything (JSON)</a>
+              <a className="btn" href={`${api}?format=zip`}>Markdown files (zip)</a>
+              <a className="btn" href={`${api}?format=csv`}>Accounts for Clay (CSV)</a>
+              <label className="btn">Import JSON…
+                <input type="file" accept=".json,application/json" hidden onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  let data: unknown;
+                  try { data = JSON.parse(await f.text()); } catch { return alert("That file isn't valid JSON."); }
+                  if (confirm("Import replaces EVERYTHING in the vault with this file. Export first if you want a backup. Continue?")) send({ action: "import", ws: data });
+                }} />
+              </label>
+            </div>
+          </details>
           <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save as demo start</button>
           <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
           <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
@@ -94,7 +112,7 @@ export default function VaultView({ secret }: { secret: string }) {
 
       <div className="frame">
         <YouArea ws={ws} send={send} isFlash={isFlash} secret={safe} />
-        <TeamArea ws={ws} send={send} isFlash={isFlash} />
+        <TeamArea ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} />
         <AccountsArea ws={ws} send={send} isFlash={isFlash} />
       </div>
       <RunsArea ws={ws} send={send} isFlash={isFlash} />
@@ -107,7 +125,8 @@ type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean };
 // ---------- You ----------
 
 function YouArea({ ws, send, isFlash, secret }: AreaProps & { secret: string }) {
-  const members = ws.members.length ? ws.members.map((m) => m.id) : ["xander"];
+  const members = ws.members.filter((m) => m.status === "active").map((m) => m.id);
+  if (!members.length) members.push("xander");
   const [who, setWho] = useState(members[0]);
   const mine = ws.items.filter((i) => i.scope === "me" && i.owner === who);
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -118,6 +137,7 @@ function YouArea({ ws, send, isFlash, secret }: AreaProps & { secret: string }) 
         {members.map((m) => <button key={m} className={`chip ${m === who ? "on" : ""}`} onClick={() => setWho(m)}>{m}</button>)}
       </div>
       <p className="hint">Connector URL: <code>{origin}/api/{secret}/{who}/mcp</code></p>
+      <p className="hint"><a href={`/start/${secret}?user=${who}`}>Onboarding: teach Persona from your files →</a></p>
       <Sub title="Voice and how I work" cards={mine.filter((i) => i.type === "profile_section" || i.type === "skill").map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
       <Sub title="Personal lessons" cards={mine.filter((i) => i.type === "lesson").reverse().map((i) => lessonCard(ws, i, send))} isFlash={isFlash} />
       <Sub title="My go-to prompts" cards={mine.filter((i) => i.type === "prompt").map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
@@ -127,7 +147,7 @@ function YouArea({ ws, send, isFlash, secret }: AreaProps & { secret: string }) 
 
 // ---------- Team ----------
 
-function TeamArea({ ws, send, isFlash }: AreaProps) {
+function TeamArea({ ws, send, isFlash, api, secretPath }: AreaProps & { api: string; secretPath: string }) {
   const team = ws.items.filter((i) => i.scope === "team");
   const playbook = team.filter((i) => ["profile_section", "skill", "system"].includes(i.type));
   const lessons = ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse();
@@ -143,6 +163,8 @@ function TeamArea({ ws, send, isFlash }: AreaProps) {
           </button>
         ))}
       </div>
+      <InboxPanel ws={ws} send={send} isFlash={isFlash} />
+      <MembersPanel ws={ws} send={send} api={api} secretPath={secretPath} />
       <Sub title="Playbook" cards={playbook.map((i) => itemCard(ws, i, send))} isFlash={isFlash} />
       <Sub title="Team lessons" cards={lessons.map((i) => lessonCard(ws, i, send))} isFlash={isFlash} />
       <Sub title="Best examples" cards={examples.map((i) => exampleCard(ws, i, send))} isFlash={isFlash} />

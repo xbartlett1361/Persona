@@ -17,13 +17,14 @@ export type ContextResult = { markdown: string; account?: Account; used: RunItem
 
 const ORDER: Record<string, number> = { profile_section: 0, system: 1, skill: 2, prompt: 3 };
 
-// Can this member see this account? Members marked allAccounts see all; others
-// only their assigned accounts.
+// Can this person see this account? Members marked "all accounts" see every one;
+// everyone else sees the accounts assigned to them plus the ones they created.
+// Someone who has left sees none.
 export function canSeeAccount(ws: Workspace, user: string, slug: string): boolean {
   const m = ws.members.find((x) => x.id === user);
-  if (!m) return true; // not set up as a member yet: no restrictions (members screen sets them)
-  if (m.status === "left") return false;
-  return m.allAccounts || m.accounts.includes(slug);
+  if (m?.status === "left") return false;
+  if (m?.allAccounts || m?.accounts.includes(slug)) return true;
+  return ws.accounts.some((a) => a.slug === slug && a.owner === user);
 }
 
 // Is this item live for this caller and (optional) account?

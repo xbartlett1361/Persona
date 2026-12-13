@@ -140,6 +140,40 @@ Read-only: the last 40 sent emails and your 15 most recently edited Google Docs.
 
 ---
 
+## 6. Members, exports and lessons from outside chat
+
+**Members** (vault → Team → Members). xander and teammate see every account, as before. **Invite a member** gives a name, role, optional work email and the accounts they may see. They get the team playbook plus only those accounts (and any account they create themselves). The invite screen gives you their connector URL and onboarding link. **Offboard** switches their connector off and downloads their export (personal sections, lessons and examples they saved, their runs). Their team contributions stay. **Reactivate** undoes it.
+
+**Exports** (vault header → Export / import):
+- Everything (JSON): the full workspace. This is the file **Import JSON…** takes back (import replaces everything, so export first).
+- Markdown files (zip): one .md per item, in team/, people/NAME/ and accounts/SLUG/ folders.
+- Accounts for Clay (CSV): one row per account with every signal and its group.
+
+**Read-only context for other tools:**
+
+```
+GET https://YOUR-PROJECT.vercel.app/api/YOUR_SECRET/context?task=Draft+a+proposal&account=Acme&user=xander
+```
+
+Returns JSON (the markdown plus what was used and why). Add `&format=md` for plain markdown. Same privacy rules as get_context, and nothing is written.
+
+### Email lessons to Persona (Postmark inbound, about 10 minutes)
+
+I used **Postmark** rather than Resend. Postmark's inbound webhook sends the whole email (sender, subject, text) in one request and gives you an address that works without owning a domain. Resend's inbound needs a verified domain and a second API call to fetch the body.
+
+1. Sign up at **postmarkapp.com** (the free developer plan, 100 emails a month, is plenty).
+2. Create a **Server** → open its **Default Inbound Stream** → **Settings**.
+3. **Webhook URL**: `https://YOUR-PROJECT.vercel.app/api/YOUR_SECRET/email-in` → **Save**.
+4. Copy the **inbound address** shown there (something like `abc123@inbound.postmarkapp.com`). Save it as a contact called "Persona".
+5. Email it lessons. Each bullet line (`- …`) becomes one lesson; with no bullets, the subject does. They land as **Pending** in the vault's Lesson inbox. Approve each as Team, Only one person, or one account. Nothing pending ever reaches the AI.
+6. Add members' work emails in the vault so their emailed lessons are credited to them.
+
+Any other service that POSTs JSON with `from`, `subject` and `text` to the same URL works too.
+
+**Slack:** `/api/YOUR_SECRET/slack` exists as a placeholder (it answers Slack's URL check and nothing else). The Slack app isn't built yet.
+
+---
+
 ## Decisions made (and why)
 
 - **mcp-handler 2.x** (current) is built on MCP SDK v2. It no longer takes a `basePath` and ignores the URL path, so the `/api/[secret]/[user]/mcp` route works with no workarounds. Redis is no longer needed by mcp-handler itself; Upstash is only our data store.

@@ -1,12 +1,16 @@
 // What the vault web page talks to.
 //   GET                -> the whole workspace as JSON (polled every 2 seconds)
 //   GET ?download=1    -> the same, as a downloadable file (Export JSON)
+//   GET ?format=zip    -> markdown files in a zip (plus the JSON)
+//   GET ?format=csv    -> accounts with signals and group (Clay, Sheets)
+//   GET ?format=member&id=NAME -> one member's offboarding export
 //   POST {action: ...} -> edit, delete, reset, save as demo start, clear all, demo mode
-import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
+import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, putMember, writeWorkspace, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
+import { accountsCsv, markdownZip, memberExport, parseImport } from "@/lib/exchange";
 import { storageMode } from "@/lib/kv";
-import { isValidSecret, WRONG_SECRET, newId, now } from "@/lib/util";
+import { isValidSecret, WRONG_SECRET, newId, now, normalizeUser } from "@/lib/util";
 import { initialLessonStatus } from "@/lib/judging";
-import type { Item, Account, Axis, Outcome, Scope } from "@/lib/types";
+import type { Item, Account, Axis, Outcome, Scope, Member, Workspace } from "@/lib/types";
 import { kitItems, proposeGroupings } from "@/lib/accounts";
 import { findKit } from "@/lib/kits";
 
@@ -15,16 +19,24 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ secret: string }> };
 const deny = () => Response.json({ error: WRONG_SECRET }, { status: 404 });
 
+const day = () => new Date().toISOString().slice(0, 10);
+const file = (body: BodyInit, type: string, name: string) =>
+  new Response(body, { headers: { "Content-Type": type, "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" } });
+
 export async function GET(req: Request, { params }: Ctx) {
   if (!isValidSecret((await params).secret)) return deny();
   const ws = await loadWorkspace();
-  if (new URL(req.url).searchParams.get("download")) {
-    return new Response(JSON.stringify(ws, null, 2), {
-      headers: {
-        "Content-Type": "application/json",
-        "Content-Disposition": `attachment; filename="persona-workspace-${new Date().toISOString().slice(0, 10)}.json"`,
-      },
-    });
+  const q = new URL(req.url).searchParams;
+  try {
+    if (q.get("download")) return file(JSON.stringify(ws, null, 2), "application/json", `persona-workspace-${day()}.json`);
+    if (q.get("format") === "zip") return file(new Blob([markdownZip(ws) as BlobPart]), "application/zip", `persona-markdown-${day()}.zip`);
+    if (q.get("format") === "csv") return file(accountsCsv(ws), "text/csv; charset=utf-8", `persona-accounts-${day()}.csv`);
+    if (q.get("format") === "member") {
+      const id = normalizeUser(q.get("id") ?? "");
+      return file(JSON.stringify(memberExport(ws, id), null, 2), "application/json", `persona-${id}-export-${day()}.json`);
+    }
+  } catch (e) {
+    return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 });
   }
   return Response.json({ ws, storage: storageMode }, { headers: { "Cache-Control": "no-store" } });
 }
@@ -44,7 +56,12 @@ type Body =
   | { action: "run.outcome"; id: string; outcome: Outcome | null; note?: string }
   | { action: "lesson.keep"; id: string }
   | { action: "lesson.promote"; id: string }
-  | { action: "lesson.fromRun"; runId: string; text: string; scope: "me" | "team" | "account" };
+  | { action: "lesson.fromRun"; runId: string; text: string; scope: "me" | "team" | "account" }
+  | { action: "member.add"; member: Partial<Member> }
+  | { action: "member.update"; id: string; patch: Partial<Member> }
+  | { action: "member.offboard" | "member.reactivate"; id: string }
+  | { action: "inbox.approve"; id: string; scope: Scope; owner?: string }
+  | { action: "import"; ws: Workspace };
 
 export async function POST(req: Request, { params }: Ctx) {
   if (!isValidSecret((await params).secret)) return deny();
@@ -114,6 +131,46 @@ export async function POST(req: Request, { params }: Ctx) {
         const l = ws.items.find((i) => i.id === body.id);
         if (!l) throw new Error("that lesson no longer exists");
         await putItem(body.action === "lesson.keep" ? { ...l, flagKeptAt: now() } : { ...l, status: "active" });
+        break;
+      }
+      case "member.add": {
+        const ws = await loadWorkspace();
+        const id = normalizeUser(body.member.id ?? body.member.name ?? "");
+        if (!id) throw new Error("give the member a name (letters, numbers or dashes)");
+        if (ws.members.some((m) => m.id === id)) throw new Error(`there's already a member called "${id}"`);
+        await putMember({
+          id, name: body.member.name?.trim() || id, role: body.member.role?.trim() || "member",
+          accounts: (body.member.accounts ?? []).filter((a) => ws.accounts.some((x) => x.slug === a)),
+          allAccounts: !!body.member.allAccounts, status: "active", email: body.member.email?.trim().toLowerCase() || undefined, createdAt: now(),
+        });
+        break;
+      }
+      case "member.update":
+      case "member.offboard":
+      case "member.reactivate": {
+        const ws = await loadWorkspace();
+        const m = ws.members.find((x) => x.id === body.id);
+        if (!m) throw new Error("that member no longer exists");
+        const next: Member =
+          body.action === "member.update" ? { ...m, ...body.patch, id: m.id, email: body.patch.email?.trim().toLowerCase() || (body.patch.email === "" ? undefined : m.email) }
+          : body.action === "member.offboard" ? { ...m, status: "left", leftAt: now() }
+          : { ...m, status: "active", leftAt: undefined };
+        await putMember(next);
+        break;
+      }
+      case "inbox.approve": {
+        const ws = await loadWorkspace();
+        const l = ws.items.find((i) => i.id === body.id);
+        if (!l) throw new Error("that lesson no longer exists");
+        const owner = body.scope === "me" ? normalizeUser(body.owner ?? "") : l.owner;
+        if (body.scope === "me" && !owner) throw new Error("pick whose personal lesson this is");
+        if (body.scope.startsWith("account:") && !ws.accounts.some((a) => `account:${a.slug}` === body.scope)) throw new Error("that account no longer exists");
+        await putItem({ ...l, scope: body.scope, owner: owner === "inbox" ? "team" : owner, status: "active" });
+        break;
+      }
+      case "import": {
+        // Replaces everything, so the caller confirms first; the JSON export is the backup.
+        await writeWorkspace(parseImport(body.ws));
         break;
       }
       case "lesson.fromRun": {

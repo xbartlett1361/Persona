@@ -2,7 +2,7 @@
 // the AI does the thinking.
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { buildContext } from "./context";
+import { buildContext, canSeeAccount } from "./context";
 import { loadWorkspace, putItem, putAccount, putRun, logError } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { classifySection, TASK_TYPES } from "./routing";
@@ -20,6 +20,9 @@ export const SERVER_INSTRUCTIONS =
 
 const scope = z.enum(["me", "team"]).describe('"me" = only this user. "team" = everyone on the team.');
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+
+const notAssigned = (user: string, name: string) =>
+  `${user} isn't assigned to ${name}. Ask the account's owner to assign it in the Persona vault (Team → Members).`;
 
 // Every tool runs inside this: on failure the AI gets what failed and what to do,
 // and the error is logged for the health page.
@@ -79,6 +82,7 @@ export function registerTools(server: McpServer, user: string) {
         const ws = await loadWorkspace();
         const slug = resolveAccount(ws, client);
         const a = ws.accounts.find((x) => x.slug === slug && (!x.sample || ws.config.demoMode));
+        if (a && !canSeeAccount(ws, user, a.slug)) return notAssigned(user, a.name);
         return diagnoseText(ws, a, client.trim());
       }),
   );
@@ -104,6 +108,7 @@ export function registerTools(server: McpServer, user: string) {
         const ws = await loadWorkspace();
         const slug = client?.trim() ? resolveAccount(ws, client) : undefined;
         const name = slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? client!.trim() : undefined;
+        if (slug && ws.accounts.some((a) => a.slug === slug) && !canSeeAccount(ws, user, slug)) throw new Error(notAssigned(user, name!));
         const clean = rule.trim();
         const itemScope: Scope = who === "team" ? (slug ? `account:${slug}` : "team") : "me";
         const dupe = ws.items.some(
@@ -180,6 +185,7 @@ export function registerTools(server: McpServer, user: string) {
         const slug = resolveAccount(ws, client);
         if (!slug) throw new Error("the client name is empty");
         const existing = ws.accounts.find((a) => a.slug === slug);
+        if (existing && !canSeeAccount(ws, user, slug)) throw new Error(notAssigned(user, existing.name));
         const name = existing?.name ?? client.trim().replace(/\.+$/, "");
         const sig = { ...(existing?.signals ?? {}), ...normalizeSignals(ws, signals ?? {}) };
         const brief = content?.trim() || existing?.brief || "";
@@ -218,6 +224,7 @@ export function registerTools(server: McpServer, user: string) {
         const ws = await loadWorkspace();
         const slug = client?.trim() ? resolveAccount(ws, client) : undefined;
         const acct = slug ? ws.accounts.find((a) => a.slug === slug) : undefined;
+        if (acct && !canSeeAccount(ws, user, acct.slug)) throw new Error(notAssigned(user, acct.name));
         const run = run_id ? ws.runs.find((r) => r.id === run_id.trim()) : undefined;
         await putItem({
           id: newId("e-"), type: "example", scope: slug ? `account:${slug}` : "team", account: slug, owner: user,
@@ -252,6 +259,7 @@ export function registerTools(server: McpServer, user: string) {
         const ws = await loadWorkspace();
         const run = ws.runs.find((r) => r.id === run_id.trim());
         if (!run) throw new Error(`no run with ID "${run_id}". Use the run ID from the top of the get_context result`);
+        if (run.account && !canSeeAccount(ws, user, run.account)) throw new Error(notAssigned(user, run.account));
         const updated = { ...run, outcome: outcome as Outcome, outcomeNote: note?.trim() || undefined, outcomeAt: now() };
         await putRun(updated);
         const after = { ...ws, runs: ws.runs.map((r) => (r.id === run.id ? updated : r)) };

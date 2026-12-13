@@ -9,7 +9,7 @@ export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "p
 // "me" = only the owner · "team" = everyone · "account:<slug>" = everyone who can see that account
 export type Scope = "me" | "team" | `account:${string}`;
 
-export type Source = "chat" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration";
+export type Source = "chat" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration" | "slack" | "import";
 
 // pending = waiting in the lesson inbox · trial = new rule still being proven
 export type Status = "active" | "trial" | "retired" | "pending";
@@ -58,6 +58,8 @@ export type Member = {
   accounts: string[]; // assigned account slugs
   allAccounts: boolean; // sees every account (owners, and the original demo users)
   status: "active" | "left";
+  email?: string; // lets lessons emailed in be credited to this member
+  leftAt?: string;
   createdAt: string;
 };
 
