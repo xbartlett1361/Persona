@@ -18,6 +18,7 @@ import {
 } from "./cards";
 import { Carousel, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
 import { PromptsPanel } from "./Prompts";
+import { NotesInbox, NoteDrawer, CaptureDrawer, type CaptureKeyView } from "./Notes";
 import { PERSONA_PROMPTS } from "@/lib/prompt-library";
 
 export type { Send } from "./cards";
@@ -31,6 +32,7 @@ export default function VaultView({ secret }: { secret: string }) {
   const [storage, setStorage] = useState("redis");
   const [meta, setMeta] = useState<{ id: string; name: string; kind: string; deleteAt?: string } | null>(null);
   const [suggestion, setSuggestion] = useState<Suggestion>(null);
+  const [captureKeys, setCaptureKeys] = useState<CaptureKeyView[]>([]);
   const [online, setOnline] = useState(true);
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null); // what the drawer shows
@@ -59,7 +61,7 @@ export default function VaultView({ secret }: { secret: string }) {
   }, []);
 
   // New data in: glow what changed, toast what's new. Never moves the view.
-  const receive = useCallback((data: { ws: Workspace; storage: string; workspace?: typeof meta; suggestion?: Suggestion }) => {
+  const receive = useCallback((data: { ws: Workspace; storage: string; workspace?: typeof meta; suggestion?: Suggestion; captureKeys?: CaptureKeyView[] }) => {
     const now = fingerprints(data.ws);
     if (seen.current) {
       const prev = seen.current;
@@ -77,6 +79,7 @@ export default function VaultView({ secret }: { secret: string }) {
     setStorage(data.storage);
     setMeta(data.workspace ?? null);
     setSuggestion(data.suggestion ?? null);
+    setCaptureKeys(data.captureKeys ?? []);
   }, [toast]);
 
   useEffect(() => {
@@ -187,7 +190,7 @@ export default function VaultView({ secret }: { secret: string }) {
       </div>
       <RunsArea {...p} />
 
-      {open && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} />}
+      {open && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} viewer={viewer} captureKeys={captureKeys} toast={toast} />}
       <Toasts toasts={toasts} dismiss={dismiss} />
     </main>
   );
@@ -242,6 +245,7 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast }: AreaProps & { 
       <div className="row tight">
         <button className="btn small" onClick={copy}>Copy my connector link</button>
         <a className="btn small" href={`/start/${secret}?user=${viewer}`}>Teach it my style</a>
+        <button className="btn small" onClick={() => openKey("capture")}>Capture keys</button>
       </div>
       <div className="area-body">
         <Shelf title="Voice and how I work" count={profile.length} empty={<>Not set yet. Use <b>Teach it my style</b>, or tell your AI &quot;save my writing voice to Persona&quot;.</>}>
@@ -268,7 +272,7 @@ const TEAM_HINT: Record<TeamTab, string> = {
   examples: "Approved work. Its pattern notes help similar accounts; its text stays with its client.",
   prompts: "Ready-made prompts for your AI: Persona's own, the team's, and yours. Copy one, or pick it from the connector's prompt menu.",
   people: "Each person has their own connector link and private lessons. Click someone to edit, assign accounts or offboard.",
-  inbox: "Lessons emailed to Persona wait here. Nothing reaches the AI until you approve it.",
+  inbox: "Notes you captured from LinkedIn, Gmail, any page or your Mac, plus emailed lessons. Nothing reaches the AI until it's processed or approved.",
 };
 const EMPTY: Record<string, string> = {
   playbook: "No playbook yet. Add a starter kit, or tell your AI \"save our proposal structure for the team\".",
@@ -290,7 +294,9 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast }: AreaProps & { v
     inbox: ws.items.filter((i) => i.status === "pending").reverse(),
   };
   const tabs = TEAM_TABS.map((id) => {
-    const keys = id === "people" ? ws.members.map((m) => `member:${m.id}`) : lists[id].map((i) => `item:${i.id}`);
+    const keys = id === "people" ? ws.members.map((m) => `member:${m.id}`)
+      : id === "inbox" ? [...lists.inbox.map((i) => `item:${i.id}`), ...(ws.notes ?? []).filter((n) => n.status === "unprocessed").map((n) => `note:${n.id}`)]
+      : lists[id].map((i) => `item:${i.id}`);
     const label = id[0].toUpperCase() + id.slice(1);
     return { id, label, count: id === "people" ? ws.members.filter((m) => m.status === "active").length : id === "prompts" ? keys.length + PERSONA_PROMPTS.length : keys.length, dot: keys.some(isFlash) };
   });
@@ -320,6 +326,18 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast }: AreaProps & { v
               <AddTile key="+" label="Invite a member" onClick={() => openKey("invite")} />,
             ]}
           </Carousel>
+        ) : tab === "inbox" ? (
+          <div className="inbox-panel">
+            <NotesInbox ws={ws} viewer={viewer} send={send} openKey={openKey} isFlash={isFlash} toast={toast} />
+            {lists.inbox.length > 0 && (
+              <>
+                <b className="inbox-sub">Emailed lessons waiting for approval</b>
+                <Carousel label="inbox" rows={1}>
+                  {lists.inbox.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
+                </Carousel>
+              </>
+            )}
+          </div>
         ) : tab === "prompts" ? (
           <PromptsPanel ws={ws} viewer={viewer} viewerName={who(ws, viewer)} send={send} isFlash={isFlash} openKey={openKey} toast={toast} />
         ) : (
@@ -392,8 +410,9 @@ function RunsArea({ ws, isFlash, openKey }: AreaProps) {
 
 // ---------- the drawer ----------
 
-function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close }: {
+function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, viewer, captureKeys, toast }: {
   k: string; ws: Workspace; send: Send; isFlash: (k: string) => boolean; api: string; secretPath: string; openKey: (k: string) => void; close: () => void;
+  viewer: string; captureKeys: CaptureKeyView[]; toast: (t: string) => void;
 }) {
   const colon = k.indexOf(":");
   const kind = colon < 0 ? k : k.slice(0, colon);
@@ -401,6 +420,11 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close }: {
   const flash = isFlash(k);
 
   if (k === "invite") return <InviteDrawer ws={ws} send={send} secretPath={secretPath} close={close} />;
+  if (k === "capture") return <CaptureDrawer keys={captureKeys} viewer={viewer} viewerName={who(ws, viewer)} secret={secretPath} send={send} close={close} toast={toast} />;
+  if (kind === "note") {
+    const n = ws.notes?.find((x) => x.id === id);
+    return n ? <NoteDrawer ws={ws} n={n} send={send} openKey={openKey} close={close} isFlash={isFlash} /> : <Gone close={close} />;
+  }
   if (k === "grouping") return <Drawer title="Grouping settings" onClose={close}><GroupingSettings ws={ws} send={send} /></Drawer>;
 
   if (kind === "item") {
@@ -569,5 +593,9 @@ function describe(ws: Workspace, k: string): string {
     return r ? `${who(ws, r.user)} asked Persona: “${r.task.slice(0, 70)}”` : "New run";
   }
   if (k.startsWith("member:")) return `New member: ${who(ws, id)}`;
+  if (k.startsWith("note:")) {
+    const n = ws.notes?.find((x) => x.id === id);
+    return n ? `New note from ${n.app === "mac" ? "the Mac shortcut" : n.app === "browser" ? "the browser" : n.app === "gmail" ? "Gmail" : "LinkedIn"}: “${n.text.slice(0, 60)}”` : "New note";
+  }
   return "Vault updated";
 }

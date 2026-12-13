@@ -3,13 +3,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildContext, canSeeAccount } from "./context";
-import { loadWorkspace, putItem, putAccount, putRun, logError, setConfig } from "./repo";
+import { loadWorkspace, putItem, putAccount, putRun, putNote, logError, setConfig } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
 import { classifySection, classifyTask, TASK_TYPES } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT } from "./kits";
-import type { Item, Scope, Outcome, Account } from "./types";
+import type { Item, Scope, Outcome, Account, Note } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
 import { learnedRecords, setupRecords, mergedAxes, shareLearned } from "./onboard-records";
 import type { Learned } from "./prompts";
@@ -73,7 +73,22 @@ async function card(tool: string, action: string, fn: () => Promise<{ text: stri
   return out && !r.isError ? { ...r, structuredContent: out.data as Record<string, unknown> } : r;
 }
 
-export type ToolOptions = { vault?: string }; // the vault URL, for links in cards
+export type ToolOptions = { vault?: string };
+
+// Captured notes waiting for this user, appended to get_context.
+const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
+export function notesBlock(notes: Note[], user: string): string {
+  const open = notes.filter((n) => n.user === user && n.status === "unprocessed");
+  if (!open.length) return "";
+  const recent = [...open].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5);
+  return [
+    "",
+    "",
+    `## Captured notes`,
+    `${open.length} unprocessed note${open.length === 1 ? "" : "s"}. After this task, offer to process them with persona-process-notes.`,
+    ...recent.map((n) => `- ${clip(n.text.replace(/\s+/g, " "), 160)}${n.source_title ? ` (from ${clip(n.source_title, 60)})` : ""}`),
+  ].join("\n");
+} // the vault URL, for links in cards
 
 export function registerTools(server: McpServer, user: string, opts: ToolOptions = {}) {
   // The two card resources (ui://persona/...), served as MCP Apps HTML.
@@ -121,10 +136,11 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         }
         const r = buildContext(ws, { user, task, account: link?.name, taskType: task_type });
         await putRun(r.run);
-        if (!created) return r.markdown;
+        const md = r.markdown + notesBlock(ws.notes ?? [], user);
+        if (!created) return md;
         const axes = axesOf(ws);
         const note = `New account: Persona created "${created.name}" for this run. Before drafting, research ${created.name} and call save_client_brief with a short brief and every signal (${axes.map((a) => a.id).join(", ")}). Mark anything you can't confirm as a guess. diagnose_account shows what's still missing.`;
-        return r.markdown.replace(/^(Run ID: .*)$/m, `$1\n${note}`);
+        return md.replace(/^(Run ID: .*)$/m, `$1\n${note}`);
       }),
   );
 
@@ -177,16 +193,17 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           (i) => i.type === "lesson" && i.title === clean && i.scope === itemScope && (who === "team" || (i.owner === user && i.account === slug)),
         );
         const status = initialLessonStatus(ws, slug, !!standing);
+        const lessonId = newId("l-");
         if (!dupe) {
           await putItem({
-            id: newId("l-"), type: "lesson", scope: itemScope, owner: user, title: clean, body: "",
+            id: lessonId, type: "lesson", scope: itemScope, owner: user, title: clean, body: "",
             account: who === "me" ? slug : undefined, source: run_id ? "card" : "chat", status, createdAt: now(), updatedAt: now(),
             runId: run_id && ws.runs.some((r) => r.id === run_id) ? run_id : undefined,
           });
         }
         const where = who === "team" ? "for the whole team" : `for ${user} only`;
         const trial = status === "trial" && !dupe ? " It starts as a trial because this is a new kind of account; one win promotes it." : "";
-        return `Saved lesson ${where}${name ? `, ${name} only` : ", all clients"}: "${clean}". It's now in the Persona vault.${trial}`;
+        return `Saved lesson ${where}${name ? `, ${name} only` : ", all clients"}: "${clean}". It's now in the Persona vault.${trial}${dupe ? "" : ` (id ${lessonId})`}`;
       }),
   );
 
@@ -553,7 +570,62 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           runId: run_id && ws.runs.some((r) => r.id === run_id) ? run_id : prev?.runId,
         });
         const loads = tasks.length ? tasks.map((t) => TASK_TYPES[t].label).join(", ") : "every task (no task type matched)";
-        return `Skill ${prev ? "updated" : "added"} ${who === "me" ? `for ${user}` : "for the team"}: "${name}". Persona loads it for: ${loads}. It's in the Persona vault now.`;
+        return `Skill ${prev ? "updated" : "added"} ${who === "me" ? `for ${user}` : "for the team"}: "${name}". Persona loads it for: ${loads}. It's in the Persona vault now. (id ${id})`;
+      }),
+  );
+
+  // ---------- captured notes ----------
+  server.registerTool(
+    "list_notes",
+    {
+      title: "List captured notes",
+      description:
+        "Notes this user captured with the Persona browser extension or Mac shortcut (from LinkedIn, Gmail, any page or app). " +
+        "Used by the persona-process-notes prompt: turn each into a rule or skill via review_output, then call resolve_note.",
+      inputSchema: z.object({
+        status: z.enum(["unprocessed", "processed", "dismissed", "all"]).optional().describe('Default "unprocessed".'),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ status }) =>
+      safely("list_notes", "list your notes", async () => {
+        const ws = await loadWorkspace();
+        const want = status ?? "unprocessed";
+        const list = (ws.notes ?? []).filter((n) => n.user === user && (want === "all" || n.status === want)).reverse();
+        if (!list.length) return want === "unprocessed" ? "No unprocessed notes. Capture some with the Persona extension or Mac shortcut." : `No ${want} notes.`;
+        return [
+          `${list.length} ${want === "all" ? "" : `${want} `}note${list.length === 1 ? "" : "s"} for ${user} (newest first):`,
+          ...list.map((n) => [
+            `- id ${n.id} · ${n.app}${n.hint ? ` · hint: ${n.hint}` : ""}${n.status !== "unprocessed" ? ` · ${n.status}` : ""} · ${n.created_at.slice(0, 10)}`,
+            `  ${n.text.replace(/\n+/g, "\n  ")}`,
+            ...(n.comment ? [`  Comment: ${n.comment}`] : []),
+            ...(n.source_url || n.source_title ? [`  Source: ${[n.source_title, n.source_url].filter(Boolean).join(" · ")}`] : []),
+          ].join("\n")),
+        ].join("\n");
+      }),
+  );
+
+  server.registerTool(
+    "resolve_note",
+    {
+      title: "Mark a note processed or dismissed",
+      description: 'After processing a captured note: status "processed" (pass result_item_id if it became a lesson or skill) or "dismissed" (fluff or a duplicate).',
+      inputSchema: z.object({
+        id: z.string(),
+        status: z.enum(["processed", "dismissed", "unprocessed"]),
+        result_item_id: z.string().optional(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, status, result_item_id }) =>
+      writing("resolve_note", "update the note", user, async () => {
+        const ws = await loadWorkspace();
+        const n = (ws.notes ?? []).find((x) => x.id === id.trim());
+        if (!n) throw new Error(`there's no note "${id}". Call list_notes for the ids`);
+        if (n.user !== user && !ws.members.find((m) => m.id === user && m.role === "owner")) throw new Error(`that note belongs to ${n.user}`);
+        const result = result_item_id && ws.items.some((i) => i.id === result_item_id) ? result_item_id : undefined;
+        await putNote({ ...n, status, result_item_id: result ?? (status === "processed" ? n.result_item_id : undefined), resolved_at: status === "unprocessed" ? undefined : now() });
+        return `Note ${n.id} marked ${status}${result ? ` (became ${result})` : ""}.`;
       }),
   );
 }

@@ -5,7 +5,8 @@
 //   GET ?format=csv    -> accounts with signals and group (Clay, Sheets)
 //   GET ?format=member&id=NAME -> one member's offboarding export
 //   POST {action: ...} -> edit, delete, reset, save as demo start, clear all, demo mode
-import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, putMember, writeWorkspace, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
+import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, putMember, putNote, writeWorkspace, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
+import { createCaptureKey, revokeCaptureKey, listCaptureKeys } from "@/lib/capture";
 import { accountsCsv, markdownZip, memberExport, parseImport } from "@/lib/exchange";
 import { storageMode } from "@/lib/kv";
 import { isValidSecret, WRONG_SECRET, newId, now, normalizeUser } from "@/lib/util";
@@ -19,7 +20,7 @@ import { findKit } from "@/lib/kits";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ secret: string }> };
-const deny = () => Response.json({ error: WRONG_SECRET }, { status: 404 });
+const deny = () => Response.json({ error: WRONG_SECRET }, { status: 403 });
 
 const day = () => new Date().toISOString().slice(0, 10);
 const file = (body: BodyInit, type: string, name: string) =>
@@ -48,6 +49,9 @@ type Body =
   | { action: "demoMode"; on: boolean }
   | { action: "item.update"; id: string; patch: Partial<Item> }
   | { action: "item.delete"; id: string }
+  | { action: "note.dismiss" | "note.restore"; id: string }
+  | { action: "capture.create"; user: string; label?: string }
+  | { action: "capture.revoke"; key: string }
   | { action: "prompt.add"; title: string; description?: string; body: string; scope: "team" | "me"; owner: string }
   | { action: "account.update"; slug: string; patch: Partial<Account> }
   | { action: "account.delete"; slug: string }
@@ -84,6 +88,20 @@ async function postImpl(req: Request, { params }: Ctx) {
         break;
       }
       case "item.delete": await deleteItem(body.id); break;
+      case "note.dismiss":
+      case "note.restore": {
+        const ws = await loadWorkspace();
+        const n = ws.notes?.find((x) => x.id === body.id);
+        if (!n) throw new Error("that note no longer exists");
+        await putNote({ ...n, status: body.action === "note.dismiss" ? "dismissed" : "unprocessed", resolved_at: body.action === "note.dismiss" ? now() : undefined });
+        break;
+      }
+      case "capture.create": {
+        const k = await createCaptureKey(body.user, body.label);
+        const ws = await loadWorkspace();
+        return Response.json({ ...(await payload(ws)), created: k });
+      }
+      case "capture.revoke": await revokeCaptureKey(body.key); break;
       case "prompt.add": {
         const title = body.title?.trim(), text = body.body?.trim();
         if (!title || !text) throw new Error("a prompt needs a name and its text");
@@ -220,7 +238,7 @@ async function postImpl(req: Request, { params }: Ctx) {
 // What the vault page gets: the workspace, which workspace it is, and any
 // pending grouping suggestion.
 async function payload(ws: Workspace) {
-  return { ws, storage: storageMode, workspace: await activeWorkspace(), suggestion: groupSuggestion(ws) };
+  return { ws, storage: storageMode, workspace: await activeWorkspace(), suggestion: groupSuggestion(ws), captureKeys: await listCaptureKeys() };
 }
 
 // Pinned to the workspace that was active when the request arrived.

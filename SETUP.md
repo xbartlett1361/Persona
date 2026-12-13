@@ -122,6 +122,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 7. When I approve a final draft, offer to save it with save_example, including pattern notes (the reusable reasoning, no client names) and why it worked.
 8. When I share my own past work so you can learn how I work, show me "Here's what I learned about you" in five parts (voice, templates, research, past clients grouped by signal, open pipeline), let me correct up to 3 things, save it all with save_onboarding, call show_learned_profile, and ask who I'm pitching this week.
 9. When I ask you to save a single section of how I or the team work (voice, proposal structure, email style), use save_profile.
+10. When get_context says I have unprocessed notes, finish the task first, then offer once to process them with persona-process-notes.
 ```
 
 ### The tools
@@ -140,6 +141,8 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `show_learned_profile` | **Card.** What Persona learned: a formula per deliverable, voice, research method, client groups with their signals, open pipeline. Each part has a Correct field. |
 | `create_skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
 | `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
+| `list_notes` | Your captured notes (from the extension or the Mac shortcut), newest first. Unprocessed by default. Read-only. |
+| `resolve_note` | Marks a note processed (with the lesson or skill it became) or dismissed. |
 
 ### Prompts (in the connector's menu and the vault)
 
@@ -255,6 +258,24 @@ I used **Postmark** rather than Resend. Postmark's inbound webhook sends the who
 
 Any other service that POSTs JSON with `from`, `subject` and `text` to the same URL works too.
 
+### Capture notes from anywhere (Mac shortcut, Chrome extension)
+
+Notes land in the vault's **Team → Inbox** as raw text with a link to where they came from. Nothing reaches the AI as a rule until it's processed: `get_context` only says *"N unprocessed notes"* (and shows the 5 newest, shortened) and offers `persona-process-notes` after the task.
+
+1. Vault → **You** → **Capture keys** → **Make a capture key**. One key per person per device is fine; **Revoke** kills it at once.
+2. Open the setup page it links to: `https://YOUR-PROJECT.vercel.app/capture/YOUR_SECRET?user=xander`. The key is filled in, with Copy buttons.
+3. Follow the Mac Shortcuts steps there (about 3 minutes), or the Chrome extension steps.
+
+Capture keys are **write-only**: they can add a note and add a comment to a note they added. They can't read the vault, the context or any other note. The extension and the shortcut never hold the master secret.
+
+```
+POST https://YOUR-PROJECT.vercel.app/api/capture
+Authorization: Bearer pcap_...
+{"text": "...", "source_url": "https://...", "source_title": "...", "app": "browser|gmail|linkedin|mac", "hint": "me|team|account"}
+```
+
+Plain text bodies work too. Add `?reply=text` to get a plain "Saved to Persona" back (what the Mac shortcut shows). A bad key answers 401 *"Not saved. This capture key isn't valid (it may have been revoked)…"*.
+
 **Slack:** `/api/YOUR_SECRET/slack` exists as a placeholder (it answers Slack's URL check and nothing else). The Slack app isn't built yet.
 
 ---
@@ -277,4 +298,7 @@ Any other service that POSTs JSON with `from`, `subject` and `text` to the same 
 - **ChatGPT read-only:** ChatGPT decides on its side whether a connector may write, so Persona can't change that. It tells the AI the exact sentence to say, and the optional per-person **Read-only from chat** switch makes Persona itself refuse saves from that link with the same sentence.
 - **Cards follow the MCP Apps spec with the official SDK:** `registerAppTool` / `registerAppResource` on the server, the `App` class in the card. The card script is bundled at build time (about 570 KB, mostly the official bridge and its validation) and inlined, so the card needs no network access and no custom UI domain.
 - **The review is kept on the run,** so the vault can show the same three sections later. `review_output` and `show_learned_profile` are marked read-only (they display), so ChatGPT plans that only allow reads still show them.
+- **Capture keys are stored readable** (not hashed) so the capture page can fill them in for you. That page needs the master secret, and a key can only add notes, so a leaked key can spam your inbox but can't read anything. Revoke it in the vault.
+- **Notes go to the active workspace,** like everything else. Keys work across workspaces, so you don't re-set up the extension per prospect.
+- **Wrong secret now answers 403** (it was 404) on every route, so a bad link reads as "not allowed" rather than "missing page".
 - **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.

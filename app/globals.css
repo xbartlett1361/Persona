@@ -376,3 +376,42 @@ mark.you { background: #dce6ff; color: var(--ink); border-radius: 6px; padding: 
 .add-prompt { display: grid; gap: 6px; padding: 10px; background: #eef1f8; border-radius: 10px; }
 .add-prompt label { display: grid; gap: 2px; font-size: 12.5px; font-weight: 700; }
 .add-prompt input, .add-prompt textarea, .add-prompt select { font: inherit; font-weight: 500; font-size: 13px; border: 1px solid #c9cfdb; border-radius: 8px; padding: 6px 8px; background: #fff; }
+
+/* Team → Inbox: captured notes */
+.inbox-panel { display: grid; gap: 8px; min-height: 0; overflow: auto; align-content: start; }
+.notes { display: grid; gap: 6px; }
+.notes-head { align-items: center; flex-wrap: wrap; }
+.notes-head .spacer { flex: 1; }
+.note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.note-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 8px 10px; border: 1px solid #e3e6ec; border-radius: 10px; background: #fff; font-size: 13px; }
+.note-row.flash { box-shadow: 0 0 0 3px rgba(34, 197, 94, .45); background: #effbf3; }
+.note-row.dismissed, .note-row.processed { opacity: .7; }
+.note-main { cursor: pointer; min-width: 0; }
+.note-main .badge { margin-right: 4px; }
+.note-when { font-size: 12px; }
+.note-text { margin: 4px 0 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+.note-text.open { display: block; }
+.note-comment { margin: 2px 0; color: #5b6170; }
+.note-src { font-size: 12px; color: #5b6170; word-break: break-word; }
+.note-result { margin: 4px 0 0; font-size: 12px; color: #137a3a; font-weight: 600; }
+.inbox-sub { font-size: 13px; }
+.link.small { font-size: 12px; justify-self: start; }
+.btn.ghost { box-shadow: inset 0 0 0 1.5px #c9cfdb; color: var(--soft); }
+
+/* You → Capture keys */
+.key-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
+.key-row { display: grid; gap: 6px; padding: 10px; border: 1px solid #e3e6ec; border-radius: 10px; }
+.key-row.flash { box-shadow: 0 0 0 3px rgba(34, 197, 94, .45); background: #effbf3; }
+.key-code { display: block; font-size: 12px; background: #f4f5f8; padding: 4px 6px; border-radius: 6px; margin-top: 4px; word-break: break-all; }
+.key-label { flex: 1; font: inherit; font-size: 13px; border: 1px solid #c9cfdb; border-radius: 8px; padding: 6px 8px; }
+
+/* /capture setup page */
+.capture .ws { display: grid; gap: 8px; }
+.capture h2 { margin: 0; font-size: 18px; }
+.capture .kv { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.capture .kv > span { font-weight: 700; font-size: 13px; min-width: 120px; }
+.capture .kv code { flex: 1; min-width: 200px; }
+.capture .steps { display: grid; gap: 10px; padding-left: 20px; font-size: 14px; }
+.capture .steps ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
+.capture label.inline { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 13px; }
+.capture pre.code { white-space: pre-wrap; font-size: 12px; background: #f4f5f8; padding: 10px; border-radius: 8px; }

@@ -12,7 +12,7 @@ import { pinned } from "@/lib/scope";
 export const dynamic = "force-dynamic";
 
 async function getImpl(req: Request, { params }: { params: Promise<{ secret: string }> }) {
-  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 404 });
+  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 403 });
   const q = new URL(req.url).searchParams;
   const task = q.get("task")?.trim();
   if (!task) return Response.json({ error: "add ?task=… (what you want done, e.g. task=Draft a proposal)" }, { status: 400 });

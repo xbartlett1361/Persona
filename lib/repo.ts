@@ -2,7 +2,7 @@
 // its own key inside a Redis hash, so two saves at the same moment both land.
 // (Two edits to the SAME item at the same instant: the later one wins.)
 import { kv } from "./kv";
-import type { Workspace, Item, Account, Member, Run, Config } from "./types";
+import type { Workspace, Item, Account, Member, Run, Config, Note } from "./types";
 import type { Vault } from "./v1";
 import { migrateV1, sampleWorkspace } from "./migrate";
 import { now } from "./util";
@@ -65,11 +65,12 @@ const byCreated = <T extends { createdAt: string }>(a: T, b: T) =>
 export async function loadWorkspace(): Promise<Workspace> {
   const K = await keys();
   const config = await ensureConfig();
-  const [items, accounts, members, runs] = await Promise.all([
+  const [items, accounts, members, runs, notes] = await Promise.all([
     kv().hgetall<Item>(K.items),
     kv().hgetall<Account>(K.accounts),
     kv().hgetall<Member>(K.members),
     kv().hgetall<Run>(K.runs),
+    kv().hgetall<Note>(K.notes),
   ]);
   return {
     config,
@@ -77,18 +78,20 @@ export async function loadWorkspace(): Promise<Workspace> {
     accounts: Object.values(accounts).sort(byCreated),
     members: Object.values(members).sort(byCreated),
     runs: Object.values(runs).sort(byCreated),
+    notes: Object.values(notes).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)),
   };
 }
 
 // Replace everything (reset, clear, import).
 export async function writeWorkspace(ws: Workspace): Promise<void> {
   const K = await keys();
-  await kv().del(K.items, K.accounts, K.members, K.runs);
+  await kv().del(K.items, K.accounts, K.members, K.runs, K.notes);
   await Promise.all([
     kv().hsetMany(K.items, Object.fromEntries(ws.items.map((i) => [i.id, i]))),
     kv().hsetMany(K.accounts, Object.fromEntries(ws.accounts.map((a) => [a.slug, a]))),
     kv().hsetMany(K.members, Object.fromEntries(ws.members.map((m) => [m.id, m]))),
     kv().hsetMany(K.runs, Object.fromEntries(ws.runs.map((r) => [r.id, r]))),
+    kv().hsetMany(K.notes, Object.fromEntries((ws.notes ?? []).map((n) => [n.id, n]))),
   ]);
   await kv().set(K.config, ws.config);
 }
@@ -121,6 +124,11 @@ export async function putMember(m: Member) {
 export async function deleteMember(id: string) {
   const K = await keys();
   await kv().hdel(K.members, id);
+}
+export async function putNote(n: Note) {
+  const K = await keys();
+  await ensureConfig(true);
+  await kv().hset(K.notes, n.id, n);
 }
 export async function putRun(r: Run) {
   const K = await keys();
@@ -156,7 +164,7 @@ export async function resetToDemoStart() {
 // Empty the vault: items, accounts and runs go; members and settings stay.
 export async function clearAll() {
   const ws = await loadWorkspace();
-  const empty: Workspace = { ...ws, items: [], accounts: [], runs: [] };
+  const empty: Workspace = { ...ws, items: [], accounts: [], runs: [], notes: [] };
   await writeWorkspace(empty);
   return empty;
 }

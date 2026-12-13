@@ -205,7 +205,8 @@ export function fingerprints(ws: Workspace): Map<string, string> {
   const m = new Map<string, string>();
   for (const i of ws.items) m.set(`item:${i.id}`, JSON.stringify([i.title, i.body, i.status, i.scope, i.tasks, i.patternNotes, i.why]));
   for (const a of ws.accounts) m.set(`account:${a.slug}`, JSON.stringify([a.name, a.brief, a.group, a.signals]));
-  for (const r of ws.runs) m.set(`run:${r.id}`, JSON.stringify([r.outcome, r.outcomeNote]));
+  for (const r of ws.runs) m.set(`run:${r.id}`, JSON.stringify([r.outcome, r.outcomeNote, r.review?.updatedAt]));
+  for (const n of ws.notes ?? []) m.set(`note:${n.id}`, JSON.stringify([n.status, n.comment, n.hint, n.result_item_id]));
   for (const p of ws.members) m.set(`member:${p.id}`, JSON.stringify([p.name, p.role, p.status, p.accounts, p.allAccounts]));
   return m;
 }

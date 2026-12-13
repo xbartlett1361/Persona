@@ -12,7 +12,7 @@ import { pinned } from "@/lib/scope";
 export const dynamic = "force-dynamic";
 
 async function postImpl(req: Request, { params }: { params: Promise<{ secret: string }> }) {
-  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 404 });
+  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 403 });
   try {
     const email = normalizeInbound(await req.json());
     const items = inboxItems(await loadWorkspace(), email);

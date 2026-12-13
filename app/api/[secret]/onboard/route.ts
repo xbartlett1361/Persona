@@ -19,7 +19,7 @@ export const maxDuration = 300; // Claude can take a minute or two on a big batc
 type Ctx = { params: Promise<{ secret: string }> };
 
 async function postImpl(req: Request, { params }: Ctx) {
-  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 404 });
+  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 403 });
   let step = "learn";
   try {
     if ((req.headers.get("content-type") ?? "").includes("multipart/form-data")) {

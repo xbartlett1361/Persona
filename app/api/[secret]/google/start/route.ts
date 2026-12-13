@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: Promise<{ secret: string }> }) {
   const { secret } = await params;
-  if (!isValidSecret(secret)) return Response.json({ error: WRONG_SECRET }, { status: 404 });
+  if (!isValidSecret(secret)) return Response.json({ error: WRONG_SECRET }, { status: 403 });
   if (!googleEnabled()) return Response.json({ error: "Google import is off. Set GOOGLE_IMPORT=on, GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vercel (see SETUP.md)." }, { status: 400 });
   const url = new URL(req.url);
   const user = normalizeUser(url.searchParams.get("user") ?? "") || "xander";

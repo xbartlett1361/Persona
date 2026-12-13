@@ -15,7 +15,7 @@ async function handle(req: Request, { params }: Ctx) {
   const { secret, user } = await params;
   if (!isValidSecret(secret)) {
     // A readable JSON-RPC error instead of a bare 404, so the chat shows what's wrong.
-    return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: WRONG_SECRET } }, { status: 404 });
+    return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: WRONG_SECRET } }, { status: 403 });
   }
   const who = normalizeUser(user);
   // Offboarded members are cut off. (If the database is down, let the tools report it.)

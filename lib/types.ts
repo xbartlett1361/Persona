@@ -115,4 +115,25 @@ export type Workspace = {
   accounts: Account[];
   members: Member[];
   runs: Run[];
+  notes?: Note[]; // captured from the browser extension or the Mac shortcut
+};
+
+// A raw note captured outside chat. Processed into lessons/skills with the
+// persona-process-notes prompt, or dismissed.
+export type NoteApp = "browser" | "gmail" | "linkedin" | "mac";
+export type Note = {
+  id: string;
+  workspace: string;
+  user: string; // whose capture key sent it
+  text: string;
+  source_url?: string;
+  source_title?: string;
+  app: NoteApp;
+  created_at: string;
+  status: "unprocessed" | "processed" | "dismissed";
+  hint?: "me" | "team" | "account";
+  comment?: string; // added afterwards from the extension's popup
+  result_item_id?: string; // the lesson or skill it became
+  resolved_at?: string;
+  key?: string; // fingerprint of the capture key that sent it (not the key)
 };
