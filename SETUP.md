@@ -1,6 +1,6 @@
 # Persona: setup, connectors, and checklist
 
-Next.js on Vercel, Upstash Redis for storage, an MCP server with eight tools, a live vault, and an onboarding page. Claude or ChatGPT do the thinking in chat, on the plan you already pay for. Persona needs no API credits; the only thing that can use them is the optional upload-here path on /start, and only if you add an Anthropic key.
+Next.js on Vercel, Upstash Redis for storage, an MCP server with eight tools, a live vault, and an onboarding page. Any AI that supports MCP connectors (Claude, ChatGPT and others) does the thinking in chat, on the plan you already pay for. Persona needs no API credits; the only thing that can use them is the optional upload-here path on /start, and only if you add an Anthropic key.
 
 ## What's where
 
@@ -69,7 +69,7 @@ MCP URL format:
 https://YOUR-PROJECT.vercel.app/api/YOUR_SECRET/USER/mcp
 ```
 
-`USER` is a name, lowercase letters, numbers or dashes. It decides whose personal ("Only xander") profile and lessons are used. Suggested setup: **Claude = `xander`**, **ChatGPT = `teammate`**. That makes the checklist below also prove "my personal lessons don't leak to my teammate." New people get their own name via **Invite a member** (section 6).
+`USER` is the person's link name: lowercase letters, numbers or dashes. Their display name can have capitals and spaces ("Jordan Lee" shows as typed; its link name is `jordan-lee`). A link typed with capitals still reaches the same person. It decides whose personal ("Only xander") profile and lessons are used. Suggested setup: **Claude = `xander`**, **ChatGPT = `teammate`**. That makes the checklist below also prove "my personal lessons don't leak to my teammate." New people get their own name via **Invite a member** (section 6).
 
 ### Claude (claude.ai)
 

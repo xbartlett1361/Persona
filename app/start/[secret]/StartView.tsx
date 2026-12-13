@@ -8,6 +8,7 @@ import type { Learned } from "@/lib/prompts";
 import { cardParts, PARTS, MAX_CORRECTIONS, type Part } from "@/lib/onboard-shared";
 import { ACCEPT } from "@/lib/extract-shared";
 import { Highlighted } from "../../vault/[secret]/Card";
+import { userId } from "@/lib/names-shared";
 
 const MAX_UPLOAD = 4.4 * 1024 * 1024; // Vercel's request limit is 4.5 MB
 
@@ -30,7 +31,7 @@ const TOOLS = {
 type Tool = keyof typeof TOOLS;
 
 // The prompt the user pastes into their AI chat for the free path.
-const chatPrompt = (user: string) => `I've attached some of my own work (proposals, decks, sent emails). Learn how I work from it, for Persona.
+const chatPrompt = (name: string) => `I've attached some of my own work (proposals, decks, sent emails). Learn how I work from it, for Persona.
 
 1. Call Persona's get_context first so you know the grouping axes.
 2. Show me "Here's what I learned about you" in five parts: my voice, the templates and structures I reuse, how I research, my past clients grouped by signal, and my open pipeline. Only include what the files actually show.
@@ -38,10 +39,11 @@ const chatPrompt = (user: string) => `I've attached some of my own work (proposa
 4. When I say it looks right, save everything with Persona's save_onboarding tool (my corrections included).
 5. Then ask me "Who are you pitching this week?" and draft for them with get_context, ending with the Persona rationale.
 
-(I'm ${user} in Persona.)`;
+(I'm ${name} in Persona.)`;
 
 export default function StartView(p: Props) {
-  const [user, setUser] = useState(p.initialUser);
+  const [name, setName] = useState(p.initialUser); // as they typed it, capitals and all
+  const user = userId(name) || "xander"; // the lowercase id in their link
   const [copied, setCopied] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("claude");
   const [origin, setOrigin] = useState(""); // set after load, so server and browser render the same first
@@ -62,7 +64,9 @@ export default function StartView(p: Props) {
         <div className="inner">
           <h1>Teach Persona how you work.</h1>
           <p>It happens in a chat with the AI you already use (Claude, ChatGPT or another), so it&apos;s free: it runs on the plan you already have, not on API credits. Takes about five minutes.</p>
-          <label className="who">Your name <input value={user} onChange={(e) => setUser(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} /></label>
+          <label className="who">Your name <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)}
+            onBlur={() => name.trim() && fetch(`/api/${encodeURIComponent(p.secret)}/onboard`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "name", user, name: name.trim() }) }).catch(() => {})} /></label>
+          {name.trim() && user !== name.trim() && <p className="fine light">Your link uses <code>{user}</code>; you&apos;ll show as {name.trim()}.</p>}
         </div>
       </section>
 
@@ -81,8 +85,8 @@ export default function StartView(p: Props) {
         <section className="panel">
           <h2><span className="step">2</span> Start a new chat, attach your work, paste this</h2>
           <p>Attach 3 to 10 things you wrote: proposals, decks as PDF, sent emails. Then paste:</p>
-          <textarea className="prompt" readOnly rows={14} value={chatPrompt(user)} onFocus={(e) => e.target.select()} />
-          <div className="row"><button className="pill dark" onClick={() => copy("prompt", chatPrompt(user))}>{copied === "prompt" ? "Copied" : "Copy the prompt"}</button></div>
+          <textarea className="prompt" readOnly rows={14} value={chatPrompt(name.trim() || user)} onFocus={(e) => e.target.select()} />
+          <div className="row"><button className="pill dark" onClick={() => copy("prompt", chatPrompt(name.trim() || user))}>{copied === "prompt" ? "Copied" : "Copy the prompt"}</button></div>
           <p className="fine">Tip: if your AI is already connected to your email or Google Drive, add &quot;also read my last 30 sent emails&quot; instead of attaching files. Never collected: personal accounts and private chats.</p>
         </section>
 

@@ -5,7 +5,7 @@
 //   POST {action: "pitch", user, prospect, notes, kind}
 //   POST {action: "correct", user, prospect, notes, kind, text, scope}
 import { isValidSecret, WRONG_SECRET, normalizeUser } from "@/lib/util";
-import { loadWorkspace, logError } from "@/lib/repo";
+import { loadWorkspace, putMember, logError } from "@/lib/repo";
 import { extractFile, type Doc } from "@/lib/extract";
 import { learnFromDocs, saveLearned, pitch, correctAndRegenerate, type Part } from "@/lib/onboard";
 import { takeImport } from "@/lib/google";
@@ -35,6 +35,14 @@ export async function POST(req: Request, { params }: Ctx) {
     step = b.action;
     const user = normalizeUser(b.user ?? "") || "xander";
     switch (b.action) {
+      case "name": {
+        // Keep the capitals someone typed as their display name (only for an existing member).
+        const ws = await loadWorkspace();
+        const m = ws.members.find((x) => x.id === user);
+        const name = String(b.name ?? "").trim().slice(0, 40);
+        if (m && name && normalizeUser(name) === user && m.name !== name) await putMember({ ...m, name });
+        return Response.json({ ok: true, member: !!m });
+      }
       case "learnImport":
         return Response.json(await learnFromDocs(await loadWorkspace(), await takeImport(String(b.importId))));
       case "save":

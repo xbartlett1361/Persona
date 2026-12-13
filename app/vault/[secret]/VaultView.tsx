@@ -11,6 +11,7 @@ import { InviteForm, InviteDone, MemberRow, PendingCard } from "./People";
 import { KITS } from "@/lib/kits";
 import { OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
 import { bucketAccounts, GROUP } from "@/lib/grouping-shared";
+import { displayName as who } from "@/lib/names-shared";
 import {
   itemCard, lessonCard, exampleCard, accountCard, RunCard, AxesEditor, ProposalPanel,
   effectiveAxes, fingerprints, ago, accountName, type Send, type Proposal,
@@ -187,16 +188,16 @@ function HowItWorks({ ws, viewer, close }: { ws: Workspace; viewer: string; clos
   return (
     <section className="how" aria-label="How Persona works">
       <ol>
-        <li><b>Connect.</b> Each person adds their own connector link to Claude (or ChatGPT) once. Copy yours under You.</li>
-        <li><b>Work as usual.</b> Ask Claude to write anything. It pulls your voice, the playbook, the client and the lessons from here first. Each pull shows up in Runs.</li>
-        <li><b>It learns.</b> Correct Claude and it saves a lesson. Tell it how a pitch went and Persona learns which lessons work for which accounts.</li>
+        <li><b>Connect.</b> Each person adds their own connector link to their AI (Claude, ChatGPT or any MCP assistant) once. Copy yours under You.</li>
+        <li><b>Work as usual.</b> Ask your AI to write anything. It pulls your voice, the playbook, the client and the lessons from here first. Each pull shows up in Runs.</li>
+        <li><b>It learns.</b> Correct it and it saves a lesson. Tell it how a pitch went and Persona learns which lessons work for which accounts.</li>
       </ol>
       <p className="who-note">
         <b>{sample ? "Who's \"teammate\"?" : `Who's ${others.length ? others.join(", ") : "on the team"}?`}</b>{" "}
         {sample
-          ? "A sample second person, to show that personal lessons stay private while team ones are shared (in the demo: xander = Claude, teammate = ChatGPT). Swap in real people under Team → People."
+          ? "A sample second person, to show that personal lessons stay private while team ones are shared (each can use a different AI). Swap in real people under Team → People."
           : "Everyone on the team has their own link and private lessons; team lessons and the playbook are shared. Manage people under Team → People."}
-        {" "}No API credits: the thinking happens in the Claude you already pay for.
+        {" "}No API credits: the thinking happens in the AI you already pay for.
       </p>
       <button className="btn" onClick={close}>Got it</button>
     </section>
@@ -210,7 +211,7 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast }: AreaProps & { 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const link = `${origin}/api/${secret}/${viewer}/mcp`;
   const copy = async () => {
-    try { await navigator.clipboard.writeText(link); toast("Connector link copied. In Claude: Settings → Connectors → Add custom connector."); }
+    try { await navigator.clipboard.writeText(link); toast("Connector link copied. Add it as a connector (MCP server) in your AI. Teach it my style shows the steps."); }
     catch { prompt("Copy this connector link:", link); }
   };
   const tiles = (list: Item[]) => list.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />);
@@ -220,17 +221,17 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast }: AreaProps & { 
   return (
     <section className="area you">
       <div className="area-head">
-        <h2>You <span className="as">{viewer}</span></h2>
+        <h2>You <span className="as">{who(ws, viewer)}</span></h2>
       </div>
       <div className="row tight">
         <button className="btn small" onClick={copy}>Copy my connector link</button>
         <a className="btn small" href={`/start/${secret}?user=${viewer}`}>Teach it my style</a>
       </div>
       <div className="area-body">
-        <Shelf title="Voice and how I work" count={profile.length} empty={<>Not set yet. Use <b>Teach it my style</b>, or tell Claude &quot;save my writing voice to Persona&quot;.</>}>
+        <Shelf title="Voice and how I work" count={profile.length} empty={<>Not set yet. Use <b>Teach it my style</b>, or tell your AI &quot;save my writing voice to Persona&quot;.</>}>
           {tiles(profile)}
         </Shelf>
-        <Shelf title="Personal lessons" count={lessons.length} empty={<>Correct Claude and say &quot;save that for me&quot;. Only {viewer} gets these.</>}>
+        <Shelf title="Personal lessons" count={lessons.length} empty={<>Correct your AI and say &quot;save that for me&quot;. Only {who(ws, viewer)} gets these.</>}>
           {tiles(lessons)}
         </Shelf>
         <Shelf title="My go-to prompts" count={prompts.length} empty="None yet.">
@@ -254,9 +255,9 @@ const TEAM_HINT: Record<TeamTab, string> = {
   inbox: "Lessons emailed to Persona wait here. Nothing reaches the AI until you approve it.",
 };
 const EMPTY: Record<string, string> = {
-  playbook: "No playbook yet. Add a starter kit, or tell Claude \"save our proposal structure for the team\".",
-  lessons: "No team lessons yet. Correct Claude and say \"save that for the team\".",
-  examples: "No examples yet. When you like a draft, tell Claude \"save this as an example\".",
+  playbook: "No playbook yet. Add a starter kit, or tell your AI \"save our proposal structure for the team\".",
+  lessons: "No team lessons yet. Correct your AI and say \"save that for the team\".",
+  examples: "No examples yet. When you like a draft, tell your AI \"save this as an example\".",
   prompts: "No shared prompts yet.",
   inbox: "Inbox is empty.",
 };
@@ -340,7 +341,7 @@ function AccountsArea({ ws, isFlash, openKey }: AreaProps) {
           <Shelf key={b.label} title={b.label} count={b.accounts.length}>
             {b.accounts.map((a) => <Tile key={a.slug} t={accountTile(ws, a, by)} flash={isFlash(`account:${a.slug}`)} onOpen={() => openKey(`account:${a.slug}`)} />)}
           </Shelf>
-        )) : <p className="tile-empty">No accounts yet. Ask Claude to write for a client and it saves the brief here.</p>}
+        )) : <p className="tile-empty">No accounts yet. Ask your AI to write for a client and it saves the brief here.</p>}
       </div>
     </section>
   );
@@ -354,7 +355,7 @@ function RunsArea({ ws, isFlash, openKey }: AreaProps) {
     <section className="area runs">
       <Shelf title="Runs" count={runs.length}
         action={<span className="hint">Every time the AI asked Persona for context. Open one to see why, mark how it went, or correct it.</span>}
-        empty="No runs yet. Ask Claude to write something for a client.">
+        empty="No runs yet. Ask your AI to write something for a client.">
         {runs.slice(0, 60).map((r) => <Tile key={r.id} wide t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}
       </Shelf>
     </section>
@@ -377,7 +378,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close }: {
   if (kind === "item") {
     const i = ws.items.find((x) => x.id === id);
     if (!i) return <Gone close={close} />;
-    const title = i.status === "pending" ? "Inbox" : i.type === "lesson" ? "Lesson" : i.type === "example" ? "Example" : i.scope === "me" ? `${i.owner}'s profile` : "Team playbook";
+    const title = i.status === "pending" ? "Inbox" : i.type === "lesson" ? "Lesson" : i.type === "example" ? "Example" : i.scope === "me" ? `${who(ws, i.owner)}'s profile` : "Team playbook";
     const c = i.status === "pending" ? null : i.type === "lesson" ? lessonCard(ws, i, send) : i.type === "example" ? exampleCard(ws, i, send) : itemCard(ws, i, send);
     return (
       <Drawer title={title} onClose={close}>
@@ -417,7 +418,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close }: {
         <MemberRow key={k} ws={ws} m={m} send={send} api={api} />
         {m.status === "active" && (
           <div className="links">
-            <p className="hint">Connector link (goes in their Claude or ChatGPT):<br /><code>{origin}/api/{secretPath}/{m.id}/mcp</code></p>
+            <p className="hint">Connector link (goes in whichever AI they use):<br /><code>{origin}/api/{secretPath}/{m.id}/mcp</code></p>
             <p className="hint">Onboarding (free, runs in their own AI chat): <a href={`/start/${secretPath}?user=${m.id}`}>open their onboarding page</a></p>
           </div>
         )}
@@ -435,7 +436,7 @@ function InviteDrawer({ ws, send, secretPath, close }: { ws: Workspace; send: Se
   const [done, setDone] = useState<string | null>(null);
   return (
     <Drawer title="Invite a member" onClose={close}>
-      {done ? <InviteDone id={done} secretPath={secretPath} done={close} /> : <InviteForm ws={ws} send={send} done={setDone} cancel={close} />}
+      {done ? <InviteDone id={done} name={who(ws, done)} secretPath={secretPath} done={close} /> : <InviteForm ws={ws} send={send} done={setDone} cancel={close} />}
     </Drawer>
   );
 }
@@ -456,7 +457,7 @@ function GroupingSettings({ ws, send }: { ws: Workspace; send: Send }) {
       <h3>Learned groups</h3>
       <p className="hint">Persona can suggest groups from the axes. Nothing changes until you confirm.</p>
       <div><button className="btn" onClick={propose}>Propose groupings</button></div>
-      {proposal === null && <p className="hint">Not enough signals yet. Add signals to at least two accounts (or ask Claude to diagnose them).</p>}
+      {proposal === null && <p className="hint">Not enough signals yet. Add signals to at least two accounts (or ask your AI to diagnose them).</p>}
       {proposal && <ProposalPanel p={proposal} ws={ws} send={send} done={() => setProposal(undefined)} />}
       {groups.length > 0 && (
         <>
@@ -482,7 +483,7 @@ function itemTile(ws: Workspace, i: Item): TileData {
   return {
     key: c.key, title: c.title, badges,
     snippet: i.type === "lesson" ? (i.status === "pending" ? i.body : undefined) : i.patternNotes || i.body,
-    meta: i.type === "example" ? `${i.owner} · ${ago(i.createdAt)}` : undefined,
+    meta: i.type === "example" ? `${who(ws, i.owner)} · ${ago(i.createdAt)}` : undefined,
   };
 }
 
@@ -509,7 +510,7 @@ function runTile(ws: Workspace, r: Run): TileData {
       ...(acct ? [{ text: acct, tone: "client" as const }] : []),
       r.outcome ? { text: OUTCOME_LABEL[r.outcome], tone: POSITIVE.includes(r.outcome) ? ("team" as const) : ("me" as const) } : { text: "How did it go?", tone: "type" as const },
     ],
-    meta: `${r.user} · ${ago(r.createdAt)}`,
+    meta: `${who(ws, r.user)} · ${ago(r.createdAt)}`,
   };
 }
 
@@ -530,15 +531,15 @@ function describe(ws: Workspace, k: string): string {
     const i = ws.items.find((x) => x.id === id);
     if (!i) return "Vault updated";
     if (i.status === "pending") return "New lesson waiting in Team → Inbox";
-    if (i.type === "lesson") return `New lesson (${i.scope === "me" ? `only ${i.owner}` : "team"}): “${i.title.slice(0, 80)}”`;
+    if (i.type === "lesson") return `New lesson (${i.scope === "me" ? `only ${who(ws, i.owner)}` : "team"}): “${i.title.slice(0, 80)}”`;
     if (i.type === "example") return `New example: ${i.title}`;
-    return `Saved “${i.title}” to ${i.scope === "me" ? `${i.owner}'s profile` : "the team playbook"}`;
+    return `Saved “${i.title}” to ${i.scope === "me" ? `${who(ws, i.owner)}'s profile` : "the team playbook"}`;
   }
   if (k.startsWith("account:")) return `New account: ${accountName(ws, id)}`;
   if (k.startsWith("run:")) {
     const r = ws.runs.find((x) => x.id === id);
-    return r ? `${r.user} asked Persona: “${r.task.slice(0, 70)}”` : "New run";
+    return r ? `${who(ws, r.user)} asked Persona: “${r.task.slice(0, 70)}”` : "New run";
   }
-  if (k.startsWith("member:")) return `New member: ${id}`;
+  if (k.startsWith("member:")) return `New member: ${who(ws, id)}`;
   return "Vault updated";
 }

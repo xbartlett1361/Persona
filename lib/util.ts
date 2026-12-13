@@ -1,5 +1,6 @@
 // Small helpers with no database access (safe to use anywhere, including tests).
 import type { Workspace } from "./types";
+import { userId } from "./names-shared";
 
 // ---------- the secret ----------
 
@@ -43,7 +44,7 @@ export const WRONG_SECRET =
 // ---------- names ----------
 
 export function normalizeUser(user: string): string {
-  return decodeSegment(user).toLowerCase().replace(/[^a-z0-9-]+/g, "").slice(0, 32) || "anonymous";
+  return userId(decodeSegment(user)) || "anonymous";
 }
 
 const COMPANY_WORDS = new Set([

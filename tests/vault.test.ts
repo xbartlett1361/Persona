@@ -87,3 +87,16 @@ test("save_onboarding (free, in chat) saves the five parts and corrections, and 
   const ws2 = await loadWorkspace();
   assert.equal(ws2.items.filter((i) => i.id === "me-jordan-learned-voice").length, 1);
 });
+
+test("names keep their capitals; links use a lowercase id so it's always the same person", async () => {
+  const { userId, displayName } = await import("../lib/names-shared");
+  const { normalizeUser } = await import("../lib/util");
+  assert.equal(userId("Xander"), "xander");
+  assert.equal(userId("  Jordan Lee "), "jordan-lee");
+  assert.equal(normalizeUser("Xander"), "xander", "a link typed with capitals reaches the same person");
+  assert.equal(normalizeUser("Jordan%20Lee"), "jordan-lee");
+  const ws = realWs();
+  ws.members = [{ id: "jordan-lee", name: "Jordan Lee", role: "member", accounts: [], allAccounts: true, status: "active", createdAt: at }];
+  assert.equal(displayName(ws, "jordan-lee"), "Jordan Lee");
+  assert.equal(displayName(ws, "someone"), "someone");
+});

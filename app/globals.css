@@ -265,6 +265,8 @@ mark.you { background: #dce6ff; color: var(--ink); border-radius: 6px; padding: 
 .start h3 { font-size: 15px; font-weight: 700; margin: 0 0 8px; }
 .start .muted, .start .fine { color: var(--soft); }
 .start .fine { font-size: 13px; margin: 12px 0 0; }
+.start .band .fine.light { color: #fff; opacity: .85; }
+.start .band .fine.light code { background: rgba(255,255,255,.18); color: #fff; }
 .start a { color: inherit; }
 .start .bar { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; }
 .start .bar b { font-size: 18px; font-weight: 900; }

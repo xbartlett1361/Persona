@@ -3,6 +3,8 @@
 import { isValidSecret, cleanSecret, decodeSegment, normalizeUser } from "@/lib/util";
 import { hasKey, NO_KEY } from "@/lib/llm";
 import { googleEnabled } from "@/lib/google";
+import { loadWorkspace } from "@/lib/repo";
+import { displayName } from "@/lib/names-shared";
 import StartView from "./StartView";
 
 export const dynamic = "force-dynamic";
@@ -20,10 +22,12 @@ export default async function StartPage({ params, searchParams }: Props) {
       </main>
     );
   }
+  const id = normalizeUser(q.user ?? "") || "xander";
+  const ws = await loadWorkspace().catch(() => null);
   return (
     <StartView
       secret={cleanSecret(decodeSegment(secret))}
-      initialUser={normalizeUser(q.user ?? "") || "xander"}
+      initialUser={ws ? displayName(ws, id) : id}
       importId={q.import}
       google={googleEnabled()}
       keyMissing={hasKey() ? undefined : NO_KEY}

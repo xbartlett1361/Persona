@@ -39,7 +39,7 @@ export default async function Home() {
         {warnings.map((w) => <li key={w}>⚠️ DEMO_SECRET {w}</li>)}
         <li>{db.ok ? "✅" : "❌"} Database: {db.detail}</li>
         <li>{mcp.ok ? "✅" : "❌"} MCP endpoint self-test: {mcp.detail}</li>
-        <li>{anthropic ? "✅" : "➖"} ANTHROPIC_API_KEY {anthropic ? "is set: the optional upload-here path on /start can use API credits. Delete it to make sure nothing bills." : "not set (fine: onboarding runs free inside Claude)"}</li>
+        <li>{anthropic ? "✅" : "➖"} ANTHROPIC_API_KEY {anthropic ? "is set: the optional upload-here path on /start can use API credits. Delete it to make sure nothing bills." : "not set (fine: onboarding runs free inside your AI chat)"}</li>
         <li>{googleEnabled() ? "✅ Google import is on" : "➖ Google import is off (optional; see SETUP.md)"}</li>
       </ul>
       <h2 className="h-small">Last tool errors</h2>

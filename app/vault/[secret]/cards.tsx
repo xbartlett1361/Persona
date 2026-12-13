@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { Workspace, Item, Account, Axis, Run, Outcome } from "@/lib/types";
 import { Highlighted, type CardData, type Badge } from "./Card";
 import { DEFAULT_KIT } from "@/lib/kits";
+import { displayName as who } from "@/lib/names-shared";
 import { lessonStats, lessonFlags, canPromote, OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
 
 export type Send = (body: object) => Promise<Record<string, unknown> | null>;
@@ -45,12 +46,12 @@ export function lessonCard(ws: Workspace, l: Item, send: Send): CardData {
     title: l.title,
     badges: [
       ...(Date.now() - new Date(l.createdAt).getTime() < 86_400_000 ? [{ text: "New lesson", tone: "new" as const }] : []),
-      l.scope === "me" ? { text: `Only ${l.owner}`, tone: "me" } : { text: "Team", tone: "team" },
+      l.scope === "me" ? { text: `Only ${who(ws, l.owner)}`, tone: "me" } : { text: "Team", tone: "team" },
       ...(forAccount ? [{ text: accountName(ws, forAccount)!, tone: "client" as const }] : []),
       ...(l.status !== "active" ? [{ text: l.status, tone: "warm" as const }] : []),
       ...sampleBadge(l),
     ],
-    meta: `saved by ${l.owner} · ${ago(l.createdAt)}`,
+    meta: `saved by ${who(ws, l.owner)} · ${ago(l.createdAt)}`,
     fields: [
       { name: "title", label: "Rule", value: l.title, multiline: true },
       { name: "status", label: "Status", value: l.status, options: ["active", "trial", "retired"] },
@@ -122,7 +123,7 @@ export function RunCard({ ws, r, send, flash }: { ws: Workspace; r: Run; send: S
       <details open>
         <summary>Persona rationale ({r.used.length} items)</summary>
         <ul className="rationale">
-          {lines.map((l, i) => <RationaleLine key={i} label={l.label} text={l.text} r={r} send={send} />)}
+          {lines.map((l, i) => <RationaleLine key={i} label={l.label} text={l.text} r={r} send={send} userName={who(ws, r.user)} />)}
         </ul>
       </details>
       {r.output && (
@@ -141,12 +142,12 @@ export function RunCard({ ws, r, send, flash }: { ws: Workspace; r: Run; send: S
         <input className="note" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)}
           onBlur={() => r.outcome && note !== (r.outcomeNote ?? "") && send({ action: "run.outcome", id: r.id, outcome: r.outcome, note })} />
       </div>
-      <div className="meta">{r.user} · {ago(r.createdAt)} · {r.id}</div>
+      <div className="meta">{who(ws, r.user)} · {ago(r.createdAt)} · {r.id}</div>
     </article>
   );
 }
 
-function RationaleLine({ label, text, r, send }: { label: string; text: string; r: Run; send: Send }) {
+function RationaleLine({ label, text, r, send, userName }: { label: string; text: string; r: Run; send: Send; userName: string }) {
   const [open, setOpen] = useState(false);
   const [rule, setRule] = useState("");
   const [scope, setScope] = useState<"me" | "team" | "account">("team");
@@ -162,7 +163,7 @@ function RationaleLine({ label, text, r, send }: { label: string; text: string; 
         <div className="correct">
           <input autoFocus placeholder="The rule, e.g. 'For owner-led SMBs, lead with the founder's time saved.'" value={rule} onChange={(e) => setRule(e.target.value)} />
           <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
-            <option value="me">Only {r.user}</option>
+            <option value="me">Only {userName}</option>
             <option value="team">Team</option>
             {r.account && <option value="account">This account</option>}
           </select>
@@ -180,7 +181,7 @@ export function exampleCard(ws: Workspace, e: Item, send: Send): CardData {
     title: e.title,
     body: e.body,
     badges: [...(e.account ? [{ text: accountName(ws, e.account)!, tone: "client" as const }] : []), ...(e.group ? [{ text: e.group, tone: "type" as const }] : []), ...sampleBadge(e)],
-    meta: `saved by ${e.owner} · ${ago(e.createdAt)}`,
+    meta: `saved by ${who(ws, e.owner)} · ${ago(e.createdAt)}`,
     fields: [
       { name: "title", label: "Title", value: e.title },
       { name: "body", label: "Client content (only loads for this client)", value: e.body, multiline: true },

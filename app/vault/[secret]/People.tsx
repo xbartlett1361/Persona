@@ -3,14 +3,15 @@
 import { useState } from "react";
 import type { Workspace, Member, Item } from "@/lib/types";
 import type { Send } from "./cards";
+import { userId } from "@/lib/names-shared";
 
 // Shown once after an invite: the two links to send the new member.
-export function InviteDone({ id, secretPath, done }: { id: string; secretPath: string; done: () => void }) {
+export function InviteDone({ id, name, secretPath, done }: { id: string; name?: string; secretPath: string; done: () => void }) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   return (
     <div className="invite-done">
-      <p><b>Send {id} these two links:</b></p>
-      <p>Connector URL (Claude → Settings → Connectors → Add custom connector):<br /><code>{origin}/api/{secretPath}/{id}/mcp</code></p>
+      <p><b>Send {name || id} these two links:</b></p>
+      <p>Connector URL (add it as a connector in whichever AI they use; the onboarding page shows the steps for Claude, ChatGPT and others):<br /><code>{origin}/api/{secretPath}/{id}/mcp</code></p>
       <p>Onboarding (free, runs in their own AI chat): <code>{origin}/start/{secretPath}?user={id}</code></p>
       <p className="never">Never collected: personal accounts and private chats.</p>
       <button className="btn" onClick={done}>Done</button>
@@ -20,19 +21,19 @@ export function InviteDone({ id, secretPath, done }: { id: string; secretPath: s
 
 export function InviteForm({ ws, send, done, cancel }: { ws: Workspace; send: Send; done: (id: string) => void; cancel: () => void }) {
   const [m, setM] = useState({ name: "", role: "member", email: "", accounts: [] as string[], allAccounts: false });
-  const id = m.name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "");
+  const id = userId(m.name);
   const submit = async () => {
     if (await send({ action: "member.add", member: { ...m, id } })) done(id);
   };
   return (
     <div className="invite edit">
       <p className="never">Persona gets the team playbook plus only the accounts you assign here. Never collected: personal accounts and private chats.</p>
-      <label><span>Name (used in their connector link)</span><input value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} placeholder="e.g. jordan" /></label>
+      <label><span>Name (capitals are fine){id ? <> · their link name: <code>{id}</code></> : null}</span><input value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} placeholder="e.g. Jordan Lee" /></label>
       <label><span>Role</span><input value={m.role} onChange={(e) => setM({ ...m, role: e.target.value })} /></label>
       <label><span>Work email (optional: emailed lessons get credited to them)</span><input value={m.email} onChange={(e) => setM({ ...m, email: e.target.value })} /></label>
       <AccountPicker ws={ws} value={m.accounts} all={m.allAccounts} onChange={(accounts, allAccounts) => setM({ ...m, accounts, allAccounts })} />
       <div className="edit-actions">
-        <button className="btn primary" disabled={!id} onClick={submit}>Invite {id || ""}</button>
+        <button className="btn primary" disabled={!id} onClick={submit}>Invite {m.name.trim()}</button>
         <button className="btn" onClick={cancel}>Cancel</button>
       </div>
     </div>
