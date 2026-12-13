@@ -9,6 +9,7 @@ app/
   page.tsx                          Home: health check (secret, database, MCP self-test, keys, last 5 errors)
   admin/[secret]/                   Workspaces: yours + one per prospect; make active, clone, reset, delete
   cards/[secret]/                   Preview of the in-chat cards with sample data
+  capture/[secret]/                 Capture setup: capture key, Chrome extension download, Mac shortcut steps
   vault/[secret]/                   The vault dashboard: You · Team (tabs) · Accounts (group by), Runs, side drawer
   start/[secret]/                   Onboarding: free in-chat path (connect + paste a prompt); optional paid upload path
   api/[secret]/[user]/mcp/          The MCP endpoint Claude/ChatGPT connect to
@@ -18,6 +19,8 @@ app/
   api/[secret]/email-in/            Lessons by email (Postmark inbound)
   api/[secret]/slack/               Placeholder (Slack app not built)
   api/[secret]/admin/               Admin page's server side
+  api/[secret]/extension/           The Chrome extension as a zip, with this deployment's address filled in
+  api/capture/                      Where the extension and the Mac shortcut send notes (capture key, write-only)
   api/cron/purge/                   Daily: deletes prospect workspaces past their auto-delete date
   api/[secret]/google/start, api/google/callback   Optional Gmail/Drive import
 lib/
@@ -28,13 +31,14 @@ lib/
   linking.ts      Every run links to an account: the client given, one named in the task, or a new one
   cards.ts        The in-chat cards: what each shows and its plain-text version
   prompt-library.ts, mcp-prompts.ts   The built-in prompts and the connector's prompt menu
-cards/            The card script and styles (bundled by scripts/build-cards.mjs before build/test)
+  capture.ts      Capture keys and captured notes
+  extension.ts    Builds the extension zip
   migrate.ts      One-time upgrade from the old single-document vault (the old copy is kept)
   context.ts      get_context: what the AI may see, routing, two-layer examples, the run record
   routing.ts      Task types → which skills and systems load
   accounts.ts     Axes, signals, similarity, diagnosis, proposed groupings, starter kits
   judging.ts      Lesson stats by group, conflict flags, promotion
-  tools.ts        The eight MCP tools and their descriptions
+  tools.ts        The MCP tools and their descriptions
   prompts.ts      Every prompt Persona sends to Claude, in one place
   llm.ts          The only code that calls Claude
   extract.ts      PDF / DOCX / TXT / MD / EML / MBOX → text
@@ -43,6 +47,8 @@ cards/            The card script and styles (bundled by scripts/build-cards.mjs
   exchange.ts     Exports and import
   inbox.ts        Emailed lessons → pending lessons
   kits/           Starter kits: add a file to add a kit
+cards/            The card script and styles (bundled by scripts/build-cards.mjs before build/test)
+extension/        The Chrome extension (Manifest V3); see extension/README.md. Packed by scripts/build-extension.mjs
 tests/            npm test (no test calls the real Claude API)
 ```
 
@@ -264,7 +270,8 @@ Notes land in the vault's **Team → Inbox** as raw text with a link to where th
 
 1. Vault → **You** → **Capture keys** → **Make a capture key**. One key per person per device is fine; **Revoke** kills it at once.
 2. Open the setup page it links to: `https://YOUR-PROJECT.vercel.app/capture/YOUR_SECRET?user=xander`. The key is filled in, with Copy buttons.
-3. Follow the Mac Shortcuts steps there (about 3 minutes), or the Chrome extension steps.
+3. **Chrome extension** (LinkedIn, Gmail, any page): **Download the extension** on that page, unzip, `chrome://extensions` → **Developer mode** → **Load unpacked** → pick the folder → pin it → click it → paste the key → **Save and test**. Then select text → right-click → **Save to Persona**, or **Alt+Shift+S** (**Option+Shift+S** on a Mac). A notice confirms it on the page and the icon counts today's saves. The popup adds a note or **Me / Team / An account** to the last capture and lists the last 5. On Gmail it sends only the open email's subject and sender, never the email. Details: `extension/README.md`.
+4. **Mac shortcut** (any app): follow the Shortcuts steps on the same page (about 5 minutes).
 
 Capture keys are **write-only**: they can add a note and add a comment to a note they added. They can't read the vault, the context or any other note. The extension and the shortcut never hold the master secret.
 
@@ -300,5 +307,8 @@ Plain text bodies work too. Add `?reply=text` to get a plain "Saved to Persona" 
 - **The review is kept on the run,** so the vault can show the same three sections later. `review_output` and `show_learned_profile` are marked read-only (they display), so ChatGPT plans that only allow reads still show them.
 - **Capture keys are stored readable** (not hashed) so the capture page can fill them in for you. That page needs the master secret, and a key can only add notes, so a leaked key can spam your inbox but can't read anything. Revoke it in the vault.
 - **Notes go to the active workspace,** like everything else. Keys work across workspaces, so you don't re-set up the extension per prospect.
+- **The extension is installed with "Load unpacked"** (Developer mode), not from the Chrome Web Store: publishing there needs a developer account and a review of several days, and every Persona deployment has its own address. The download fills in that address, and it's the extension's only host permission. It reads a tab only when you save (`activeTab`).
+- **The extension's "last 5 captures" show Saved or Failed as seen when sending,** not whether a note was later processed: a capture key can't read the vault. The vault's Inbox shows processed status.
+- **Gmail captures are the subject and sender only,** taken from the open email's header. If the latest message is from you, the sender shown is the other person, so your own address isn't sent. With no email open, it refuses with a clear message.
 - **Wrong secret now answers 403** (it was 404) on every route, so a bad link reads as "not allowed" rather than "missing page".
 - **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.

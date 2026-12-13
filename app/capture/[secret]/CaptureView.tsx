@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 type Key = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number };
 type Member = { id: string; name: string; status: string };
 
-export default function CaptureView({ secret, initialUser }: { secret: string; initialUser: string }) {
+export default function CaptureView({ secret, initialUser, version }: { secret: string; initialUser: string; version: string }) {
   const api = `/api/${encodeURIComponent(secret)}/vault`;
   const [user, setUser] = useState(initialUser);
   const [keys, setKeys] = useState<Key[]>([]);
@@ -67,9 +67,31 @@ export default function CaptureView({ secret, initialUser }: { secret: string; i
         {key && <button className="link small" onClick={() => make("Another device")}>Make another key (for a second device)</button>}
       </section>
 
-      <section className="ws">
+      <section className="ws" id="chrome">
         <h2>2. Chrome extension (LinkedIn, Gmail, any page)</h2>
-        <p className="hint">Coming in the next update on this page: a download with load-unpacked steps.</p>
+        <p className="hint">Select text → right-click → <b>Save to Persona</b>, or press <b>Alt+Shift+S</b> (<b>Option+Shift+S</b> on a Mac). About 3 minutes, once. It sends only what you select, plus the page&apos;s address and title, and only when you ask. On Gmail it sends only the open email&apos;s subject and sender, never the email itself.</p>
+        <ol className="steps">
+          <li><a className="btn primary" href={`/api/${encodeURIComponent(secret)}/extension`} download>Download the extension (v{version})</a> <span className="muted">Your Persona address is already inside. No key, no secret.</span></li>
+          <li>Open the downloaded <b>persona-extension-{version}.zip</b> (double-click it). You get a folder called <b>persona-extension</b>. Move it somewhere it can stay, like <b>Documents</b>: Chrome runs the extension from that folder.</li>
+          <li>In Chrome, open a new tab and go to <code>chrome://extensions</code> <Copy text="chrome://extensions" what="the address" /> (paste it in the address bar; web pages can&apos;t link there).</li>
+          <li>Turn on <b>Developer mode</b> (the switch at the top right).</li>
+          <li>Click <b>Load unpacked</b> (top left) → pick the <b>persona-extension</b> folder → <b>Select</b>. <b>Persona capture {version}</b> appears in the list.</li>
+          <li>Click the puzzle-piece icon in Chrome&apos;s toolbar → click the pin next to <b>Persona capture</b>.</li>
+          <li>Click the Persona icon → paste your capture key (the Copy button in section 1 at the top of this page) → <b>Save and test</b>. It says <b>Connected: notes go to {user}&apos;s Persona inbox.</b></li>
+          <li>Try it on LinkedIn: select a line on a profile or post → right-click → <b>Save to Persona</b>. A notice in the corner says <b>Saved to Persona ✓</b>, the icon counts today&apos;s saves, and the note glows in the vault&apos;s <b>Team → Inbox</b> within a few seconds.</li>
+          <li>Optional: click the Persona icon to add a note to the last capture, or mark it for <b>Me</b>, the <b>Team</b> or <b>An account</b>.</li>
+        </ol>
+        <details>
+          <summary>If something goes wrong</summary>
+          <ul className="steps">
+            <li><b>Every error is shown</b> in the corner of the page and in the extension (the icon turns red with a <b>!</b>). It says what to fix, e.g. <i>&quot;That capture key isn&apos;t valid (it may have been revoked)…&quot;</i>.</li>
+            <li><b>The shortcut does nothing:</b> another extension may use it. Open <code>chrome://extensions/shortcuts</code> and set one for Persona capture.</li>
+            <li><b>Gmail says &quot;open an email first&quot;:</b> open the email itself (not the inbox list), then save.</li>
+            <li><b>Chrome&apos;s own pages and the Web Store</b> can&apos;t be read by any extension; copy the text into the vault instead.</li>
+            <li><b>Update to a newer version:</b> download again, replace the folder&apos;s contents, then click ↻ on the extension in <code>chrome://extensions</code>.</li>
+            <li><b>What it&apos;s allowed to do:</b> add a right-click item, keep your address and key in Chrome, read the current tab only when you save, and talk to {origin || "your Persona address"} only.</li>
+          </ul>
+        </details>
       </section>
 
       <section className="ws" id="mac">

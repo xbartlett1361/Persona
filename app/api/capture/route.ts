@@ -1,6 +1,7 @@
 // POST /api/capture: add a note from the browser extension or the Mac shortcut.
 //   Authorization: Bearer <capture key>
 //   Body: JSON {text, source_url?, source_title?, app?, hint?} or plain text.
+//   Body {check: true}: tests the key and saves nothing (the extension's "Save and test").
 //   Add ?reply=text to get a one-line plain-text answer (the Mac shortcut shows it).
 // A capture key is write-only: every read gets 403. Notes go to the active workspace.
 import { findCaptureKey, captureNote, annotateNote, bearer, INVALID_KEY, WRITE_ONLY, type CaptureInput } from "@/lib/capture";
@@ -52,6 +53,10 @@ export async function POST(req: Request) {
   return pinned(async () => {
     try {
       const body = await readBody(req);
+      // The extension's "Save and test": says the key works, saves nothing.
+      if ((body as { check?: unknown }).check === true && body.text === undefined) {
+        return reply(req, 200, { ok: true, message: `Connected: notes go to ${key.user}'s Persona inbox.`, user: key.user });
+      }
       // Popup follow-up on the last capture: {id, comment?, hint?}
       if (typeof body.id === "string" && (body.comment !== undefined || body.hint !== undefined) && body.text === undefined) {
         const n = await annotateNote(key, body.id, { comment: body.comment, hint: body.hint });

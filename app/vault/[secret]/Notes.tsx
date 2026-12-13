@@ -32,7 +32,7 @@ export function NoteRow({ ws, n, send, openKey, isFlash, expanded }: { ws: Works
         {n.hint && <span className="badge team">{n.hint === "me" ? "for me" : n.hint === "team" ? "for the team" : "for an account"}</span>}
         <span className="muted note-when">{ago(n.created_at)} · {n.user}</span>
         <p className={`note-text ${open ? "open" : ""}`}>{n.text}</p>
-        {open && n.comment && <p className="note-comment">Comment: {n.comment}</p>}
+        {n.comment && <p className="note-comment">Comment: {n.comment}</p>}
         {(n.source_url || n.source_title) && (
           n.source_url
             ? <a className="note-src" href={n.source_url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{n.source_title || n.source_url}</a>

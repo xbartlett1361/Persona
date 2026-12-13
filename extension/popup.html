@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Persona capture</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" alt="" width="20" height="20">
+    <b>Persona capture</b>
+    <span class="muted" id="version"></span>
+    <button class="link" id="toggle-settings" type="button">Settings</button>
+  </header>
+
+  <section id="setup" hidden>
+    <h2>Connect to Persona</h2>
+    <label>Persona address
+      <input id="address" type="url" placeholder="https://your-project.vercel.app" autocomplete="off" spellcheck="false">
+    </label>
+    <label>Capture key
+      <input id="key" type="password" placeholder="pcap_…" autocomplete="off" spellcheck="false">
+    </label>
+    <button class="btn primary" id="save-settings" type="button">Save and test</button>
+    <p class="hint">Both are on your Persona capture page (vault → You → Capture keys → Set up). The key can only add notes; it can't read your vault. Never paste your vault link here.</p>
+  </section>
+
+  <main id="main" hidden>
+    <p class="status ok" id="connected"></p>
+    <div class="banner" id="error" role="alert" hidden>
+      <span id="error-text"></span>
+      <button class="link" id="error-dismiss" type="button">OK</button>
+    </div>
+
+    <button class="btn primary wide" id="capture" type="button">Save from this tab</button>
+    <p class="hint center" id="shortcut"></p>
+
+    <section id="last" hidden>
+      <h2>Last capture</h2>
+      <p class="preview" id="last-text"></p>
+      <p class="meta" id="last-meta"></p>
+      <div class="hints" role="group" aria-label="Who is this for?">
+        <span class="muted">For</span>
+        <button class="chip" data-hint="me" type="button">Me</button>
+        <button class="chip" data-hint="team" type="button">Team</button>
+        <button class="chip" data-hint="account" type="button">An account</button>
+      </div>
+      <textarea id="note" rows="2" placeholder="Add a note: why it matters, what to do with it"></textarea>
+      <button class="btn" id="add-note" type="button">Add note</button>
+      <p class="status" id="last-status" role="status"></p>
+    </section>
+
+    <section id="recent" hidden>
+      <h2>Recent</h2>
+      <ul id="history"></ul>
+    </section>
+  </main>
+
+  <footer class="hint">Sends only what you select, plus the page's address and title, and only when you ask. On Gmail: only the subject and sender, never the email.</footer>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

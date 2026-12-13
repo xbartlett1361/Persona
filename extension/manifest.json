@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Persona capture",
+  "short_name": "Persona",
+  "version": "1.0.0",
+  "description": "Save what you select on LinkedIn, Gmail or any page to your Persona inbox.",
+  "minimum_chrome_version": "116",
+  "permissions": ["contextMenus", "storage", "activeTab", "scripting"],
+  "host_permissions": ["https://YOUR-PROJECT.vercel.app/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_title": "Persona: save to your inbox",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "commands": {
+    "save-to-persona": {
+      "suggested_key": { "default": "Alt+Shift+S", "mac": "Alt+Shift+S" },
+      "description": "Save the selection to Persona"
+    }
+  }
+}
