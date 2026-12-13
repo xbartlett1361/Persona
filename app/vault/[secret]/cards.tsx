@@ -2,11 +2,12 @@
 // What each thing in the vault looks like when opened: full cards with edit,
 // delete, lesson judging, run rationale and outcomes. Used inside the drawer.
 import { useState } from "react";
-import type { Workspace, Item, Account, Axis, Run, Outcome } from "@/lib/types";
-import { Highlighted, type CardData, type Badge } from "./Card";
+import type { Workspace, Item, Account, Axis } from "@/lib/types";
+import type { CardData, Badge } from "./Card";
 import { DEFAULT_KIT } from "@/lib/kits";
 import { displayName as who } from "@/lib/names-shared";
-import { lessonStats, lessonFlags, canPromote, OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
+import { lessonStats, lessonFlags, canPromote } from "@/lib/judging";
+import { last30 } from "@/lib/stats";
 
 export type Send = (body: object) => Promise<Record<string, unknown> | null>;
 export type Proposal = { axes: string[]; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
@@ -99,81 +100,6 @@ function LessonJudging({ ws, l, send }: { ws: Workspace; l: Item; send: Send }) 
   );
 }
 
-// ---------- Runs ----------
-
-const OUTCOMES: Outcome[] = ["replied", "meeting", "won", "lost", "no_response"];
-
-export function RunCard({ ws, r, send, flash }: { ws: Workspace; r: Run; send: Send; flash: boolean }) {
-  const [note, setNote] = useState(r.outcomeNote ?? "");
-  const acct = accountName(ws, r.account);
-  const lines: { label: string; text: string }[] = [
-    { label: "Account type", text: r.diagnosis },
-    { label: "Matched past account", text: r.matched ? `${r.matched.name} (${Math.round(r.matched.score * 100)}% alike)` : "none" },
-    ...r.used.map((u) => ({ label: u.type === "brief" ? "brief" : u.type.replace("_section", ""), text: `${u.title} (${u.why})` })),
-  ];
-  return (
-    <article className={`card run ${flash ? "flash" : ""}`}>
-      <div className="card-head"><span className="card-title">{r.task}</span></div>
-      <div className="badges">
-        <span className="badge type">{r.taskType.replace(/_/g, " ")}</span>
-        {acct && <span className="badge client">{acct}</span>}
-        {r.group && <span className="badge type">{r.group}</span>}
-        {r.outcome && <span className={`badge ${POSITIVE.includes(r.outcome) ? "team" : "me"}`}>{OUTCOME_LABEL[r.outcome]}</span>}
-      </div>
-      <details open>
-        <summary>Persona rationale ({r.used.length} items)</summary>
-        <ul className="rationale">
-          {lines.map((l, i) => <RationaleLine key={i} label={l.label} text={l.text} r={r} send={send} userName={who(ws, r.user)} />)}
-        </ul>
-      </details>
-      {r.output && (
-        <details>
-          <summary>Draft Persona wrote</summary>
-          <p className="body"><Highlighted text={r.output} /></p>
-        </details>
-      )}
-      <div className="outcomes">
-        {OUTCOMES.map((o) => (
-          <button key={o} className={`chip ${r.outcome === o ? "on" : ""}`}
-            onClick={() => send({ action: "run.outcome", id: r.id, outcome: r.outcome === o ? null : o, note })}>
-            {OUTCOME_LABEL[o]}
-          </button>
-        ))}
-        <input className="note" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)}
-          onBlur={() => r.outcome && note !== (r.outcomeNote ?? "") && send({ action: "run.outcome", id: r.id, outcome: r.outcome, note })} />
-      </div>
-      <div className="meta">{who(ws, r.user)} · {ago(r.createdAt)} · {r.id}</div>
-    </article>
-  );
-}
-
-function RationaleLine({ label, text, r, send, userName }: { label: string; text: string; r: Run; send: Send; userName: string }) {
-  const [open, setOpen] = useState(false);
-  const [rule, setRule] = useState("");
-  const [scope, setScope] = useState<"me" | "team" | "account">("team");
-  const save = async () => {
-    if (!rule.trim()) return;
-    if (await send({ action: "lesson.fromRun", runId: r.id, text: rule, scope })) { setOpen(false); setRule(""); }
-  };
-  return (
-    <li>
-      <span className="label">{label}:</span> {text}{" "}
-      {!open && <button className="link" onClick={() => setOpen(true)}>Correct</button>}
-      {open && (
-        <div className="correct">
-          <input autoFocus placeholder="The rule, e.g. 'For owner-led SMBs, lead with the founder's time saved.'" value={rule} onChange={(e) => setRule(e.target.value)} />
-          <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
-            <option value="me">Only {userName}</option>
-            <option value="team">Team</option>
-            {r.account && <option value="account">This account</option>}
-          </select>
-          <button className="btn primary" onClick={save}>Save lesson</button>
-          <button className="btn" onClick={() => setOpen(false)}>Cancel</button>
-        </div>
-      )}
-    </li>
-  );
-}
 
 export function exampleCard(ws: Workspace, e: Item, send: Send): CardData {
   return {
@@ -208,6 +134,7 @@ export function fingerprints(ws: Workspace): Map<string, string> {
   for (const r of ws.runs) m.set(`run:${r.id}`, JSON.stringify([r.outcome, r.outcomeNote, r.review?.updatedAt]));
   for (const n of ws.notes ?? []) m.set(`note:${n.id}`, JSON.stringify([n.status, n.comment, n.hint, n.result_item_id]));
   for (const p of ws.members) m.set(`member:${p.id}`, JSON.stringify([p.name, p.role, p.status, p.accounts, p.allAccounts]));
+  for (const s of last30(ws)) m.set(`stat:${s.id}`, JSON.stringify([s.value, s.sub]));
   return m;
 }
 

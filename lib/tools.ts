@@ -11,6 +11,7 @@ import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope, Outcome, Account, Note } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
+import { createSkill } from "./skills";
 import { learnedRecords, setupRecords, mergedAxes, shareLearned } from "./onboard-records";
 import type { Learned } from "./prompts";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
@@ -555,22 +556,9 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     },
     async ({ title, scope: who, task_types, body_markdown, answers, run_id }) =>
       writing("create_skill", "add the skill", user, async () => {
-        const ws = await loadWorkspace();
-        const name = title.trim();
-        if (!name) throw new Error("the skill needs a title");
-        let tasks = task_types.map((t) => t.trim().toLowerCase().replace(/[\s-]+/g, "_")).filter((t) => TASK_TYPES[t]);
-        if (!tasks.length) tasks = classifyTask(`${name} ${body_markdown}`).slice(0, 2);
-        const answered = (answers ?? []).filter((a) => a.answer.trim());
-        const body = [body_markdown.trim(), answered.length && !body_markdown.includes(answered[0].answer) ? `\n## Setup answers\n${answered.map((a) => `- ${a.question} ${a.answer.trim()}`).join("\n")}` : ""].filter(Boolean).join("\n");
-        const id = `sk-${slugify(name).slice(0, 32)}-${who === "me" ? user : "team"}`;
-        const prev = ws.items.find((i) => i.id === id);
-        await putItem({
-          id, type: "skill", scope: who === "me" ? "me" : "team", owner: user, title: name, body, tasks,
-          source: run_id ? "card" : "chat", status: "active", createdAt: prev?.createdAt ?? now(), updatedAt: now(),
-          runId: run_id && ws.runs.some((r) => r.id === run_id) ? run_id : prev?.runId,
-        });
+        const { id, name, tasks, updated } = await createSkill(user, { title, scope: who, task_types, body_markdown, answers, run_id }, run_id ? "card" : "chat");
         const loads = tasks.length ? tasks.map((t) => TASK_TYPES[t].label).join(", ") : "every task (no task type matched)";
-        return `Skill ${prev ? "updated" : "added"} ${who === "me" ? `for ${user}` : "for the team"}: "${name}". Persona loads it for: ${loads}. It's in the Persona vault now. (id ${id})`;
+        return `Skill ${updated ? "updated" : "added"} ${who === "me" ? `for ${user}` : "for the team"}: "${name}". Persona loads it for: ${loads}. It's in the Persona vault now. (id ${id})`;
       }),
   );
 

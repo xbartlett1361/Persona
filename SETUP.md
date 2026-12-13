@@ -71,7 +71,7 @@ The code is already in your GitHub repo `xbartlett1361/Persona`. You don't need 
    - When asked to connect it to a project, choose **Persona** and leave all environments ticked → **Connect**.
 7. Redeploy so the app picks up the database keys: **Deployments** tab → the top deployment → **⋯** → **Redeploy** → **Redeploy**.
 8. Open `https://YOUR-PROJECT.vercel.app/`. You should see ✅ for DEMO_SECRET, the database and the MCP self-test. A ❌ tells you exactly what's missing.
-9. Open `https://YOUR-PROJECT.vercel.app/vault/YOUR_SECRET`. You should see You · Team · Accounts and a green **Live** dot. Copy your connector link under **You**. (A fresh install starts with SAMPLE data, which only reaches the AI while **Demo → Show sample data to the AI** is on.)
+9. Open `https://YOUR-PROJECT.vercel.app/vault/YOUR_SECRET`. You should see You · Team · Accounts and a green **Live** dot. Copy your connector link under **You**. (A fresh install starts with SAMPLE data, which only reaches the AI while **⋯ → Show sample data to the AI** is on.)
 
 Changed a setting later? Env vars only take effect after a **Redeploy** (step 7).
 
@@ -181,7 +181,7 @@ Open `https://YOUR-PROJECT.vercel.app/admin/YOUR_SECRET` (or click the workspace
 - **My workspace** is your real data. It never auto-deletes and can't be deleted here.
 - **New workspace** → name it after the prospect → *Start from*: the starter kit, or **My playbook** (your team voice, skills, systems, prompts and grouping axes; never your clients, examples, lessons or runs) → **Create**. Prospect workspaces auto-delete after 14 days (change it per workspace, 0 = never).
 - **Make active** before the call. Every connector link (xander, teammate, anyone you invited) and the vault now read and write that workspace. Nobody re-adds a connector.
-- **Save as demo start** / **Reset to demo start** work per workspace (the vault's Demo menu acts on the active one).
+- **Save as demo start** / **Reset to demo start** work per workspace (the vault's **⋯** menu acts on the active one).
 - **Delete permanently** removes every item, account, run, note and uploaded file text, then says *"Deleted, nothing kept."* If it was active, the links fall back to My workspace.
 - Auto-delete runs daily (Vercel cron, `vercel.json`) and whenever the admin page opens. Optional: add `CRON_SECRET` in Vercel → Settings → Environment Variables so only Vercel can call the cron.
 
@@ -190,15 +190,15 @@ Open `https://YOUR-PROJECT.vercel.app/admin/YOUR_SECRET` (or click the workspace
 Have the vault open in a browser tab next to the chat.
 
 0. **Workspace:** admin page → create the prospect's workspace (or pick it) → **Make active**. The vault's top bar shows its name.
-1. **Reset:** vault → **Demo** → **Reset demo**. Set the vault up how you want prospects to see it, then **Demo → Save as demo start** once. **Demo → Show sample data to the AI** if you want the SAMPLE data visible to the AI.
+1. **Reset:** vault → **⋯** (top right) → **Reset demo**. Set the vault up how you want prospects to see it, then **⋯ → Save as demo start** once. **⋯ → Show sample data to the AI** if you want the SAMPLE data visible to the AI. Close **How it works** (Got it) so the board has room.
 2. **Routing.** In Claude: *"Write a cold email to a gym owner."* → the first line says `Persona loaded N items`, and the second names the task type. The email skill and outbound system are in; the proposal skill isn't.
 3. **Unknown client.** *"Draft a proposal for Client A."* → no brief, so Claude researches and calls `save_client_brief` with signals. A toast says **New account** and the tile **glows green within ~2 seconds**. Nothing on screen switches by itself.
 4. **Diagnosis and the card.** The draft opens with a one-line diagnosis; then the **Persona card** appears (Why it looks like this · Lessons · Your 30%). Click **Me** on a lesson → it glows in the vault within ~2 seconds. If no card shows, say "Show the Persona card".
-5. **"Me" lesson stays private.** In Claude (xander): correct something → **"for me"** → it appears under **You → Personal lessons**. Switch **Viewing as** to teammate: it's not there. In ChatGPT (teammate): get context for a proposal → that lesson is absent.
+5. **"Me" lesson stays private.** In Claude (xander): correct something → **"for me"** → it appears under **You → Personal lessons**. Switch **⋯ → Viewing as** to teammate: it's not there. In ChatGPT (teammate): get context for a proposal → that lesson is absent.
 6. **Team lesson is shared.** Correct something → **"for the team"** → it appears under **Team → Lessons** → ChatGPT gets it.
 7. **No copy-paste.** Save an approved example for Client A with pattern notes. Then ask for a similar Client B → B gets A's pattern notes but none of A's text or name.
 8. **Outcomes.** *"That email got a meeting."* → Claude calls `record_outcome` → the run shows **Meeting booked** and the lessons it used get a data point.
-9. **Demo → Reset demo** again before the call.
+9. **⋯ → Reset demo** again before the call. It also clears notes captured since the demo start, and the **Last 30 days** strip goes back to the demo start's numbers.
 
 If something breaks: refresh the vault. Tool errors start with `Persona couldn't …` and say why. The home page lists the last 5 errors.
 
@@ -216,7 +216,7 @@ If something breaks: refresh the vault. Tool errors start with `Persona couldn't
 
 ### Optional: upload here instead (uses API credits)
 
-At the bottom of /start, "Or upload here instead" lets someone upload files (PDF, DOCX, TXT, MD, .eml, .mbox) and have Persona call Claude itself (model `claude-opus-5-5`). It only works if `ANTHROPIC_API_KEY` is set in Vercel, and each run is billed to that key (typically cents). To make sure nothing ever bills: Vercel → Settings → Environment Variables → delete `ANTHROPIC_API_KEY` → Redeploy. The home page then shows ➖ ANTHROPIC_API_KEY "not set (fine)".
+At the bottom of /start, under **Advanced** (closed by default, so the page shows only the free path), "Upload files here instead" lets someone upload files (PDF, DOCX, TXT, MD, .eml, .mbox) and have Persona call Claude itself (model `claude-opus-5-5`). It only works if `ANTHROPIC_API_KEY` is set in Vercel, and each run is billed to that key (typically cents). To make sure nothing ever bills: Vercel → Settings → Environment Variables → delete `ANTHROPIC_API_KEY` → Redeploy. The home page then shows ➖ ANTHROPIC_API_KEY "not set (fine)".
 
 Uploads are limited to 4.5 MB per batch (Vercel's limit).
 
@@ -238,7 +238,7 @@ Read-only: the last 40 sent emails and your 15 most recently edited Google Docs.
 
 **Members** (vault → Team → People). xander and teammate see every account, as before. **Invite a member** gives a name, role, optional work email and the accounts they may see. They get the team playbook plus only those accounts (and any account they create themselves). The invite screen gives you their connector URL and onboarding link. **Offboard** switches their connector off and downloads their export (personal sections, lessons and examples they saved, their runs). Their team contributions stay. **Reactivate** undoes it.
 
-**Exports** (vault header → Export / import):
+**Exports** (vault → **⋯** → Export):
 - Everything (JSON): the full workspace. This is the file **Import JSON…** takes back (import replaces everything, so export first).
 - Markdown files (zip): one .md per item, in team/, people/NAME/ and accounts/SLUG/ folders.
 - Accounts for Clay (CSV): one row per account with every signal and its group.
@@ -295,7 +295,8 @@ Plain text bodies work too. Add `?reply=text` to get a plain "Saved to Persona" 
 - **Similarity** = share of grouping axes with the same value, plus a bonus for the same group. Simple and explainable; groupings are only applied when you confirm them.
 - **Lesson judging:** a flag appears when a lesson lost in 3+ runs that make up 75%+ of its judged runs within one group. "Keep" hides it until a newer loss.
 - **No credits by default:** onboarding runs in the user's own Claude chat and saves through `save_onboarding`. The server-side upload path stays as an option for people who'd rather not use chat, and is off unless a key is set.
-- **Vault layout:** one screen, no page scroll on a laptop. Long lists are carousels; anything opens in a side drawer. Polls that bring no change don't re-render, records with equal timestamps sort by id, and the vault never switches tabs or people on its own; new things show as toasts and green dots. Choices (viewing as, tab, group by) are remembered per browser.
+- **Vault layout:** one screen, no page scroll on a laptop (1440×900): each column scrolls inside itself instead. Lists are grids of at most 6 tiles with **Show all** (it says when something new is hidden there, and glows). A tile shows a 2-line preview; click it to read everything in place, **Open** for the full card (edit, delete, judging). Runs open straight into the run detail: the Persona card's three sections (why it looks like this, lessons with Me / Team / Skip, Your 30% with Build for me / Build for team / Skip) and the outcome buttons. Viewing as, Demo and Export sit behind **⋯**.
+- **Last 30 days** counts lessons (personal and team), skills, runs, meetings booked, wins and notes captured, each against the 30 days before. Starter-kit and sample items don't count, since nobody learned them. Outcomes count when they were recorded, not when the run started. Each number glows when it changes, whether the change came from a chat card, the vault, the extension or the Mac shortcut. Polls that bring no change don't re-render, records with equal timestamps sort by id, and the vault never switches tabs or people on its own; new things show as toasts and green dots. Choices (viewing as, tab, group by) are remembered per browser.
 - **Model:** the optional upload path uses `claude-opus-5-5` with structured outputs and Anthropic's server-side fallback (if a safety check declines, the API retries on its recommended fallback model).
 - **Email-in uses Postmark,** not Resend (see section 6).
 - **Assignment:** members marked "all accounts" (xander, teammate, anyone migrated) see everything; new members see their assigned accounts plus ones they create. Pattern notes from other accounts still reach them, with names removed.

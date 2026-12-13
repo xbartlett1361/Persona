@@ -6,6 +6,7 @@
 //   GET ?format=member&id=NAME -> one member's offboarding export
 //   POST {action: ...} -> edit, delete, reset, save as demo start, clear all, demo mode
 import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, putMember, putNote, writeWorkspace, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
+import { createSkill, automationBody } from "@/lib/skills";
 import { createCaptureKey, revokeCaptureKey, listCaptureKeys } from "@/lib/capture";
 import { accountsCsv, markdownZip, memberExport, parseImport } from "@/lib/exchange";
 import { storageMode } from "@/lib/kv";
@@ -65,6 +66,7 @@ type Body =
   | { action: "lesson.keep"; id: string }
   | { action: "lesson.promote"; id: string }
   | { action: "lesson.fromRun"; runId: string; text: string; scope: "me" | "team" | "account" }
+  | { action: "skill.fromRun"; runId: string; title: string; scope: "me" | "team"; what_it_saves?: string; answers?: { question: string; answer: string }[] }
   | { action: "member.add"; member: Partial<Member> }
   | { action: "member.update"; id: string; patch: Partial<Member> }
   | { action: "member.offboard" | "member.reactivate"; id: string }
@@ -208,6 +210,19 @@ async function postImpl(req: Request, { params }: Ctx) {
       case "import": {
         // Replaces everything, so the caller confirms first; the JSON export is the backup.
         await writeWorkspace(parseImport(body.ws));
+        break;
+      }
+      case "skill.fromRun": {
+        // "Your 30%" in the run detail: Build for me / Build for the team.
+        const ws = await loadWorkspace();
+        const r = ws.runs.find((x) => x.id === body.runId);
+        if (!r) throw new Error("that run no longer exists");
+        const answers = (body.answers ?? []).map((a) => ({ question: String(a.question), answer: String(a.answer ?? "") }));
+        await createSkill(r.user, {
+          title: String(body.title ?? ""), scope: body.scope === "me" ? "me" : "team",
+          task_types: r.taskType && r.taskType !== "unclear" ? [r.taskType] : [],
+          body_markdown: automationBody(String(body.what_it_saves ?? ""), answers), answers, run_id: r.id,
+        }, "manual");
         break;
       }
       case "lesson.fromRun": {

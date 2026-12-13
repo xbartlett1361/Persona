@@ -96,8 +96,10 @@ export default function StartView(p: Props) {
           <div className="row"><a className="pill ring" href={`/vault/${encodeURIComponent(p.secret)}`}>Open the vault</a></div>
         </section>
 
-        <details className="panel paid" open={!!p.importId}>
-          <summary>Or upload here instead (uses paid API credits)</summary>
+        <details className="advanced" open={!!p.importId}>
+          <summary>Advanced</summary>
+          <div className="panel paid">
+          <h2>Upload files here instead (uses paid API credits)</h2>
           {p.keyMissing ? (
             <p className="fine">This optional path has Persona&apos;s own server call an AI model, which needs a separate API key that bills per use. You don&apos;t need it: the steps above do the same thing for free in whichever AI you use.</p>
           ) : (
@@ -106,6 +108,7 @@ export default function StartView(p: Props) {
               <PaidFlow {...p} user={user} />
             </>
           )}
+          </div>
         </details>
       </div>
     </main>

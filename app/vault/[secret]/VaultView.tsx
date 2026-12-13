@@ -1,7 +1,8 @@
 "use client";
-// The live vault, as one dashboard that fits a laptop screen without scrolling:
-// You · Team · Accounts across the top, Runs along the bottom. Everything is a
-// compact tile in a carousel; click a tile to open it in the side drawer.
+// The live vault, as one dashboard that fits a laptop screen: the last 30 days
+// on top, You · Team · Accounts across, Runs along the bottom. Things are tiles
+// in grids (6, then "Show all"); a tile expands in place, "Open" shows the full
+// card in the side drawer. Developer controls sit behind the ⋯ menu.
 // Checks for changes every 2 seconds. New things glow and pop a toast; nothing
 // switches by itself.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,10 +14,12 @@ import { OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
 import { bucketAccounts, GROUP } from "@/lib/grouping-shared";
 import { displayName as who } from "@/lib/names-shared";
 import {
-  itemCard, lessonCard, exampleCard, accountCard, RunCard, AxesEditor, ProposalPanel,
+  itemCard, lessonCard, exampleCard, accountCard, AxesEditor, ProposalPanel,
   effectiveAxes, fingerprints, ago, accountName, type Send, type Proposal,
 } from "./cards";
-import { Carousel, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
+import { RunDetail } from "./RunDetail";
+import { last30, delta } from "@/lib/stats";
+import { Grid, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
 import { PromptsPanel } from "./Prompts";
 import { NotesInbox, NoteDrawer, CaptureDrawer, type CaptureKeyView } from "./Notes";
 import { PERSONA_PROMPTS } from "@/lib/prompt-library";
@@ -138,18 +141,19 @@ export default function VaultView({ secret }: { secret: string }) {
           {meta && <a className="ws-name" href={`/admin/${safe}`} title="Active workspace: every connector link uses it. Switch on the admin page.">{meta.name}</a>}
           <span className={`live ${online ? "" : "off"}`}>{online ? "Live" : "Reconnecting…"}</span>
         </div>
-        <label className="viewer" title="Changes only the You column and the connector link below it">
-          <span>Viewing as</span>
-          <select value={viewer} onChange={(e) => setViewer(e.target.value)}>
-            {active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            {!active.length && <option value="xander">xander</option>}
-          </select>
-        </label>
         <div className="actions">
           <button className={`btn ${help === "open" ? "on" : ""}`} onClick={() => setHelp(help === "open" ? "closed" : "open")}>How it works</button>
-          <details className="menu">
-            <summary className="btn">Demo{ws.config.demoMode ? ": sample on" : ""} ▾</summary>
+          <details className="menu more">
+            <summary className="btn more-btn" aria-label="More: viewing as, demo, export" title="Viewing as, demo, export">⋯</summary>
             <div className="menu-body">
+              <label className="viewer" title="Changes only the You column and the connector link below it">
+                <span>Viewing as</span>
+                <select value={viewer} onChange={(e) => setViewer(e.target.value)}>
+                  {active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  {!active.length && <option value="xander">xander</option>}
+                </select>
+              </label>
+              <p className="menu-sub">Demo</p>
               <p className="hint">Sample data is <b>{ws.config.demoMode ? "visible to the AI" : "hidden from the AI"}</b>.</p>
               <button className="btn" onClick={() => send({ action: "demoMode", on: !ws.config.demoMode })}>
                 {ws.config.demoMode ? "Hide sample data from the AI" : "Show sample data to the AI"}
@@ -157,11 +161,7 @@ export default function VaultView({ secret }: { secret: string }) {
               <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save as demo start</button>
               <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
               <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
-            </div>
-          </details>
-          <details className="menu">
-            <summary className="btn">Export ▾</summary>
-            <div className="menu-body">
+              <p className="menu-sub">Export</p>
               <a className="btn" href={`${api}?download=1`}>Everything (JSON)</a>
               <a className="btn" href={`${api}?format=zip`}>Markdown files (zip)</a>
               <a className="btn" href={`${api}?format=csv`}>Accounts for Clay (CSV)</a>
@@ -175,6 +175,8 @@ export default function VaultView({ secret }: { secret: string }) {
                   if (confirm("Import replaces EVERYTHING in the vault with this file. Export first if you want a backup. Continue?")) send({ action: "import", ws: data });
                 }} />
               </label>
+              <a className="btn" href={`/admin/${safe}`}>Workspaces</a>
+              <a className="btn" href={`/capture/${safe}?user=${encodeURIComponent(viewer)}`}>Capture setup</a>
             </div>
           </details>
         </div>
@@ -182,6 +184,7 @@ export default function VaultView({ secret }: { secret: string }) {
 
       {storage !== "redis" && <div className="warn">No database connected. Saves are only in memory. Add Upstash Redis in Vercel → Storage, then redeploy.</div>}
       {help === "open" && <HowItWorks ws={ws} viewer={viewer} close={() => setHelp("closed")} />}
+      <Last30 ws={ws} isFlash={isFlash} />
 
       <div className="board">
         <YouArea {...p} viewer={viewer} secret={safe} toast={toast} />
@@ -198,6 +201,26 @@ export default function VaultView({ secret }: { secret: string }) {
 
 type Suggestion = { key: string; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
 type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean; openKey: (k: string) => void; suggestion?: Suggestion };
+
+// ---------- last 30 days ----------
+
+function Last30({ ws, isFlash }: { ws: Workspace; isFlash: (k: string) => boolean }) {
+  const stats = last30(ws);
+  return (
+    <section className="last30" aria-label="Last 30 days">
+      <h2>Last 30 days</h2>
+      <ul>
+        {stats.map((s) => (
+          <li key={s.id} className={`stat ${isFlash(`stat:${s.id}`) ? "flash" : ""}`} data-stat={s.id} title={delta(s)}>
+            <span className="stat-label">{s.label}</span>
+            <span className="stat-value">{s.value.toLocaleString()}</span>
+            <span className="stat-sub">{s.sub ?? delta(s)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 // ---------- how it works ----------
 
@@ -320,30 +343,27 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast }: AreaProps & { v
       <p className="hint tab-hint">{TEAM_HINT[tab]}</p>
       <div className="area-body">
         {tab === "people" ? (
-          <Carousel label="People" rows={2}>
-            {[
-              ...ws.members.map((m) => <Tile key={m.id} t={memberTile(ws, m)} flash={isFlash(`member:${m.id}`)} onOpen={() => openKey(`member:${m.id}`)} />),
-              <AddTile key="+" label="Invite a member" onClick={() => openKey("invite")} />,
-            ]}
-          </Carousel>
+          <Grid label="People" after={<AddTile label="Invite a member" onClick={() => openKey("invite")} />}>
+            {ws.members.map((m) => <Tile key={m.id} t={memberTile(ws, m)} flash={isFlash(`member:${m.id}`)} onOpen={() => openKey(`member:${m.id}`)} />)}
+          </Grid>
         ) : tab === "inbox" ? (
           <div className="inbox-panel">
             <NotesInbox ws={ws} viewer={viewer} send={send} openKey={openKey} isFlash={isFlash} toast={toast} />
             {lists.inbox.length > 0 && (
               <>
                 <b className="inbox-sub">Emailed lessons waiting for approval</b>
-                <Carousel label="inbox" rows={1}>
+                <Grid label="inbox">
                   {lists.inbox.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
-                </Carousel>
+                </Grid>
               </>
             )}
           </div>
         ) : tab === "prompts" ? (
           <PromptsPanel ws={ws} viewer={viewer} viewerName={who(ws, viewer)} send={send} isFlash={isFlash} openKey={openKey} toast={toast} />
         ) : (
-          <Carousel label={tab} rows={2} empty={EMPTY[tab]}>
+          <Grid label={tab} empty={EMPTY[tab]}>
             {lists[tab].map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
-          </Carousel>
+          </Grid>
         )}
       </div>
     </section>
@@ -399,10 +419,10 @@ function RunsArea({ ws, isFlash, openKey }: AreaProps) {
   const runs = [...ws.runs].reverse();
   return (
     <section className="area runs">
-      <Shelf title="Runs" count={runs.length}
-        action={<span className="hint">Every time the AI asked Persona for context. Open one to see why, mark how it went, or correct it.</span>}
+      <Shelf title="Runs" count={runs.length} wide
+        action={<span className="hint">Every time the AI asked Persona for context. Open one to see the Persona card: why, lessons, your 30%, and how it went.</span>}
         empty="No runs yet. Ask your AI to write something for a client.">
-        {runs.slice(0, 60).map((r) => <Tile key={r.id} wide t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}
+        {runs.map((r) => <Tile key={r.id} direct t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}
       </Shelf>
     </section>
   );
@@ -452,14 +472,14 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
         {examples.length > 0 && <h3>Examples</h3>}
         {examples.map((e) => <Card key={e.id} c={exampleCard(ws, e, send)} flash={isFlash(`item:${e.id}`)} />)}
         {runs.length > 0 && <h3>Runs</h3>}
-        <div className="drawer-tiles">{runs.map((r) => <Tile key={r.id} t={runTile(ws, r)} flash={false} onOpen={() => openKey(`run:${r.id}`)} />)}</div>
+        <div className="drawer-tiles">{runs.map((r) => <Tile key={r.id} direct t={runTile(ws, r)} flash={false} onOpen={() => openKey(`run:${r.id}`)} />)}</div>
       </Drawer>
     );
   }
   if (kind === "run") {
     const r = ws.runs.find((x) => x.id === id);
     if (!r) return <Gone close={close} />;
-    return <Drawer title="Run" onClose={close}><RunCard key={k} ws={ws} r={r} send={send} flash={flash} /></Drawer>;
+    return <Drawer title="Run" onClose={close}><RunDetail key={k} ws={ws} r={r} send={send} flash={flash} openKey={openKey} toast={toast} /></Drawer>;
   }
   if (kind === "member") {
     const m = ws.members.find((x) => x.id === id);
