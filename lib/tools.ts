@@ -3,7 +3,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildContext, canSeeAccount } from "./context";
-import { loadWorkspace, putItem, putAccount, putRun, logError } from "./repo";
+import { loadWorkspace, putItem, putAccount, putRun, logError, setConfig } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
 import { classifySection, classifyTask, TASK_TYPES } from "./routing";
@@ -11,7 +11,7 @@ import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope, Outcome, Account } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
-import { learnedRecords } from "./onboard-records";
+import { learnedRecords, setupRecords, mergedAxes, shareLearned } from "./onboard-records";
 import type { Learned } from "./prompts";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { CARD, cardHtml, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
@@ -345,10 +345,10 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Save what you learned about me",
       description:
-        "Onboarding. Use when the user shares their own past work (proposals, emails, decks) and asks you to learn how they work. " +
-        "First show them 'Here's what I learned about you' in five parts: voice, templates, research, past clients grouped by signal, open pipeline. " +
-        "Let them correct up to 3 things, then call this once with all five parts and their corrections. " +
-        "Saves to their personal profile; past clients and pipeline become shared accounts. Then ask 'Who are you pitching this week?' and call get_context for that prospect.",
+        "Onboarding. Use when the user shares their own past work (proposals, emails, decks) and asks you to learn how they work (or runs the persona-setup prompt). " +
+        "Call this once with everything you learned: a formula per kind of deliverable, voice, templates, research method, new grouping axes, groups, past clients, open pipeline, starter lessons and any corrections. " +
+        "Never invent facts; mark inferences as (guess). Past clients and pipeline become shared accounts. " +
+        "Then call show_learned_profile so the user can see and correct it, and ask 'Who are you pitching this week?'.",
       inputSchema: z.object({
         voice: z.object({ summary: z.string(), rules: z.array(z.string()) }).optional().describe("How they write: a two-sentence summary and 4-8 concrete rules."),
         templates: z.array(z.object({ name: z.string(), structure: z.string(), used_for: z.string() })).optional()
@@ -363,14 +363,45 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           part: z.enum(["voice", "templates", "research", "past_clients", "pipeline"]),
           text: z.string().describe("The correction as a short rule, e.g. 'I never use bullet points in cold emails.'"),
         })).optional().describe("Up to 3. Each becomes a personal lesson."),
+        share: z.enum(["me", "team"]).optional().describe('Who gets the formulas, voice and research: "team" (the shared playbook) or "me" (default, personal).'),
+        formulas: z.array(z.object({
+          deliverable: z.string().describe("The kind of deliverable, e.g. 'Pilot proposal' or 'Cold email'."),
+          task_types: z.array(z.string()).optional().describe(`Which task types it serves: ${Object.keys(TASK_TYPES).join(", ")}.`),
+          inputs: z.array(z.string()).optional(),
+          steps: z.array(z.string()).optional(),
+          structure: z.string().optional(),
+          rules: z.array(z.string()).optional().describe("Voice and format rules as defaults with reasons, not blanket bans."),
+          varies_by_client: z.string().optional().describe("What changes between clients, and why."),
+        })).optional().describe("One per kind of deliverable. Each becomes a skill Persona loads for that task type."),
+        axes: z.array(z.object({ name: z.string(), hint: z.string().optional() })).optional()
+          .describe("Grouping axes to add beyond the ones get_context lists (e.g. an industry axis)."),
+        groups: z.array(z.object({ label: z.string(), accounts: z.array(z.string()), why: z.string().optional() })).optional()
+          .describe("Client groups: a label and the past clients in it. Only sets the group on accounts that don't have one yet."),
+        starter_lessons: z.array(z.object({ text: z.string(), scope: z.enum(["me", "team"]).optional() })).optional()
+          .describe("2-4 rules that clearly hold across their work."),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (input) =>
       writing("save_onboarding", "save what you learned", user, async () => {
-        const ws = await loadWorkspace();
+        const loaded = await loadWorkspace();
+        // New axes first, so signals on them are kept.
+        const axes = mergedAxes(loaded, input.axes);
+        const ws = axes.length !== axesOf(loaded).length ? { ...loaded, config: { ...loaded.config, axes } } : loaded;
+        if (ws !== loaded) await setConfig({ axes });
         const learned = toLearned(ws, input);
-        const { items, accounts } = learnedRecords(ws, learned, user, input.corrections ?? []);
+        const base = learnedRecords(ws, learned, user, input.corrections ?? []);
+        const extra = setupRecords(ws, input, user, (text, given) => {
+          const known = (given ?? []).map((t) => t.trim().toLowerCase().replace(/[\s-]+/g, "_")).filter((t) => TASK_TYPES[t]);
+          return known.length ? known : classifyTask(text).slice(0, 2);
+        });
+        const items = [...shareLearned(base.items, input.share), ...extra.items];
+        // Groups from setup only fill in accounts that have no group yet: never regroup silently.
+        const accounts = base.accounts.map((a) => (extra.groups.get(a.slug) && !a.group ? { ...a, group: extra.groups.get(a.slug) } : a));
+        for (const [slug, label] of extra.groups) {
+          const a = ws.accounts.find((x) => x.slug === slug);
+          if (a && !a.group && !accounts.some((x) => x.slug === slug)) accounts.push({ ...a, group: label });
+        }
         // Never touch an existing account this person isn't assigned to.
         const blocked = new Set(accounts.filter((a) => ws.accounts.some((x) => x.slug === a.slug) && !canSeeAccount(ws, user, a.slug)).map((a) => a.slug));
         const okItems = items.filter((i) => !i.account || !blocked.has(i.account));
@@ -379,8 +410,15 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const sections = okItems.filter((i) => i.type === "profile_section").length;
         const lessons = okItems.filter((i) => i.type === "lesson").length;
         const examples = okItems.filter((i) => i.type === "example").length;
+        const skills = okItems.filter((i) => i.type === "skill").length;
+        const grouped = okAccounts.filter((a) => a.group).length;
+        const extras = [
+          skills ? `${skills} formula${skills === 1 ? "" : "s"} (as skills)` : "",
+          axes.length > axesOf(loaded).length ? `${axes.length - axesOf(loaded).length} new axis${axes.length - axesOf(loaded).length === 1 ? "" : "es"}` : "",
+          extra.groups.size ? `${grouped} grouped account${grouped === 1 ? "" : "s"}` : "",
+        ].filter(Boolean);
         return [
-          `Saved for ${user}: ${sections} profile section${sections === 1 ? "" : "s"}, ${okAccounts.length} account${okAccounts.length === 1 ? "" : "s"}, ${examples} past-work pattern${examples === 1 ? "" : "s"}, ${lessons} lesson${lessons === 1 ? "" : "s"} from corrections. It's in the Persona vault now.`,
+          `Saved for ${input.share === "team" ? "the team" : user}: ${sections} profile section${sections === 1 ? "" : "s"}, ${okAccounts.length} account${okAccounts.length === 1 ? "" : "s"}, ${examples} past-work pattern${examples === 1 ? "" : "s"}, ${lessons} lesson${lessons === 1 ? "" : "s"}${extras.length ? `, ${extras.join(", ")}` : ""}. It's in the Persona vault now.`,
           ...(blocked.size ? [`Skipped ${blocked.size} account${blocked.size === 1 ? "" : "s"} ${user} isn't assigned to.`] : []),
           "",
           "Next: call show_learned_profile so the user sees what was saved (they can correct any part there), then ask \"Who are you pitching this week?\" and call get_context with that client.",
@@ -419,7 +457,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           title: z.string().describe("A short name, e.g. 'Prospect research brief'."),
           what_it_saves: z.string().describe("What it takes off their plate, in plain words (time or steps)."),
           setup_questions: z.array(z.string()).describe("1-3 questions to make it fit how they work."),
-        })).max(2).optional().describe("Up to 2 parts of this kind of work that aren't taste and could be automated as a skill."),
+        })).max(3).optional().describe("Up to 2 parts of this kind of work that aren't taste and could be automated as a skill (up to 3 for the persona-find-my-30 prompt)."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.review } },

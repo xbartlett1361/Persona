@@ -48,6 +48,7 @@ type Body =
   | { action: "demoMode"; on: boolean }
   | { action: "item.update"; id: string; patch: Partial<Item> }
   | { action: "item.delete"; id: string }
+  | { action: "prompt.add"; title: string; description?: string; body: string; scope: "team" | "me"; owner: string }
   | { action: "account.update"; slug: string; patch: Partial<Account> }
   | { action: "account.delete"; slug: string }
   | { action: "axes.set"; axes: Axis[] }
@@ -83,6 +84,16 @@ async function postImpl(req: Request, { params }: Ctx) {
         break;
       }
       case "item.delete": await deleteItem(body.id); break;
+      case "prompt.add": {
+        const title = body.title?.trim(), text = body.body?.trim();
+        if (!title || !text) throw new Error("a prompt needs a name and its text");
+        const owner = normalizeUser(body.owner ?? "") || "xander";
+        await putItem({
+          id: newId("p-"), type: "prompt", scope: body.scope === "me" ? "me" : "team", owner, title, description: body.description?.trim() || undefined,
+          body: text, source: "manual", status: "active", createdAt: now(), updatedAt: now(),
+        });
+        break;
+      }
       case "account.update": {
         const ws = await loadWorkspace();
         const a = ws.accounts.find((x) => x.slug === body.slug);

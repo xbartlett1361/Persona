@@ -27,6 +27,7 @@ lib/
   workspaces.ts   Create / clone / reset / delete workspaces, auto-delete
   linking.ts      Every run links to an account: the client given, one named in the task, or a new one
   cards.ts        The in-chat cards: what each shows and its plain-text version
+  prompt-library.ts, mcp-prompts.ts   The built-in prompts and the connector's prompt menu
 cards/            The card script and styles (bundled by scripts/build-cards.mjs before build/test)
   migrate.ts      One-time upgrade from the old single-document vault (the old copy is kept)
   context.ts      get_context: what the AI may see, routing, two-layer examples, the run record
@@ -139,6 +140,20 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `show_learned_profile` | **Card.** What Persona learned: a formula per deliverable, voice, research method, client groups with their signals, open pipeline. Each part has a Correct field. |
 | `create_skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
 | `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
+
+### Prompts (in the connector's menu and the vault)
+
+Five built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick one (it asks for any blanks). In any AI: vault → **Team → Prompts** → **Copy**, paste in chat, fill in the [brackets].
+
+| Prompt | What it does |
+|---|---|
+| `persona-setup` | From files you attach: a formula per kind of deliverable (inputs, steps, structure, voice and format rules, what changes between clients and why), voice as defaults with reasons, research method, client groups on the signals that matter, open pipeline. Saves with `save_onboarding`, shows `show_learned_profile`, asks who you're pitching this week. Never invents facts; guesses are marked. |
+| `persona-research-client` | What they sell, to whom and at what price; news, hiring, launches; buyer vs user; proof points; likely bottleneck; every axis. Saves the brief, runs `diagnose_account`, names the group and the closest past account. |
+| `persona-process-notes` | Captured notes → rules or skills via the review card; drops fluff and duplicates; flags conflicts; marks each note processed. |
+| `persona-find-my-30` | Up to 3 parts of your work that aren't taste, as "Your 30%" in the card. |
+| `persona-new-hire-test` | "You're new on this team. Draft [deliverable] for [client]. Use only what Persona gives you." Then the review card. |
+
+Add your own under **Team → Prompts → + Add a prompt** (for the team or just you). They show in the connector's menu too (team ones for everyone, personal ones only for you).
 
 ### Cards (MCP Apps)
 

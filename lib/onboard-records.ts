@@ -53,3 +53,80 @@ export function learnedRecords(ws: Workspace, l: Learned, user: string, correcti
   return { items, accounts: [...accounts.values()] };
 }
 
+
+// ---------- persona-setup extras (formulas, axes, groups, starter lessons) ----------
+
+export type SetupExtras = {
+  share?: "me" | "team"; // who gets the formulas, voice and research
+  formulas?: {
+    deliverable: string;
+    task_types?: string[];
+    inputs?: string[];
+    steps?: string[];
+    structure?: string;
+    rules?: string[];
+    varies_by_client?: string;
+  }[];
+  axes?: { name: string; hint?: string }[];
+  groups?: { label: string; accounts: string[]; why?: string }[];
+  starter_lessons?: { text: string; scope?: "me" | "team" }[];
+};
+
+const axisId = (name: string) => slugifyId(name);
+function slugifyId(s: string) {
+  return s.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32);
+}
+
+// New axes go after the ones the workspace already uses.
+export function mergedAxes(ws: Workspace, extra: SetupExtras["axes"]): Axis[] {
+  const have = axesOf(ws);
+  const out = [...have];
+  for (const a of extra ?? []) {
+    const id = axisId(a.name);
+    if (!id || out.some((x) => x.id === id || x.name.toLowerCase() === a.name.trim().toLowerCase())) continue;
+    out.push({ id, name: a.name.trim(), hint: a.hint?.trim() || undefined });
+  }
+  return out;
+}
+
+export function setupRecords(ws: Workspace, x: SetupExtras, user: string, taskTypesFor: (text: string, given?: string[]) => string[]) {
+  const at = now();
+  const team = x.share === "team";
+  const base = { owner: user, status: "active" as const, createdAt: at, updatedAt: at };
+  const items: Item[] = [];
+  for (const f of x.formulas ?? []) {
+    const name = f.deliverable.trim();
+    if (!name) continue;
+    const list = (xs?: string[]) => (xs ?? []).filter((s) => s.trim()).map((s) => `- ${s.trim()}`).join("\n");
+    const body = [
+      f.inputs?.length ? `## Inputs\n${list(f.inputs)}` : "",
+      f.steps?.length ? `## Steps\n${f.steps.filter((s) => s.trim()).map((s, i) => `${i + 1}. ${s.trim()}`).join("\n")}` : "",
+      f.structure?.trim() ? `## Structure\n${f.structure.trim()}` : "",
+      f.rules?.length ? `## Voice and format rules\n${list(f.rules)}` : "",
+      f.varies_by_client?.trim() ? `## What changes between clients, and why\n${f.varies_by_client.trim()}` : "",
+    ].filter(Boolean).join("\n\n");
+    items.push({
+      ...base, source: "onboarding", id: `formula-${axisId(name).replace(/_/g, "-")}-${team ? "team" : user}`, type: "skill",
+      scope: team ? "team" : "me", title: name, body, tasks: taskTypesFor(name, f.task_types),
+    });
+  }
+  for (const l of x.starter_lessons ?? []) {
+    if (!l.text.trim()) continue;
+    items.push({ ...base, source: "onboarding", id: newId("l-"), type: "lesson", scope: l.scope === "team" ? "team" : "me", title: l.text.trim(), body: "Starter lesson from setup." });
+  }
+  // Groups: account slug -> label.
+  const groups = new Map<string, string>();
+  for (const g of x.groups ?? []) {
+    for (const n of g.accounts) {
+      const slug = resolveAccount(ws, n);
+      if (slug && g.label.trim()) groups.set(slug, g.label.trim());
+    }
+  }
+  return { items, groups };
+}
+
+// With share "team", the learned voice, templates and research become the team's playbook.
+export function shareLearned(items: Item[], share?: "me" | "team"): Item[] {
+  if (share !== "team") return items;
+  return items.map((i) => (i.type === "profile_section" && i.id.includes("-learned-") ? { ...i, scope: "team" as const, id: `team-learned-${i.id.split("-learned-")[1]}` } : i));
+}

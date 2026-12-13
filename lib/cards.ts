@@ -62,7 +62,7 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     taste_points: input.taste_points ?? [],
     next_prompts: input.next_prompts ?? [],
     lessons: (input.proposed_lessons ?? []).filter((l) => l.text.trim()),
-    automations: (input.automation_ideas ?? []).slice(0, 2),
+    automations: (input.automation_ideas ?? []).slice(0, 3),
     lessons_only: lessonsOnly,
   };
 }

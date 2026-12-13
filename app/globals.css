@@ -361,3 +361,18 @@ mark.you { background: #dce6ff; color: var(--ink); border-radius: 6px; padding: 
 .card-frame pre { white-space: pre-wrap; font-size: 12px; background: #f4f5f8; padding: 10px; border-radius: 8px; max-height: 320px; overflow: auto; }
 .call-log { font-size: 13px; }
 .call-log code { word-break: break-word; }
+
+/* Team → Prompts */
+.prompts { display: grid; gap: 8px; min-height: 0; overflow: auto; align-content: start; }
+.prompt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.prompt-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: start; padding: 8px 10px; border: 1px solid #e3e6ec; border-radius: 10px; background: #fff; }
+.prompt-row.flash { box-shadow: 0 0 0 3px rgba(34, 197, 94, .45); background: #effbf3; }
+.prompt-main { cursor: pointer; min-width: 0; font-size: 13px; }
+.prompt-main .badge { margin-left: 4px; }
+.prompt-desc { margin: 2px 0 0; color: #5b6170; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.prompt-desc.open { display: block; }
+.prompt-text { white-space: pre-wrap; font-size: 12px; background: #f4f5f8; padding: 8px; border-radius: 8px; margin: 6px 0 0; }
+.prompt-actions { display: flex; gap: 4px; }
+.add-prompt { display: grid; gap: 6px; padding: 10px; background: #eef1f8; border-radius: 10px; }
+.add-prompt label { display: grid; gap: 2px; font-size: 12.5px; font-weight: 700; }
+.add-prompt input, .add-prompt textarea, .add-prompt select { font: inherit; font-weight: 500; font-size: 13px; border: 1px solid #c9cfdb; border-radius: 8px; padding: 6px 8px; background: #fff; }

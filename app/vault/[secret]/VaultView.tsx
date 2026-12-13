@@ -17,6 +17,8 @@ import {
   effectiveAxes, fingerprints, ago, accountName, type Send, type Proposal,
 } from "./cards";
 import { Carousel, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
+import { PromptsPanel } from "./Prompts";
+import { PERSONA_PROMPTS } from "@/lib/prompt-library";
 
 export type { Send } from "./cards";
 
@@ -180,7 +182,7 @@ export default function VaultView({ secret }: { secret: string }) {
 
       <div className="board">
         <YouArea {...p} viewer={viewer} secret={safe} toast={toast} />
-        <TeamArea {...p} />
+        <TeamArea {...p} viewer={viewer} toast={toast} />
         <AccountsArea {...p} />
       </div>
       <RunsArea {...p} />
@@ -264,7 +266,7 @@ const TEAM_HINT: Record<TeamTab, string> = {
   playbook: "Shared voice and skills. Persona loads the right ones for each kind of task.",
   lessons: "Rules for everyone, or for one account. Trial lessons become active after a win.",
   examples: "Approved work. Its pattern notes help similar accounts; its text stays with its client.",
-  prompts: "Shared go-to prompts.",
+  prompts: "Ready-made prompts for your AI: Persona's own, the team's, and yours. Copy one, or pick it from the connector's prompt menu.",
   people: "Each person has their own connector link and private lessons. Click someone to edit, assign accounts or offboard.",
   inbox: "Lessons emailed to Persona wait here. Nothing reaches the AI until you approve it.",
 };
@@ -276,7 +278,7 @@ const EMPTY: Record<string, string> = {
   inbox: "Inbox is empty.",
 };
 
-function TeamArea({ ws, isFlash, openKey, send }: AreaProps) {
+function TeamArea({ ws, isFlash, openKey, send, viewer, toast }: AreaProps & { viewer: string; toast: (t: string) => void }) {
   const [tabPref, setTab] = useStored<TeamTab>("persona:teamTab", "playbook");
   const tab = TEAM_TABS.includes(tabPref) ? tabPref : "playbook";
   const team = ws.items.filter((i) => i.scope === "team");
@@ -284,13 +286,13 @@ function TeamArea({ ws, isFlash, openKey, send }: AreaProps) {
     playbook: team.filter((i) => ["profile_section", "skill", "system"].includes(i.type)),
     lessons: ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse(),
     examples: ws.items.filter((i) => i.type === "example").reverse(),
-    prompts: team.filter((i) => i.type === "prompt"),
+    prompts: ws.items.filter((i) => i.type === "prompt" && (i.scope === "team" || i.owner === viewer)),
     inbox: ws.items.filter((i) => i.status === "pending").reverse(),
   };
   const tabs = TEAM_TABS.map((id) => {
     const keys = id === "people" ? ws.members.map((m) => `member:${m.id}`) : lists[id].map((i) => `item:${i.id}`);
     const label = id[0].toUpperCase() + id.slice(1);
-    return { id, label, count: id === "people" ? ws.members.filter((m) => m.status === "active").length : keys.length, dot: keys.some(isFlash) };
+    return { id, label, count: id === "people" ? ws.members.filter((m) => m.status === "active").length : id === "prompts" ? keys.length + PERSONA_PROMPTS.length : keys.length, dot: keys.some(isFlash) };
   });
   const kit = KITS.find((k) => k.id === ws.config.kit)?.name;
 
@@ -318,6 +320,8 @@ function TeamArea({ ws, isFlash, openKey, send }: AreaProps) {
               <AddTile key="+" label="Invite a member" onClick={() => openKey("invite")} />,
             ]}
           </Carousel>
+        ) : tab === "prompts" ? (
+          <PromptsPanel ws={ws} viewer={viewer} viewerName={who(ws, viewer)} send={send} isFlash={isFlash} openKey={openKey} toast={toast} />
         ) : (
           <Carousel label={tab} rows={2} empty={EMPTY[tab]}>
             {lists[tab].map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}

@@ -2,9 +2,13 @@
 // health page's self-test.
 import { createMcpHandler } from "mcp-handler";
 import { registerTools, SERVER_INSTRUCTIONS, type ToolOptions } from "./tools";
+import { registerPrompts } from "./mcp-prompts";
 
 export function mcpHandler(user: string, opts: ToolOptions = {}) {
-  return createMcpHandler((server) => registerTools(server, user, opts), {
+  return createMcpHandler(async (server) => {
+    registerTools(server, user, opts);
+    await registerPrompts(server, user);
+  }, {
     serverInfo: { name: "persona", version: "0.3.0" },
     instructions: SERVER_INSTRUCTIONS,
   });

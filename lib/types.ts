@@ -24,6 +24,7 @@ export type Item = {
   source: Source;
   status: Status;
   title: string; // section name, lesson rule, example title...
+  description?: string; // prompts: one line shown in the vault and the prompt menu
   body: string; // the content (empty for lessons: the rule is the title)
   tasks?: string[]; // task types this serves (proposal, cold_email...). Empty = always included
   always?: boolean; // voice, design, hard rules: included in every get_context
