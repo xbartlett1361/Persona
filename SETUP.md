@@ -154,7 +154,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
 | `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
 | `save_onboarding` | Free onboarding: after Claude reads your files in chat and you confirm the five parts, it saves your voice, templates and research to your profile, past clients and pipeline as accounts, and corrections as personal lessons. |
-| `review_output` | **Card.** Required after every draft. Starts with the receipt line ("Applied 4 team lessons · avoided 2 past corrections", hidden when nothing applied), then why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Keeps the draft on the run so Persona can compare it with what's sent. Also returns the full plain text. |
+| `review_output` | **Card.** Required after every draft. Starts with the receipt line ("Applied 4 team lessons · avoided 2 past corrections", hidden when nothing applied), then the lessons the draft breaks with a **Fix** button ("Breaks 1 lesson: price on page 1"), then why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Keeps the draft on the run so Persona can compare it with what's sent. Also returns the full plain text. |
 | `show_learned_profile` | **Card.** What Persona learned: a formula per deliverable, voice, research method, client groups with their signals, open pipeline. Each part has a Correct field. |
 | `create_skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
 | `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
@@ -370,6 +370,31 @@ Persona finds lessons nobody points out. Each one waits in **Team → Inbox → 
 
 **Contradictions:** a new lesson that says the opposite of a live one ("price before the pilot" vs "price after the pilot") is flagged on both, with **New wins** / **Old wins**.
 
+## 10. Before you send: the check
+
+- **In chat:** every review card checks the draft against the lessons that were in its context. Broken ones show on top: *"Breaks 1 lesson: price on page 1."* **Fix** sends the AI a message asking it to revise only that, and the AI shows a new card (`fixed: true`, so the fix isn't counted as a correction). Persona reads lessons about length ("under 90 words", "one page"), never-do rules (exclamation marks, bullets, emoji, a quoted phrase, "don't mention X", "never promise X"), order ("price before the timeline"), position ("price on page 1", "lead with X", "end with X", "X earlier"), must-includes ("include a case study") and "one ask". Taste rules ("use a softer opener") are left to the AI, which reports its own misses (`lesson_misses`).
+- **In Gmail:** open a draft, click the extension → **Check with Persona** (or right-click in the draft → *Check with Persona*). It reads that draft only when tapped, checks it against your lessons for email (team, yours, and the account if the subject or text names one) and shows the misses in a small box on the page. Nothing is stored.
+
+## 11. Monday report
+
+**Vault → ⋯ → Monday report** (`/vault/YOUR_SECRET/report`): one screen, five lines for the last 7 days, each opens its detail:
+
+1. **Corrections / draft** and its trend since week 1.
+2. **Learned:** team and account lessons that became live this week, with the top 3.
+3. **Didn't repeat:** past corrections the drafts followed this week.
+4. **Weakest:** the task type with the most corrections, with its runs.
+5. **Still manual:** the top suggested skill, and briefs not updated in 90+ days.
+
+Personal lessons never appear in it (the owner reads it).
+
+**The weekly email (optional, off by default)** goes to the workspace owner's email (Team → People) on Mondays at 13:23 UTC. To switch it on, in Vercel → Settings → Environment Variables add:
+
+- `POSTMARK_SERVER_TOKEN`: Postmark → your Server → **API Tokens** (the same Server as email-in is fine).
+- `REPORT_FROM`: a sender address you verified in Postmark → **Sender Signatures**.
+- `CRON_SECRET` (recommended): any long random string.
+
+It sends once per week per workspace, has no links (a vault link would carry the secret), and skips prospect workspaces.
+
 ---
 
 ## Decisions made (and why)
@@ -420,4 +445,7 @@ Persona finds lessons nobody points out. Each one waits in **Team → Inbox → 
 - **No reply detection in Gmail.** Gmail import uses its token once and never stores it, so Persona can't watch for replies. Outcomes come from the buttons on a run and `record_outcome`.
 - **"Learn from this" is a popup button and a Gmail-only right-click item,** not a button inside Gmail. A button inside Gmail would need permanent permission to read Gmail; this way the extension reads one email only when you tap.
 - **Bcc'd emails are matched, never stored.** A bcc from a member, or an email carrying a run tag, goes to learning and nowhere else.
+- **The Monday email is the one email Persona sends,** and only if you add a Postmark token. "Don't build sending email" reads as no outreach; the report asked for a weekly email, so it's built but off by default.
+- **Check with Persona answers with lesson titles.** Capture keys are otherwise write-only. The check returns only the lessons the draft breaks (wording and why), never the others, and stores nothing. A leaked key could probe lesson wording by sending drafts; revoke it in the vault.
+- **The pre-send check is rule-based,** like sent-email learning: free, instant and explainable. What it can't read, the AI reports itself.
 - **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.

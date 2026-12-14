@@ -195,6 +195,7 @@ export default function VaultView({ secret }: { secret: string }) {
                   if (confirm("Import replaces EVERYTHING in the vault with this file. Export first if you want a backup. Continue?")) send({ action: "import", ws: data });
                 }} />
               </label>
+              <a className="btn" href={`/vault/${safe}/report`}>Monday report</a>
               <a className="btn" href={`/admin/${safe}`}>Workspaces</a>
               <a className="btn" href={`/capture/${safe}?user=${encodeURIComponent(viewer)}`}>Capture setup</a>
             </div>

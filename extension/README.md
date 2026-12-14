@@ -71,6 +71,8 @@ Only when you save:
 |---|---|
 | Any page, LinkedIn | The text you selected, the page's address and title. Nothing selected: the page's title and address. |
 | Gmail | The open email's **subject and sender only**. Never the email's text, the rest of the thread, or a selection. |
+| Gmail, **Learn from this** (Sent view, tapped) | That one sent email's subject, recipients and body, without the quoted thread or signature. Persona keeps only the change summaries ("moved price up"), never the email. |
+| Gmail, **Check with Persona** (a draft, tapped) | That draft's subject and text. Persona answers with the lessons it breaks and keeps nothing. |
 | Save link | The file behind the link (or, for Persona to fetch, the link). |
 | Save this page | The file (PDF, GitHub, Google Doc), or the page's readable text and a screenshot of it. |
 | Region screenshot | The box you drag, and the page's address and title. |

@@ -74,3 +74,8 @@ select { font: inherit; min-height: 32px; border-radius: 999px; padding: 0 10px;
 .save-row button { flex: none; padding: 6px 18px; }
 .results p { margin: 6px 0 0; }
 .receipt { margin: 0 0 8px; font-weight: 700; }
+.misses { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border: 1px solid var(--line, #ddd); border-left: 3px solid var(--fg); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; }
+.misses .main { flex: 1 1 220px; }
+.misses .text { font-weight: 700; }
+.misses ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted, #666); }
+.misses .status { flex-basis: 100%; }

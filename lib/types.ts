@@ -132,8 +132,9 @@ export type Config = {
   axes: Axis[];
   dismissedGroupings?: string[]; // grouping suggestions the user rejected
   aiFiling?: boolean; // classify files with the Anthropic API on save (off by default; costs API credits)
-  shortcutLinks?: { mac?: string; ios?: string };
-  dismissed?: string[]; // suggestions the user said no to (repeated instructions, team-lesson merges, gaps) // iCloud links to the team's Persona file shortcuts (capture page "Install")
+  shortcutLinks?: { mac?: string; ios?: string }; // iCloud links to the team's Persona file shortcuts (capture page "Install")
+  dismissed?: string[]; // suggestions the user said no to (repeated instructions, team-lesson merges, gaps)
+  reportSent?: string; // the week (Monday) the last Monday report email went out
   createdAt: string;
 };
 

@@ -44,7 +44,7 @@ export function sentences(body: string): string[] {
 }
 
 // What a sentence is about, for the one-line summary.
-const TOPICS: [RegExp, string][] = [
+export const TOPICS: [RegExp, string][] = [
   [/(\$\s?\d|\bprice|\bpricing|\bcosts?\b|\bfees?\b|\binvestment\b|\bper month\b|\bbudget\b)/i, "price"],
   [/\b(founded|since \d{4}|our (company|story|history|team has)|we('ve| have) been|years of experience|our mission|established)\b/i, "company history"],
   [/\b(case study|for example|clients? like|results? for|we helped|helped \w+)\b/i, "proof"],

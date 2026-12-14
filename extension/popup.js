@@ -203,7 +203,17 @@ void render();
 
 // On Gmail's Sent view: "Learn from this" sends that one email so Persona can learn from your edits.
 chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => {
-  $("learn").hidden = gmailView(tab?.url) !== "sent";
+  const view = gmailView(tab?.url);
+  $("learn").hidden = view !== "sent";
+  $("check").hidden = view !== "compose" && view !== "mail";
+});
+$("check").addEventListener("click", async () => {
+  const btn = $("check");
+  btn.disabled = true;
+  const r = await chrome.runtime.sendMessage({ type: "check-draft" }).catch((e) => ({ ok: false, message: e.message }));
+  btn.disabled = false;
+  if (r?.ok) window.close();
+  else if (r) { $("error").hidden = false; $("error-text").textContent = r.message; }
 });
 $("learn").addEventListener("click", async () => {
   const btn = $("learn");

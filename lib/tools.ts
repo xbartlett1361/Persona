@@ -503,6 +503,10 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         })).max(3).optional().describe("Up to 2 parts of this kind of work that aren't taste and could be automated as a skill (up to 3 for the persona-find-my-30 prompt)."),
         draft: z.string().optional().describe("The full text of the draft you just showed the user, exactly as shown. Persona compares it with what is finally sent to learn from the user's edits."),
         fixed: z.boolean().optional().describe("true only when this card follows a Fix the user tapped on the previous card (a revision Persona asked for, not a redraft the user asked for)."),
+        lesson_misses: z.array(z.object({
+          lesson: z.string().describe("The lesson, as worded in get_context."),
+          why: z.string().optional().describe("How the draft breaks it, in a few words."),
+        })).optional().describe("Lessons from get_context this draft doesn't follow, if any. Persona also checks the draft itself and shows the misses on top of the card with a Fix button."),
         file_proposals: z.array(z.object({
           file_id: z.string().describe("The id from list_notes or get_context."),
           destination: z.string().describe('Where it belongs: "me", "playbook", "best", "design", or an account\'s name.'),
@@ -529,6 +533,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
             ...run, review: mergeReview(run.review, data, rec),
             drafts: (run.drafts ?? 0) + (full ? 1 : 0),
             output: input.draft?.trim() ? input.draft.trim().slice(0, 40_000) : run.output,
+            ...(data.misses?.length ? { checks: (run.checks ?? 0) + 1 } : {}),
           };
           const root = run.regenOf ? ws.runs.find((r) => r.id === run.regenOf) : undefined;
           if (redraft && root) await putRun({ ...root, regenerations: (root.regenerations ?? 0) + 1 });

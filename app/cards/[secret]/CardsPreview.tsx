@@ -21,10 +21,15 @@ function Frame({ c, onCall }: { c: CardSpec; onCall: (l: LogLine) => void }) {
     const start = async () => {
       const win = iframe.contentWindow;
       if (!win) return;
-      bridge = new AppBridge(null, { name: "Persona card preview", version: "1.0.0" }, { openLinks: {}, serverTools: {}, updateModelContext: { text: {} } });
+      bridge = new AppBridge(null, { name: "Persona card preview", version: "1.0.0" }, { openLinks: {}, serverTools: {}, updateModelContext: { text: {} }, message: { text: {} } });
       bridge.oncalltool = async (params) => {
         onCall({ card: c.id, tool: params.name, args: params.arguments });
         return { content: [{ type: "text", text: `Preview only: ${params.name} was not saved.` }] };
+      };
+      bridge.onmessage = async (params) => {
+        const text = (params.content ?? []).map((x) => ("text" in x ? x.text : "")).join("\n");
+        onCall({ card: c.id, tool: "message", args: text });
+        return {};
       };
       bridge.onopenlink = async ({ url }) => { window.open(url, "_blank"); return {}; };
       bridge.onupdatemodelcontext = async () => ({});

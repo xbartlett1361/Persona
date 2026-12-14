@@ -3,6 +3,7 @@
 // Buttons don't save here: the log shows the exact tool call each one makes.
 import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
 import { headers } from "next/headers";
+import { missesLine, fixPrompt } from "@/lib/check";
 import { cardHtml, reviewText, profileText, placesFor, type ReviewData, type ProfileData, type SaveData } from "@/lib/cards";
 import { makeUploadToken, UPLOAD_TTL_MS } from "@/lib/capture";
 import { loadWorkspace } from "@/lib/repo";
@@ -14,8 +15,11 @@ export const dynamic = "force-dynamic";
 
 // Fictional sample data (the repo is public).
 function samples(vault: string, save: SaveData) {
+  const misses = [{ id: "l-sample-price", title: "Put the price on page 1", why: "price is on page 2" }];
   const review: ReviewData = {
     kind: "review", run_id: "r-sample1", vault, lessons_only: false, task_types: ["proposal"],
+    receipt: "Applied 3 team lessons · avoided 1 past correction.",
+    misses, misses_line: missesLine(misses), fix: fixPrompt("r-sample1", misses),
     account: { name: "Client A (sample)", url: vault },
     rationale: {
       account_type: "Who pays: SMB owner · Deal size: $5-50K · Group: Owner-led SMB",

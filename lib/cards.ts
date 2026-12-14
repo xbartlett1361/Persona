@@ -10,6 +10,7 @@ import type { ReviewData, ProfileData, ProfilePart, FileProposal, SaveData } fro
 import { FIXED, parseDestination, destinationLabel } from "./files-shared";
 import { canSeeAccount } from "./context";
 import { receipt as receiptFor } from "./brain";
+import { checkRun, missesLine, fixPrompt } from "./check";
 import { repeatedInstructions } from "./learn";
 
 export type { ReviewData, ProfileData, ProfilePart, SaveData };
@@ -43,6 +44,7 @@ export type ReviewInput = {
   automation_ideas?: { title: string; what_it_saves: string; setup_questions: string[] }[];
   draft?: string;
   fixed?: boolean;
+  lesson_misses?: { lesson: string; why?: string }[];
   file_proposals?: { file_id: string; destination: string; summary?: string; why?: string }[];
 };
 
@@ -74,10 +76,13 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
   const lessonsOnly = !input.rationale && !input.automation_ideas?.length && !input.taste_points?.length && !input.next_prompts?.length;
   const taskTypes = run?.taskType && TASK_TYPES[run.taskType] ? [run.taskType] : [];
   const rec = lessonsOnly ? undefined : receiptFor(ws, run, input.rationale?.rules_applied);
+  // 3.1 pre-send check: the lessons this draft breaks, on top of the card, with a Fix button.
+  const misses = lessonsOnly ? [] : checkRun(ws, run, input.draft?.trim() || run?.output, input.lesson_misses);
   return {
     kind: "review",
     run_id: input.run_id,
     ...(rec?.text ? { receipt: rec.text } : {}),
+    ...(misses.length ? { misses, misses_line: missesLine(misses), fix: fixPrompt(input.run_id, misses) } : {}),
     vault,
     account: name ? { name, url: acct ? vaultUrl(vault, `?account=${encodeURIComponent(acct.slug)}`) : undefined } : undefined,
     task_types: taskTypes,
@@ -120,7 +125,7 @@ export function mergeReview(prev: Review | undefined, d: ReviewData, rec?: Revie
     lessons: [...(prev?.lessons ?? []).filter((l) => !d.lessons.some((x) => x.text === l.text)), ...d.lessons],
     automations: d.automations.length ? d.automations : prev?.automations ?? [],
     receipt: rec ?? prev?.receipt,
-    misses: d.misses ?? prev?.misses,
+    misses: d.lessons_only ? prev?.misses : d.misses ?? [],
     updatedAt: at,
   };
 }
@@ -130,9 +135,11 @@ const LETTERS = "ABCDEFGH";
 export function reviewText(d: ReviewData): string {
   const out: string[] = [
     ...(d.receipt ? [d.receipt] : []),
+    ...(d.misses_line ? [d.misses_line.replace(/ Fix\?$/, " Reply \"fix\" and the AI revises it.")] : []),
     `Persona card${d.account ? ` · ${d.account.name}` : ""} (run ${d.run_id})`, "", CARD_NOTE, "", "--- plain-text version ---",
     ...(d.receipt ? ["", d.receipt] : []),
   ];
+  if (d.misses?.length) out.push("", "BREAKS A LESSON", ...d.misses.map((m) => `- ${m.title} (now: ${m.why})`), 'If the user replies "fix": revise the draft to follow these, then call review_output again with fixed: true and the new draft.');
   if (d.rationale && !d.lessons_only) {
     out.push("", "WHY IT LOOKS LIKE THIS", `- Account type: ${d.rationale.account_type}`);
     out.push(`- Matched past work: ${d.rationale.matched?.name ?? d.rationale.matched_past_work ?? "none"}`);

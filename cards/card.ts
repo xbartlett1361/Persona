@@ -22,6 +22,8 @@ export type ReviewData = {
   lessons_only: boolean;
   receipt?: string; // "Applied 4 team lessons · avoided 2 past corrections." (absent when nothing applied)
   misses?: { id: string; title: string; why: string }[]; // lessons this draft breaks (pre-send check)
+  misses_line?: string; // "Breaks 1 lesson: price on page 1. Fix?"
+  fix?: string; // what Fix asks the AI to do
   files?: FileProposal[]; // holding-space files the AI proposes to file (Process my notes)
   places?: { id: string; label: string }[]; // where a file can go
 };
@@ -218,6 +220,30 @@ function fileRow(d: ReviewData, p: FileProposal, n: number): HTMLElement {
   return row;
 }
 
+// "Breaks 1 lesson: price on page 1. Fix?" Fix asks the AI (as a chat message) to revise the draft.
+function missesBox(d: ReviewData): HTMLElement | null {
+  if (!d.misses?.length || !d.fix) return null;
+  const status = h("div", { class: "status" });
+  const btn = h("button", { type: "button", class: "primary", "data-fix": "" }, "Fix") as HTMLButtonElement;
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      const r = await app.sendMessage({ role: "user", content: [{ type: "text", text: d.fix! }] });
+      if (r?.isError) throw new Error("refused");
+      status.replaceChildren(h("span", { class: "ok" }, "✓ Asked"));
+      tell("tapped Fix on the lessons this draft breaks");
+    } catch {
+      await navigator.clipboard?.writeText(d.fix!).catch(() => {});
+      status.replaceChildren(h("span", { class: "err" }, "Copied. Paste in chat."));
+      btn.disabled = false;
+    }
+  });
+  return h("div", { class: "misses", "data-misses": String(d.misses.length) },
+    h("div", { class: "main" }, h("div", { class: "text" }, (d.misses_line ?? "").replace(/ Fix\?$/, "")),
+      h("ul", {}, ...d.misses.map((m) => h("li", { title: m.why }, `${m.title} · ${m.why}`)))),
+    h("div", { class: "actions" }, btn), status);
+}
+
 function review(d: ReviewData) {
   const parts: HTMLElement[] = [];
   const r = d.rationale;
@@ -243,6 +269,7 @@ function review(d: ReviewData) {
   if (!parts.length) parts.push(h("p", { class: "why" }, "Nothing to review this time."));
   root.replaceChildren(
     ...(d.receipt ? [h("p", { class: "receipt", "data-receipt": "" }, d.receipt)] : []),
+    ...([missesBox(d)].filter(Boolean) as HTMLElement[]),
     h("header", {}, h("b", {}, "Persona"), d.account ? h("span", { class: "muted" }, ` · ${d.account.name}`) : null, h("span", { class: "spacer" }), vaultLink(d.vault)),
     ...parts,
   );
