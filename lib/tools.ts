@@ -492,6 +492,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           account_type: z.string().describe("The account's diagnosis in one line: its signals and group."),
           matched_past_work: z.string().optional().describe("Which past work you matched, as get_context described it."),
           rules_applied: z.array(z.string()).describe("The lessons and playbook rules you actually used."),
+          play: z.string().optional().describe('The play get_context named, as written there, e.g. "high-trust buyers → borrowed-trust intro".'),
         }).optional().describe("Leave out on a follow-up that only proposes new lessons."),
         taste_points: z.array(z.string()).optional().describe("2-3 places where only the user's judgment or taste can decide (the [[YOU: ...]] lines and similar)."),
         next_prompts: z.array(z.string()).optional().describe("2-3 short prompts the user could send next, written as the user would type them."),

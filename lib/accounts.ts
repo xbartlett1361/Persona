@@ -3,6 +3,7 @@
 import type { Workspace, Account, Axis, Item, Run } from "./types";
 import { DEFAULT_KIT, findKit } from "./kits";
 import { slugify, now } from "./util";
+import { renderRules, renderFormula, kitPlayItems, sameLabel } from "./model";
 
 // The workspace's axes. Until a kit is chosen or axes are edited, the default kit's axes apply.
 export function axesOf(ws: Workspace): Axis[] {
@@ -171,8 +172,13 @@ export function kitItems(ws: Workspace, kitId: string, owner: string): Item[] {
   const items: Item[] = kit.items
     .filter((k) => !have.has(k.title.toLowerCase()))
     .map((k) => ({
-      id: `kit-${kit.id}-${slugify(k.title)}`, type: k.type, scope: "team", owner, title: k.title, body: k.body,
+      id: `kit-${kit.id}-${slugify(k.title)}`, type: k.type, scope: "team", owner, title: k.title,
+      body: k.rules ? renderRules(k.rules) : k.formula ? renderFormula(k.formula) : k.body,
       tasks: k.tasks, always: k.always, source: "starter-kit", status: "active", createdAt: at, updatedAt: at,
+      starter: true, sources: [`Starter kit: ${kit.name}`],
+      ...(k.area ? { area: k.area } : {}),
+      ...(k.rules ? { rules: k.rules.map((r) => ({ ...r, sources: [`Starter kit: ${kit.name}`] })) } : {}),
+      ...(k.formula ? { formula: k.formula } : {}),
     }));
   if (kit.example && !ws.items.some((i) => i.id === `kit-${kit.id}-example`)) {
     const e = kit.example;
@@ -181,8 +187,11 @@ export function kitItems(ws: Workspace, kitId: string, owner: string): Item[] {
     items.push({
       id: `kit-${kit.id}-example`, type: "example", scope: `account:kit-sample-${kit.id}`, account: `kit-sample-${kit.id}`,
       owner, title: e.title, body: e.body, patternNotes: e.patternNotes, why: e.why, signals: e.signals, group: e.group,
-      tasks: e.tasks, source: "starter-kit", status: "active", createdAt: at, updatedAt: at,
+      tasks: e.tasks, source: "starter-kit", status: "active", createdAt: at, updatedAt: at, starter: true, sources: [`Starter kit: ${kit.name}`],
     });
   }
+  // Starter plays, one per starter group (a group that already has a play keeps it).
+  const hasPlay = (group: string) => ws.items.some((i) => i.type === "play" && i.status !== "retired" && sameLabel(i.play?.group, group));
+  items.push(...kitPlayItems(kit, owner, at, kit.example ? `kit-${kit.id}-example` : undefined).filter((p) => !hasPlay(p.play!.group) && !ws.items.some((i) => i.id === p.id)));
   return items;
 }

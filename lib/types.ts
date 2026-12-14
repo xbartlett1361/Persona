@@ -4,7 +4,8 @@
 // Underneath, everything is a typed Item, stored under its own key so two saves
 // at the same moment can't overwrite each other.
 
-export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "profile_section";
+// play = for one group of accounts: which formula, with which angle, and why (onboarding)
+export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "profile_section" | "play";
 
 // "me" = only the owner · "team" = everyone · "account:<slug>" = everyone who can see that account
 export type Scope = "me" | "team" | `account:${string}`;
@@ -40,7 +41,49 @@ export type Item = {
   evidence?: Evidence[]; // lessons Persona caught by itself: where and when it was seen
   conflict?: { with: string; at: string }; // a candidate that contradicts an active lesson (the user picks which wins)
   retireAsked?: string; // Persona suggested retiring this lesson (losing, or unused for 90 days); the user confirms
+  // ---- the onboarding model (see lib/model.ts) ----
+  sources?: string[]; // where it was learned: file names or email subjects. Every extracted item has at least one
+  guess?: boolean; // inferred rather than seen
+  area?: StandardArea; // standards (profile sections): voice, design or hard rules
+  rules?: Rule[]; // standards: each rule is a default with a reason and when it bends (body is rendered from these)
+  formula?: Formula; // formulas (skills): one per deliverable type
+  play?: Play; // plays
+  starter?: boolean; // a starter-kit default, not learned from this team's work
 };
+
+// ---------- the onboarding model: seven objects ----------
+// Standards  = profile sections with area + rules
+// Formulas   = skills with formula
+// Segments   = Config.segments (up to 3 active axes, and the groups they form)
+// Accounts   = Account (brief + a value on every axis, each known or guessed)
+// Plays      = items of type "play"
+// Lessons    = lessons (candidate = pending → trial → proven = active → retired), with evidence
+// Examples   = examples (the deliverable, its signals, its group, its pattern notes)
+
+export type StandardArea = "voice" | "design" | "hard_rules";
+// A default, the reason for it, and when it bends. Hard rules come only from explicit statements.
+export type Rule = { text: string; reason?: string; bends?: string; sources: string[]; guess?: boolean };
+
+export type Formula = {
+  deliverable: string;
+  inputs: string[];
+  steps: string[];
+  sections: string[]; // in order
+  length?: string;
+  varies?: string; // what varies by account, and why
+  guessed?: ("inputs" | "steps" | "sections" | "length" | "varies")[]; // parts inferred rather than seen
+};
+
+// For one group: which formula, with which angle, and the one-line reason. Linked to the examples that prove it.
+export type Play = { group: string; formula: string; angle: string; reason: string; examples: string[] };
+
+// Up to 3 active axes, and the groups they form. Every other axis is a stored fact.
+export type SegmentGroup = { label: string; when: Record<string, string>; sources?: string[] };
+export type Segments = { axes: string[]; groups: SegmentGroup[]; from: "kit" | "learned"; why?: string; dropped?: { axis: string; why: string }[] };
+
+// A playbook or template that says one thing while the work sent says another. Never picked automatically.
+export type ConflictSide = { text: string; sources: string[] };
+export type Conflict = { id: string; topic: string; a: ConflictSide; b: ConflictSide; chosen?: "a" | "b"; lesson?: string; at: string };
 
 // One sighting of a candidate lesson: which run, who, which account, when.
 export type EvidenceKind =
@@ -63,6 +106,8 @@ export type Account = {
   updatedAt: string;
   source: Source;
   sample?: boolean;
+  guessed?: string[]; // axis ids whose value is a guess (the rest are known)
+  sources?: string[]; // where the brief and signals came from
 };
 
 export type Member = {
@@ -105,6 +150,7 @@ export type Run = {
   instructions?: string; // the user's own instructions for the task, as typed (spots instructions repeated across runs)
   sent?: SentVersion; // what was actually sent, compared with the draft
   checks?: number; // pre-send checks that found a broken lesson
+  play?: string; // the play get_context gave (its id)
 };
 
 // What changed between the AI's draft and the email that was sent (summaries only; the sent email isn't kept).
@@ -113,7 +159,7 @@ export type SentVersion = { at: string; via: "bcc" | "extension"; subject?: stri
 
 // The review card for a run (review_output). Kept so the vault's run detail shows it too.
 export type Review = {
-  rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[] };
+  rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[]; play?: string };
   taste_points: string[];
   next_prompts: string[];
   lessons: { text: string; suggested_scope: "me" | "team" | "account"; why?: string }[];
@@ -135,6 +181,9 @@ export type Config = {
   shortcutLinks?: { mac?: string; ios?: string }; // iCloud links to the team's Persona file shortcuts (capture page "Install")
   dismissed?: string[]; // suggestions the user said no to (repeated instructions, team-lesson merges, gaps)
   reportSent?: string; // the week (Monday) the last Monday report email went out
+  segments?: Segments; // set by onboarding; until then the kit's starter segments apply
+  conflicts?: Conflict[]; // playbook vs what was sent, from onboarding
+  level?: 0 | 1 | 2 | 3; // what onboarding found: 0 almost nothing · 1 scattered work · 2 playbook or templates · 3 connected systems
   createdAt: string;
 };
 

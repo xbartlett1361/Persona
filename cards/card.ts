@@ -14,7 +14,7 @@ export type ReviewData = {
   vault?: string;
   account?: { name: string; url?: string };
   task_types: string[];
-  rationale?: { account_type: string; matched_past_work?: string; matched?: { name: string; url?: string }; rules_applied: string[] };
+  rationale?: { account_type: string; matched_past_work?: string; matched?: { name: string; url?: string }; rules_applied: string[]; play?: string };
   taste_points: string[];
   next_prompts: string[];
   lessons: Lesson[];
@@ -246,7 +246,8 @@ function whyFold(d: ReviewData): HTMLElement | null {
     h("div", { class: "pills" },
       h("span", { class: "pill" }, r.account_type || "–"),
       r.matched ? h("button", { type: "button", class: "pill link", onclick: () => open(r.matched?.url) }, r.matched.name)
-        : r.matched_past_work ? h("span", { class: "pill soft" }, r.matched_past_work) : null),
+        : r.matched_past_work ? h("span", { class: "pill soft" }, r.matched_past_work) : null,
+      r.play ? h("span", { class: "pill", "data-play": "" }, r.play) : null),
     r.rules_applied.length ? h("ul", { class: "rules" }, ...r.rules_applied.map((x) => h("li", {}, x))) : null,
     d.taste_points.length ? h("div", { class: "sub" }, h("h4", {}, "Your call"), h("ul", {}, ...d.taste_points.map((x) => h("li", {}, x)))) : null,
     d.next_prompts.length ? h("div", { class: "sub" }, h("h4", {}, "Next"),

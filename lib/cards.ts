@@ -12,6 +12,7 @@ import { canSeeAccount } from "./context";
 import { receipt as receiptFor } from "./brain";
 import { checkRun, missesLine, fixPrompt } from "./check";
 import { repeatedInstructions } from "./learn";
+import { playLine } from "./model";
 
 export type { ReviewData, ProfileData, ProfilePart, SaveData };
 
@@ -37,7 +38,7 @@ export const CARD_NOTE =
 export type ReviewInput = {
   run_id: string;
   account?: string;
-  rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[] };
+  rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[]; play?: string };
   taste_points?: string[];
   next_prompts?: string[];
   proposed_lessons?: { text: string; suggested_scope: "me" | "team" | "account"; why?: string }[];
@@ -92,6 +93,7 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
           matched_past_work: input.rationale.matched_past_work,
           matched: run?.matched ? { name: run.matched.name, url: vaultUrl(vault, `?account=${encodeURIComponent(run.matched.slug)}`) } : undefined,
           rules_applied: input.rationale.rules_applied ?? [],
+          play: input.rationale.play?.trim() || runPlay(ws, run),
         }
       : undefined,
     taste_points: input.taste_points ?? [],
@@ -101,6 +103,12 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     lessons_only: lessonsOnly,
     ...(input.file_proposals?.length ? { files: fileProposals(ws, input), places: placesFor(ws, user) } : {}),
   };
+}
+
+// The play get_context gave this run, as "group → angle".
+function runPlay(ws: Workspace, run: Run | undefined): string | undefined {
+  const p = run?.play ? ws.items.find((i) => i.id === run.play && i.play) : undefined;
+  return p ? playLine(p) : undefined;
 }
 
 // "You've explained your PDF format 3 times. Make it a skill?" when this run's instructions repeat earlier ones.
@@ -119,7 +127,7 @@ export function mergeReview(prev: Review | undefined, d: ReviewData, rec?: Revie
     return { ...prev, lessons: [...prev.lessons, ...d.lessons.filter((l) => !have.has(l.text))], updatedAt: at };
   }
   return {
-    rationale: d.rationale ? { account_type: d.rationale.account_type, matched_past_work: d.rationale.matched_past_work, rules_applied: d.rationale.rules_applied } : prev?.rationale,
+    rationale: d.rationale ? { account_type: d.rationale.account_type, matched_past_work: d.rationale.matched_past_work, rules_applied: d.rationale.rules_applied, ...(d.rationale.play ? { play: d.rationale.play } : {}) } : prev?.rationale,
     taste_points: d.taste_points.length ? d.taste_points : prev?.taste_points ?? [],
     next_prompts: d.next_prompts.length ? d.next_prompts : prev?.next_prompts ?? [],
     lessons: [...(prev?.lessons ?? []).filter((l) => !d.lessons.some((x) => x.text === l.text)), ...d.lessons],
@@ -143,6 +151,7 @@ export function reviewText(d: ReviewData): string {
   if (d.rationale && !d.lessons_only) {
     out.push("", "WHY IT LOOKS LIKE THIS", `- Account type: ${d.rationale.account_type}`);
     out.push(`- Matched past work: ${d.rationale.matched?.name ?? d.rationale.matched_past_work ?? "none"}`);
+    if (d.rationale.play) out.push(`- Play: ${d.rationale.play}`);
     if (d.rationale.rules_applied.length) out.push(`- Rules applied: ${d.rationale.rules_applied.join("; ")}`);
     if (d.taste_points.length) out.push("Where your taste matters:", ...d.taste_points.map((t) => `- ${t}`));
     if (d.next_prompts.length) out.push("Try next:", ...d.next_prompts.map((p, i) => `${i + 1}. "${p}"`));

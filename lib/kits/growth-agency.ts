@@ -1,38 +1,55 @@
-// Starter kit: Growth agency / GTM consultant.
+// Starter kit: Growth agency / GTM consultant. Accounts are called "Client".
 // Generic defaults. Everything here is editable, and the user's own material
 // (learned from their work) replaces it section by section.
 import type { Kit } from "./types";
+import { UNIVERSAL_AXES } from "./universal";
 
 const kit: Kit = {
   id: "growth-agency",
   name: "Growth agency / GTM consultant",
   description: "For agencies and consultants who diagnose a company's growth problem, then pitch plans, outbound and ads.",
-  axes: [
-    { id: "who_pays", name: "Who pays", hint: "consumer / SMB / mid-market / enterprise / government" },
-    { id: "deal_size", name: "Deal size", hint: "under $50 / $50–5K / $5–50K / $50K+" },
-    { id: "demand", name: "Demand", hint: "searching (capture) / not searching (create)" },
-    { id: "shows_3s", name: "Shows in 3 seconds", hint: "visual / needs a demo / invisible" },
-    { id: "trust", name: "Trust needed", hint: "impulse / considered / high-stakes" },
-    { id: "time_to_value", name: "Time to value", hint: "minutes / days / months" },
+  label: "Client",
+  axes: UNIVERSAL_AXES,
+  active: ["demand", "trust"],
+  groups: [
+    { label: "high-trust buyers", when: { trust: "high-stakes" } },
+    { label: "not searching", when: { demand: "not searching" } },
+    { label: "already searching", when: { demand: "searching" } },
   ],
+  plays: [
+    { group: "high-trust buyers", formula: "email", angle: "borrowed-trust intro", reason: "High-stakes buyers don't act on a stranger's claim, so the first touch borrows trust from a peer, partner or referral." },
+    { group: "not searching", formula: "proposal", angle: "work done up front", reason: "Nobody is looking for a fix, so proof has to be created per account: run the product on their data and lead with the result." },
+    { group: "already searching", formula: "proposal", angle: "fastest credible start", reason: "They're already comparing options, so win on speed and proof: a dated start and one result from a similar account." },
+  ],
+  detect: /\b(proposals?|sows?|statements? of work|pitch(es| decks?)?|growth plans?|audits?)\b/i,
   items: [
     {
-      type: "profile_section", title: "hard rules", always: true,
-      body: [
-        "- Diagnose before you write: state the account's diagnosis (its signals and group) in one line, then draft.",
-        "- Reuse reasoning, never sentences. Past work for other clients is a pattern to learn from, not text to copy.",
-        "- Facts are locked. Never invent a claim, number or result. Write [ADD: …] for anything missing and [CHECK: …] for anything that conflicts.",
-        "- Never name one client in another client's work.",
-        "- Mark the lines only a person can write as [[YOU: what goes here]].",
-      ].join("\n"),
+      type: "profile_section", title: "hard rules", always: true, area: "hard_rules", body: "",
+      rules: [
+        { text: "Diagnose before you write: state the account's diagnosis (its signals and group) in one line, then draft.", reason: "The diagnosis picks the play; skipping it gives a generic draft." },
+        { text: "Reuse reasoning, never sentences. Past work for other clients is a pattern to learn from, not text to copy.", reason: "A client's work stays theirs." },
+        { text: "Facts are locked. Never invent a claim, number or result. Write [ADD: …] for anything missing and [CHECK: …] for anything that conflicts.", reason: "One invented fact costs the deal." },
+        { text: "Never name one client in another client's work.", reason: "Confidentiality." },
+        { text: "Mark the lines only a person can write as [[YOU: what goes here]].", reason: "Those lines are where taste shows." },
+      ],
     },
     {
-      type: "profile_section", title: "voice rules", always: true,
-      body: "Write like a sharp operator talking to a founder: plain verbs, first person, concrete numbers, one opinion owned plainly and one honest statement of how sure you are. Style rules are defaults with reasons, not bans: a human, slightly imperfect sentence beats a polished one that reads as AI. Avoid stock openers and closers, reader-steering phrases (\"here's the thing\") and rhythm-only lists of three.",
+      type: "profile_section", title: "voice rules", always: true, area: "voice", body: "",
+      rules: [
+        { text: "Write like a sharp operator talking to a founder: plain verbs, first person, concrete numbers.", reason: "Founders skim; specifics earn the next line.", bends: "Formal documents for legal or procurement." },
+        { text: "Own one opinion plainly, and say honestly how sure you are.", reason: "A clear call is more useful than hedging." },
+        { text: "A human, slightly imperfect sentence beats a polished one that reads as AI.", reason: "Polish reads as a template.", bends: "Contracts and specs, where precision wins." },
+        { text: "Avoid stock openers and closers, reader-steering phrases (\"here's the thing\") and rhythm-only lists of three.", reason: "They signal a template.", bends: "When the client's own brand voice uses them." },
+      ],
     },
     {
-      type: "profile_section", title: "design", always: true,
-      body: "Documents pass the 10-second test: every page has a big plain header, a one-line subtitle, a highlighted takeaway box and visuals (cards, columns, mockups) instead of paragraphs. One accent color per client. Show the finished copy or ad itself rather than describing it. Variables are color-coded: what an agent fills, the client's data, and the lines a person writes.",
+      type: "profile_section", title: "design", always: true, area: "design", body: "",
+      rules: [
+        { text: "Documents pass the 10-second test: every page has a big plain header, a one-line subtitle and a highlighted takeaway box.", reason: "Buyers skim before they read.", bends: "Appendices and contracts." },
+        { text: "Visuals (cards, columns, mockups) instead of paragraphs. Show the finished copy or ad itself rather than describing it.", reason: "Showing beats describing." },
+        { text: "One accent color per client.", reason: "It feels made for them." },
+        { text: "Variables are color-coded: what an agent fills, the client's data, and the lines a person writes.", reason: "Reviewers see at a glance what still needs a person." },
+      ],
     },
     {
       type: "system", title: "gtm diagnostic", tasks: ["proposal", "ad_plan", "research", "one_pager", "deck", "call_script"],
@@ -91,7 +108,7 @@ const kit: Kit = {
     title: "Sample: outbound plan for a B2B workflow tool (fictional)",
     tasks: ["proposal"],
     signals: { who_pays: "SMB", deal_size: "$5–50K", demand: "not searching", shows_3s: "invisible", trust: "considered", time_to_value: "days" },
-    group: "SMB · not searching",
+    group: "not searching",
     body: "(Fictional sample. Client content is never shown to other accounts; only the pattern notes travel.)",
     patternNotes:
       "Structure: diagnosis page first (business in one line → binding constraint = demand creation), then two plays, then a dated 14-day sprint and numbered approvals. Angle: because the product is invisible and buyers aren't searching, the lead play ran the product on each prospect's own data and sent the result as the first touch; ads were ruled out on reach and proof. Human slots: the personal opening line and the founder's own story.",

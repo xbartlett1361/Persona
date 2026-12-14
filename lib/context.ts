@@ -12,6 +12,7 @@ import { resolveAccount, newId, now } from "./util";
 import { classifyTask, routeItem, TASK_TYPES } from "./routing";
 import { axesOf, closestAccount, similarity } from "./accounts";
 import { pickFiles, fileRunItems, filesMarkdown } from "./files-context";
+import { playFor, playLine, playMarkdown } from "./model";
 
 export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string };
 export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run };
@@ -98,6 +99,8 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const sig = account ? axes.filter((a) => account.signals?.[a.id]).map((a) => `${a.name}: ${account.signals[a.id]}`) : [];
   const diagnosis = account ? `${sig.join(" · ") || "no signals yet"}${account.group ? ` · Group: ${account.group}` : ""}` : "no account";
   const match = account ? closestAccount(ws, account) : undefined;
+  // The play for this account's group: which formula, which angle, and why.
+  const play = account ? playFor(ws, account) : undefined;
 
   const fileSet = pickFiles(ws, user, account?.slug, taskTypes, task);
   const used: RunItem[] = [
@@ -108,6 +111,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
       why: i.scope === "team" ? "team lesson" : i.scope === "me" ? "your lesson" : "lesson for this account",
     })),
     ...(account ? [{ id: account.slug, type: "brief" as const, title: `${account.name} brief`, why: "the account" }] : []),
+    ...(play ? [{ id: play.play.id, type: "play" as const, title: playLine(play.play), why: `the play for "${play.group}"` }] : []),
     ...own.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "approved work for this account" })),
     ...general.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "approved general example" })),
     ...patterns.map((p) => ({
@@ -119,7 +123,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
 
   const run: Run = {
     id: newId("r-"), user, task, taskType: taskTypes[0] ?? "unclear", account: account?.slug, group: account?.group,
-    diagnosis, used, createdAt: now(),
+    diagnosis, used, createdAt: now(), play: play?.play.id,
     matched: match ? { slug: match.account.slug, name: match.account.name, score: match.score } : undefined,
   };
 
@@ -132,6 +136,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   if (teamLessons) loaded.push(`${teamLessons} team lesson${teamLessons > 1 ? "s" : ""}`);
   if (myLessons) loaded.push(`${myLessons} personal lesson${myLessons > 1 ? "s" : ""}`);
   if (account) loaded.push(`${account.name} brief`);
+  if (play) loaded.push(`the play for "${play.group}"`);
   if (own.length + general.length) loaded.push(`${own.length + general.length} example${own.length + general.length > 1 ? "s" : ""}`);
   if (patterns.length) loaded.push(`${patterns.length} pattern note${patterns.length > 1 ? "s" : ""} from similar accounts`);
   if (fileSet.picks.length) loaded.push(`${fileSet.picks.length} saved file${fileSet.picks.length > 1 ? "s" : ""}`);
@@ -148,9 +153,10 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     "1. Diagnose first: state the account's diagnosis in one line (its signals and group) before drafting.",
     "2. Reuse reasoning, never sentences: pattern notes from other clients show structure and angle only. Never copy their wording and never name them.",
     "3. Lessons are hard rules; they override the skills and your defaults. Lessons marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one.",
-    "4. Mark the lines only a person can write (a personal opener, their own story, a relationship detail) as [[YOU: what goes here]].",
-    "5. After the draft you MUST call review_output with this run ID: the rationale (see the bottom; list in rules_applied every lesson you followed, in its own words), the draft itself, where the user's taste matters, 2-3 next prompts, lessons worth saving and up to 2 automation ideas. Lessons and suggestions go in that card, never as questions in chat. Don't recite this context or paste the rationale in chat.",
-    `6. If you create the email in Gmail yourself (a Gmail tool, HTML body), end the HTML with <!-- persona:${run.id} --> so Persona can learn from what the user changes before sending. Never put that tag in text the user copies.`,
+    "4. If a play is given below, use its formula and its angle, and say so in the rationale.",
+    "5. Mark the lines only a person can write (a personal opener, their own story, a relationship detail) as [[YOU: what goes here]].",
+    "6. After the draft you MUST call review_output with this run ID: the rationale (see the bottom; list in rules_applied every lesson you followed, in its own words), the draft itself, where the user's taste matters, 2-3 next prompts, lessons worth saving and up to 2 automation ideas. Lessons and suggestions go in that card, never as questions in chat. Don't recite this context or paste the rationale in chat.",
+    `7. If you create the email in Gmail yourself (a Gmail tool, HTML body), end the HTML with <!-- persona:${run.id} --> so Persona can learn from what the user changes before sending. Never put that tag in text the user copies.`,
   );
 
   if (profile.length) {
@@ -182,6 +188,8 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     );
   }
 
+  if (play) out.push("", ...playMarkdown(ws, play.play, play.group, play.how));
+
   if (own.length || general.length) {
     out.push("", "## Approved examples (match their quality and structure, don't copy them)");
     for (const e of [...own, ...general]) out.push(`### ${e.title}`, e.body);
@@ -202,6 +210,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     "## Persona rationale (send this as review_output's rationale, filled in)",
     `- Account type: ${account ? diagnosis : "no account"}`,
     `- Matched past work: ${patterns.length ? patterns.map((p) => `a past account${p.group ? ` in "${p.group}"` : ""}`).join("; ") : match ? `closest is a past account${match.account.group ? ` in "${match.account.group}"` : ""} (no pattern notes yet)` : "none"}`,
+    ...(play ? [`- Play: ${playLine(play.play)}`] : []),
     `- Rules applied: <list the lessons and playbook rules you actually used, each lesson as worded above>`,
   );
 
