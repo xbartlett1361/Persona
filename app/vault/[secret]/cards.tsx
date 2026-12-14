@@ -8,6 +8,7 @@ import { DEFAULT_KIT } from "@/lib/kits";
 import { displayName as who } from "@/lib/names-shared";
 import { lessonStats, lessonFlags, canPromote } from "@/lib/judging";
 import { last30 } from "@/lib/stats";
+import { metric } from "@/lib/brain";
 
 export type Send = (body: object) => Promise<Record<string, unknown> | null>;
 export type Proposal = { axes: string[]; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
@@ -136,6 +137,7 @@ export function fingerprints(ws: Workspace): Map<string, string> {
   for (const f of ws.files ?? []) m.set(`file:${f.id}`, JSON.stringify([f.status, f.destination, f.version, f.note, f.role, f.best_candidate, f.summary, !!f.auto]));
   for (const p of ws.members) m.set(`member:${p.id}`, JSON.stringify([p.name, p.role, p.status, p.accounts, p.allAccounts]));
   for (const s of last30(ws)) m.set(`stat:${s.id}`, JSON.stringify([s.value, s.sub]));
+  m.set("stat:corrections", JSON.stringify(metric(ws).value));
   return m;
 }
 

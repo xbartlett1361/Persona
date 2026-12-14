@@ -73,3 +73,4 @@ select { font: inherit; min-height: 32px; border-radius: 999px; padding: 0 10px;
 .save-row select { flex: 1; min-width: 0; max-width: none; }
 .save-row button { flex: none; padding: 6px 18px; }
 .results p { margin: 6px 0 0; }
+.receipt { margin: 0 0 8px; font-weight: 700; }

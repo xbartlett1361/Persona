@@ -18,6 +18,7 @@ import {
   effectiveAxes, fingerprints, ago, accountName, type Send, type Proposal,
 } from "./cards";
 import { RunDetail } from "./RunDetail";
+import { MetricTile, MetricDrawer } from "./Metric";
 import { last30, delta } from "@/lib/stats";
 import { Grid, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
 import { PromptsPanel } from "./Prompts";
@@ -200,7 +201,7 @@ export default function VaultView({ secret }: { secret: string }) {
 
       {storage !== "redis" && <div className="warn">No database connected. Saves are only in memory. Add Upstash Redis in Vercel → Storage, then redeploy.</div>}
       {help === "open" && <HowItWorks ws={ws} viewer={viewer} close={() => setHelp("closed")} />}
-      <Last30 ws={ws} isFlash={isFlash} />
+      <Last30 ws={ws} isFlash={isFlash} openKey={setOpen} />
 
       <div className="board">
         <YouArea {...p} viewer={viewer} secret={safe} toast={toast} />
@@ -222,10 +223,11 @@ type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean; o
 
 // ---------- last 30 days ----------
 
-function Last30({ ws, isFlash }: { ws: Workspace; isFlash: (k: string) => boolean }) {
+function Last30({ ws, isFlash, openKey }: { ws: Workspace; isFlash: (k: string) => boolean; openKey: (k: string) => void }) {
   const stats = last30(ws);
   return (
     <section className="last30" aria-label="Last 30 days">
+      <MetricTile ws={ws} open={() => openKey("metric")} flash={isFlash("stat:corrections")} />
       <h2>Last 30 days</h2>
       <ul>
         {stats.map((s) => (
@@ -478,6 +480,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
     const f = ws.files?.find((x) => x.id === id);
     return f ? <FileDrawer key={k} env={fenv} f={f} close={close} /> : <Gone close={close} />;
   }
+  if (k === "metric") return <MetricDrawer ws={ws} close={close} openKey={openKey} />;
   if (k === "grouping") return <Drawer title="Grouping settings" onClose={close}><GroupingSettings ws={ws} send={send} /></Drawer>;
 
   if (kind === "item") {

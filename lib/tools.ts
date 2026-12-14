@@ -11,6 +11,7 @@ import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope, Outcome, Account, Note } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
+import { receipt, regenerationOf } from "./brain";
 import { createSkill } from "./skills";
 import { moveFile, fileBytes, fileText, saveFile } from "./files";
 import { parseDestination, placeLabel, destinationLabel, MAX_DIRECT_BYTES, canHandle } from "./files-shared";
@@ -126,10 +127,12 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         client: z.string().optional().describe("The client or prospect this task is for, if any."),
         task_type: z.enum(Object.keys(TASK_TYPES) as [string, ...string[]]).optional()
           .describe("Optional. Persona detects the task type from the task text; pass this only to override it."),
+        user_instructions: z.string().optional()
+          .describe("The user's own instructions for this task, word for word, when they typed more than a one-line request (format, structure, must-haves). Persona spots instructions repeated across tasks and offers to make them a skill."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    async ({ task, client, task_type }) =>
+    async ({ task, client, task_type, user_instructions }) =>
       safely("get_context", "load your context", async () => {
         let ws = await loadWorkspace();
         // Every run links to an account: the client given, one named in the task,
@@ -146,7 +149,11 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           }
         }
         const r = buildContext(ws, { user, task, account: link?.name, taskType: task_type, vault: opts.vault });
-        await putRun(r.run);
+        // The same task asked again soon after = a regeneration: it counts as a correction on the first run.
+        const root = regenerationOf(ws, r.run);
+        if (root) await putRun({ ...root, regenerations: (root.regenerations ?? 0) + 1 });
+        const instr = user_instructions?.trim().slice(0, 4000);
+        await putRun({ ...r.run, ...(root ? { regenOf: root.id } : {}), ...(instr ? { instructions: instr } : {}) });
         const md = r.markdown + notesBlock(ws.notes ?? [], user);
         if (!created) return md;
         const axes = axesOf(ws);
@@ -486,6 +493,8 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           what_it_saves: z.string().describe("What it takes off their plate, in plain words (time or steps)."),
           setup_questions: z.array(z.string()).describe("1-3 questions to make it fit how they work."),
         })).max(3).optional().describe("Up to 2 parts of this kind of work that aren't taste and could be automated as a skill (up to 3 for the persona-find-my-30 prompt)."),
+        draft: z.string().optional().describe("The full text of the draft you just showed the user, exactly as shown. Persona compares it with what is finally sent to learn from the user's edits."),
+        fixed: z.boolean().optional().describe("true only when this card follows a Fix the user tapped on the previous card (a revision Persona asked for, not a redraft the user asked for)."),
         file_proposals: z.array(z.object({
           file_id: z.string().describe("The id from list_notes or get_context."),
           destination: z.string().describe('Where it belongs: "me", "playbook", "best", "design", or an account\'s name.'),
@@ -503,7 +512,20 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const data = reviewData(ws, run, input, opts.vault, user);
         // Keep it on the run so the vault's run detail shows the same sections.
         const me = ws.members.find((m) => m.id === user);
-        if (run && !me?.readOnly) await putRun({ ...run, review: mergeReview(run.review, data) });
+        if (run && !me?.readOnly) {
+          const full = !data.lessons_only;
+          const rec = full ? receipt(ws, run, input.rationale?.rules_applied) : undefined;
+          // A second full card for the same run is a redraft (unless it's the revision a Fix asked for).
+          const redraft = full && (run.drafts ?? 0) >= 1 && !input.fixed;
+          const updated = {
+            ...run, review: mergeReview(run.review, data, rec),
+            drafts: (run.drafts ?? 0) + (full ? 1 : 0),
+            output: input.draft?.trim() ? input.draft.trim().slice(0, 40_000) : run.output,
+          };
+          const root = run.regenOf ? ws.runs.find((r) => r.id === run.regenOf) : undefined;
+          if (redraft && root) await putRun({ ...root, regenerations: (root.regenerations ?? 0) + 1 });
+          await putRun(redraft && !root ? { ...updated, regenerations: (run.regenerations ?? 0) + 1 } : updated);
+        }
         const missing = run ? "" : `\n(Note: no run "${input.run_id}" in Persona. Call get_context first next time so the card links to the run.)`;
         return { text: reviewText(data) + missing, data };
       }),

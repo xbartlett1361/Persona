@@ -9,6 +9,7 @@ import { TASK_TYPES } from "./routing";
 import type { ReviewData, ProfileData, ProfilePart, FileProposal, SaveData } from "../cards/card";
 import { FIXED, parseDestination, destinationLabel } from "./files-shared";
 import { canSeeAccount } from "./context";
+import { receipt as receiptFor } from "./brain";
 
 export type { ReviewData, ProfileData, ProfilePart, SaveData };
 
@@ -39,6 +40,8 @@ export type ReviewInput = {
   next_prompts?: string[];
   proposed_lessons?: { text: string; suggested_scope: "me" | "team" | "account"; why?: string }[];
   automation_ideas?: { title: string; what_it_saves: string; setup_questions: string[] }[];
+  draft?: string;
+  fixed?: boolean;
   file_proposals?: { file_id: string; destination: string; summary?: string; why?: string }[];
 };
 
@@ -69,9 +72,11 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
   const name = acct?.name ?? input.account?.trim();
   const lessonsOnly = !input.rationale && !input.automation_ideas?.length && !input.taste_points?.length && !input.next_prompts?.length;
   const taskTypes = run?.taskType && TASK_TYPES[run.taskType] ? [run.taskType] : [];
+  const rec = lessonsOnly ? undefined : receiptFor(ws, run, input.rationale?.rules_applied);
   return {
     kind: "review",
     run_id: input.run_id,
+    ...(rec?.text ? { receipt: rec.text } : {}),
     vault,
     account: name ? { name, url: acct ? vaultUrl(vault, `?account=${encodeURIComponent(acct.slug)}`) : undefined } : undefined,
     task_types: taskTypes,
@@ -93,7 +98,7 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
 }
 
 // What's kept on the run, so the vault's run detail shows the same three sections.
-export function mergeReview(prev: Review | undefined, d: ReviewData): Review {
+export function mergeReview(prev: Review | undefined, d: ReviewData, rec?: Review["receipt"]): Review {
   const at = new Date().toISOString();
   if (d.lessons_only && prev) {
     const have = new Set(prev.lessons.map((l) => l.text));
@@ -105,6 +110,8 @@ export function mergeReview(prev: Review | undefined, d: ReviewData): Review {
     next_prompts: d.next_prompts.length ? d.next_prompts : prev?.next_prompts ?? [],
     lessons: [...(prev?.lessons ?? []).filter((l) => !d.lessons.some((x) => x.text === l.text)), ...d.lessons],
     automations: d.automations.length ? d.automations : prev?.automations ?? [],
+    receipt: rec ?? prev?.receipt,
+    misses: d.misses ?? prev?.misses,
     updatedAt: at,
   };
 }
@@ -112,7 +119,11 @@ export function mergeReview(prev: Review | undefined, d: ReviewData): Review {
 const LETTERS = "ABCDEFGH";
 
 export function reviewText(d: ReviewData): string {
-  const out: string[] = [`Persona card${d.account ? ` · ${d.account.name}` : ""} (run ${d.run_id})`, "", CARD_NOTE, "", "--- plain-text version ---"];
+  const out: string[] = [
+    ...(d.receipt ? [d.receipt] : []),
+    `Persona card${d.account ? ` · ${d.account.name}` : ""} (run ${d.run_id})`, "", CARD_NOTE, "", "--- plain-text version ---",
+    ...(d.receipt ? ["", d.receipt] : []),
+  ];
   if (d.rationale && !d.lessons_only) {
     out.push("", "WHY IT LOOKS LIKE THIS", `- Account type: ${d.rationale.account_type}`);
     out.push(`- Matched past work: ${d.rationale.matched?.name ?? d.rationale.matched_past_work ?? "none"}`);

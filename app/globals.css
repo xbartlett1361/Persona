@@ -172,6 +172,21 @@ div.tile { padding: 0; cursor: default; }
 .stat-value { font-size: 22px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .stat-sub { font-size: 11.5px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat.flash { animation: flash 4s ease-out; }
+.metric { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; background: var(--ink); color: var(--paper); border: 0; border-radius: 12px; padding: 6px 16px; cursor: pointer; font: inherit; text-align: left; min-width: 150px; }
+.metric .metric-value { font-size: 30px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.metric .metric-label { font-size: 12px; font-weight: 700; opacity: .8; }
+.metric-trend { font-size: 13px; font-weight: 800; }
+.metric-trend.down { color: #4ade80; }
+.metric-trend.up { color: #f97316; }
+.metric.flash { animation: flash 4s ease-out; }
+.metric-head { display: flex; align-items: baseline; gap: 12px; }
+.metric-head .metric-value { font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.metric-week summary, .metric-people li, .metric-runs li { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.metric-week summary { cursor: pointer; font-weight: 700; list-style: none; }
+.metric-people, .metric-runs { list-style: none; margin: 0; padding: 0; }
+.metric-runs li { padding-left: 12px; }
+.nums { display: inline-flex; gap: 10px; align-items: baseline; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nums span { color: var(--soft); font-size: 14px; }
 @media (max-width: 1099px) {
   .last30 { flex-direction: column; padding: 10px; }
   .last30 h2 { width: auto; align-self: flex-start; }
@@ -528,3 +543,4 @@ mark.you { background: #dce6ff; color: var(--ink); border-radius: 6px; padding: 
   .file-card { flex-basis: 116px; }
   .thumb { width: 116px; height: 150px; }
 }
+.receipt { font-weight: 700; margin: 0 0 8px; }

@@ -132,7 +132,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 1. Before any writing, research or planning task, call Persona's get_context FIRST, every time, including in new chats. Pass the client's name whenever the task is for a client. Don't ask me for background Persona can give you.
 2. Diagnose first: state the account's diagnosis in one line before drafting. If get_context or diagnose_account says signals or the brief are missing, research the client on the web and save them with save_client_brief, then continue.
 3. Reuse reasoning from other clients, never their sentences, and never name another client. Write [[YOU: …]] where only I can write the line.
-4. After every draft, call Persona's review_output with the run ID (rationale, where my taste matters, next prompts, proposed lessons, up to 2 automation ideas). Lessons and suggestions go in that card, never as questions in chat. Don't repeat the card in chat. If I say "Show the Persona card", show its plain-text version.
+4. After every draft, call Persona's review_output with the run ID (rationale with every lesson you followed in rules_applied, the draft itself, where my taste matters, next prompts, proposed lessons, up to 2 automation ideas). Lessons and suggestions go in that card, never as questions in chat. Don't repeat the card in chat. If I say "Show the Persona card", show its plain-text version.
 5. When I correct your output or state a preference, call review_output again with the same run ID and only the new lessons.
 6. When I tell you how something went (replied, meeting, won, lost, no response), call record_outcome with the run ID from get_context.
 7. When I approve a final draft, offer to save it with save_example, including pattern notes (the reusable reasoning, no client names) and why it worked.
@@ -146,7 +146,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 
 | Tool | What it does |
 |---|---|
-| `get_context` | Call first. Loads your voice, the playbook for this task type, lessons, the client brief, and pattern notes from similar past accounts. Records a run and returns its ID. Read-only for your data. |
+| `get_context` | Call first. Loads your voice, the playbook for this task type, lessons, the client brief, and pattern notes from similar past accounts. Records a run and returns its ID. The same task asked again within 12 hours counts as a redraft of the first run. Read-only for your data. |
 | `diagnose_account` | An account's signals on the grouping axes, its group, the closest past account, and what's missing. |
 | `save_lesson` | Saves a correction as a rule for you or the team (optionally one client). A lesson for a new kind of account starts as a trial until it wins. |
 | `save_profile` | Saves a section of how you or the team write and work. |
@@ -154,7 +154,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
 | `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
 | `save_onboarding` | Free onboarding: after Claude reads your files in chat and you confirm the five parts, it saves your voice, templates and research to your profile, past clients and pipeline as accounts, and corrections as personal lessons. |
-| `review_output` | **Card.** Required after every draft: why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Also returns the full plain text. |
+| `review_output` | **Card.** Required after every draft. Starts with the receipt line ("Applied 4 team lessons · avoided 2 past corrections", hidden when nothing applied), then why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Keeps the draft on the run so Persona can compare it with what's sent. Also returns the full plain text. |
 | `show_learned_profile` | **Card.** What Persona learned: a formula per deliverable, voice, research method, client groups with their signals, open pipeline. Each part has a Correct field. |
 | `create_skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
 | `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
@@ -340,6 +340,15 @@ multipart/form-data: file, note?, destination? ("Sparcle", "playbook", "best", "
 `?reply=text` returns one line (for Shortcuts). JSON `{"url": "https://…", "note"?, "destination"?}` makes Persona fetch a public file itself (GitHub file pages become the raw file; public Google Docs become a PDF plus text; up to 25 MB; public addresses only, checked on every redirect). JSON `{"filename", "content"}` saves a text file; JSON `{"id", "note"}` adds a note to a file this key just saved. `GET` always answers 403: a capture key can add files, never read them.
 
 **Slack:** `/api/YOUR_SECRET/slack` exists as a placeholder (it answers Slack's URL check and nothing else). The Slack app isn't built yet.
+
+## 8. The one number: corrections per draft
+
+Persona's promise is that your team never makes the same correction twice. The vault's strip leads with **corrections per draft** for the latest week, with the change since week 1 (↓ is good). Tap it for the weeks, the people and the runs behind it.
+
+- **A draft** = a run the AI wrote something for (it showed the review card, or Persona has the sent version). A redraft of the same task is part of the first run, not a new draft.
+- **Corrections on a draft** = lessons proposed from it (each counted once) + edits found between the draft and what was sent + redrafts the user asked for (a second full card, or the same task asked again). A revision made because the user tapped **Fix** on Persona's card isn't counted.
+- **Weekly average** = corrections ÷ drafts for drafts created that week (weeks start Monday, UTC). The trend compares the latest week with the first week that had drafts.
+- **The receipt line** counts the lessons that were in the run's context and that the AI says it followed (`rules_applied`). "Past corrections" are the ones that began as a correction on a run for a similar account (same account or group) or the same task type.
 
 ---
 

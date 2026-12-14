@@ -8,6 +8,7 @@ import { Highlighted } from "./Card";
 import { displayName as who } from "@/lib/names-shared";
 import { OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
 import { accountName, ago, type Send } from "./cards";
+import { correctionsFor, isDraft } from "@/lib/brain";
 
 const OUTCOMES: Outcome[] = ["replied", "meeting", "won", "lost", "no_response"];
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -24,12 +25,15 @@ export function RunDetail({ ws, r, send, flash, openKey, toast }: {
 
   return (
     <article className={`card run ${flash ? "flash" : ""}`}>
+      {rv?.receipt?.text && <p className="receipt" data-receipt="">{rv.receipt.text}</p>}
       <div className="card-head"><span className="card-title">{r.task}</span></div>
       <div className="badges">
         <span className="badge type">{r.taskType.replace(/_/g, " ")}</span>
         {acct && <span className="badge client">{acct}</span>}
         {r.group && <span className="badge type">{r.group}</span>}
         {r.outcome && <span className={`badge ${POSITIVE.includes(r.outcome) ? "team" : "me"}`}>{OUTCOME_LABEL[r.outcome]}</span>}
+        {isDraft(r) && <CorrectionsBadge ws={ws} r={r} />}
+        {r.regenOf && <button className="badge type link" onClick={() => openKey(`run:${r.regenOf}`)}>redraft</button>}
       </div>
 
       <div className="outcomes" role="group" aria-label="How did it go?">
@@ -212,4 +216,10 @@ function RationaleLine({ label, text, r, send, userName }: { label: string; text
       )}
     </li>
   );
+}
+
+function CorrectionsBadge({ ws, r }: { ws: Workspace; r: Run }) {
+  const c = correctionsFor(ws, r);
+  const parts = [c.lessons && `${c.lessons} lesson${c.lessons === 1 ? "" : "s"}`, c.edits && `${c.edits} edit${c.edits === 1 ? "" : "s"}`, c.regenerations && `${c.regenerations} redraft${c.regenerations === 1 ? "" : "s"}`].filter(Boolean);
+  return <span className="badge type" data-corrections={c.total} title={parts.join(" · ") || "no corrections"}>{c.total} correction{c.total === 1 ? "" : "s"}</span>;
 }

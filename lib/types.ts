@@ -9,7 +9,7 @@ export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "p
 // "me" = only the owner · "team" = everyone · "account:<slug>" = everyone who can see that account
 export type Scope = "me" | "team" | `account:${string}`;
 
-export type Source = "chat" | "card" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration" | "slack" | "import";
+export type Source = "chat" | "card" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration" | "slack" | "import" | "learned";
 
 // pending = waiting in the lesson inbox · trial = new rule still being proven
 export type Status = "active" | "trial" | "retired" | "pending";
@@ -37,7 +37,20 @@ export type Item = {
   group?: string;
   runId?: string;
   flagKeptAt?: string; // lessons: the user chose "Keep" on an outcome flag
+  evidence?: Evidence[]; // lessons Persona caught by itself: where and when it was seen
+  conflict?: { with: string; at: string }; // a candidate that contradicts an active lesson (the user picks which wins)
+  retireAsked?: string; // Persona suggested retiring this lesson (losing, or unused for 90 days); the user confirms
 };
+
+// One sighting of a candidate lesson: which run, who, which account, when.
+export type EvidenceKind =
+  | "proposed" // proposed on a run's card
+  | "sent" // a change between the AI draft and what was actually sent
+  | "feedback" // client feedback forwarded in
+  | "fix" // the same fix made by another person
+  | "regen" // regenerations or an abandoned draft
+  | "email"; // emailed in as a lesson
+export type Evidence = { kind: EvidenceKind; run?: string; user: string; account?: string; at: string; detail?: string };
 
 export type Account = {
   slug: string; // "acme" (see clientSlug)
@@ -86,7 +99,17 @@ export type Run = {
   outcomeAt?: string;
   output?: string; // the draft, when Persona wrote it (onboarding)
   review?: Review; // what review_output showed: why, lessons, "your 30%"
+  drafts?: number; // full review cards shown for this run (1 = one draft)
+  regenerations?: number; // redrafts the user asked for (a second full card, or the same task asked again)
+  regenOf?: string; // this run re-asked an earlier run's task: its corrections count there
+  instructions?: string; // the user's own instructions for the task, as typed (spots instructions repeated across runs)
+  sent?: SentVersion; // what was actually sent, compared with the draft
+  checks?: number; // pre-send checks that found a broken lesson
 };
+
+// What changed between the AI's draft and the email that was sent (summaries only; the sent email isn't kept).
+export type SentChange = { kind: "moved" | "cut" | "added" | "rewrote" | "shorter" | "longer"; summary: string; before?: string; after?: string };
+export type SentVersion = { at: string; via: "bcc" | "extension"; subject?: string; changes: SentChange[] };
 
 // The review card for a run (review_output). Kept so the vault's run detail shows it too.
 export type Review = {
@@ -94,6 +117,8 @@ export type Review = {
   taste_points: string[];
   next_prompts: string[];
   lessons: { text: string; suggested_scope: "me" | "team" | "account"; why?: string }[];
+  receipt?: { applied: string[]; avoided: string[]; text?: string };
+  misses?: { id: string; title: string; why: string }[]; // lessons the draft breaks (pre-send check)
   automations: { title: string; what_it_saves: string; setup_questions: string[] }[];
   updatedAt: string;
 };
@@ -107,7 +132,8 @@ export type Config = {
   axes: Axis[];
   dismissedGroupings?: string[]; // grouping suggestions the user rejected
   aiFiling?: boolean; // classify files with the Anthropic API on save (off by default; costs API credits)
-  shortcutLinks?: { mac?: string; ios?: string }; // iCloud links to the team's Persona file shortcuts (capture page "Install")
+  shortcutLinks?: { mac?: string; ios?: string };
+  dismissed?: string[]; // suggestions the user said no to (repeated instructions, team-lesson merges, gaps) // iCloud links to the team's Persona file shortcuts (capture page "Install")
   createdAt: string;
 };
 

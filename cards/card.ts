@@ -20,6 +20,8 @@ export type ReviewData = {
   lessons: Lesson[];
   automations: Idea[];
   lessons_only: boolean;
+  receipt?: string; // "Applied 4 team lessons · avoided 2 past corrections." (absent when nothing applied)
+  misses?: { id: string; title: string; why: string }[]; // lessons this draft breaks (pre-send check)
   files?: FileProposal[]; // holding-space files the AI proposes to file (Process my notes)
   places?: { id: string; label: string }[]; // where a file can go
 };
@@ -240,6 +242,7 @@ function review(d: ReviewData) {
   if (d.automations.length && !d.lessons_only) parts.push(section("Your 30%", h("div", { class: "why" }, "Work Persona could take off your plate. Build one and it becomes a skill."), ...d.automations.map((a, i) => ideaRow(d, a, i + 1))));
   if (!parts.length) parts.push(h("p", { class: "why" }, "Nothing to review this time."));
   root.replaceChildren(
+    ...(d.receipt ? [h("p", { class: "receipt", "data-receipt": "" }, d.receipt)] : []),
     h("header", {}, h("b", {}, "Persona"), d.account ? h("span", { class: "muted" }, ` · ${d.account.name}`) : null, h("span", { class: "spacer" }), vaultLink(d.vault)),
     ...parts,
   );
