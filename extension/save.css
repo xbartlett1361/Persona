@@ -1,14 +1,15 @@
 body.sheet { width: auto; max-width: 440px; margin: 0 auto; padding: 14px 16px; }
 .file-row { display: flex; gap: 10px; align-items: center; padding: 10px; background: var(--cloud); border-radius: 12px; }
 .file-row img { width: 64px; height: 64px; object-fit: cover; object-position: top; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
-.ext { min-width: 44px; height: 52px; border-radius: 8px; background: #fff; border: 1px solid var(--line); display: grid; place-items: center; font-weight: 800; font-size: 11px; text-transform: uppercase; }
+.ext { min-width: 44px; height: 52px; border-radius: 8px; background: #fff; border: 1px solid var(--line); display: grid; place-items: center; font-weight: 800; font-size: 17px; text-transform: uppercase; }
 .ext:empty { display: none; }
 .file-meta { display: flex; flex-direction: column; min-width: 0; }
 .file-meta b { word-break: break-word; }
 .label { font-weight: 700; margin: 10px 0 6px; }
-.places { display: flex; flex-wrap: wrap; gap: 6px; }
+.places { display: flex; flex-wrap: wrap; gap: 8px; }
+.places .chip { padding: 0 16px; }
 .places .chip[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 #account-box input { margin-top: 8px; }
 #save { margin-top: 14px; }
-.banner .btn { margin-left: auto; padding: 4px 12px; }
+.banner .btn { margin-left: auto; }
 .status.ok { font-weight: 700; }

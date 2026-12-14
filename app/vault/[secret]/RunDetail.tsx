@@ -1,12 +1,11 @@
 "use client";
-// A run, opened: the same three sections as the Persona card in chat (why it
-// looks like this, lessons, your 30%), plus how it went. Saving here does
-// what the card's buttons do.
+// A run, opened: like the Persona card in chat (receipt, lessons, your 30%,
+// "Why" folded), plus the outcome. Saving here does what the card's buttons do.
 import { useState } from "react";
 import type { Workspace, Run, Outcome, Item } from "@/lib/types";
 import { Highlighted } from "./Card";
 import { displayName as who } from "@/lib/names-shared";
-import { OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
+import { OUTCOME_LABEL } from "@/lib/judging";
 import { accountName, ago, type Send } from "./cards";
 import { correctionsFor, isDraft } from "@/lib/brain";
 
@@ -20,7 +19,7 @@ export function RunDetail({ ws, r, send, flash, openKey, toast }: {
   const acct = accountName(ws, r.account);
   const rv = r.review;
   const copy = async (text: string) => {
-    try { await navigator.clipboard.writeText(text); toast("Copied. Paste it in your AI chat."); } catch { window.prompt("Copy:", text); }
+    try { await navigator.clipboard.writeText(text); toast("Copied ✓"); } catch { window.prompt("Copy:", text); }
   };
 
   return (
@@ -28,33 +27,45 @@ export function RunDetail({ ws, r, send, flash, openKey, toast }: {
       {rv?.receipt?.text && <p className="receipt" data-receipt="">{rv.receipt.text}</p>}
       <div className="card-head"><span className="card-title">{r.task}</span></div>
       <div className="badges">
-        <span className="badge type">{r.taskType.replace(/_/g, " ")}</span>
         {acct && <span className="badge client">{acct}</span>}
-        {r.group && <span className="badge type">{r.group}</span>}
-        {r.outcome && <span className={`badge ${POSITIVE.includes(r.outcome) ? "team" : "me"}`}>{OUTCOME_LABEL[r.outcome]}</span>}
         {isDraft(r) && <CorrectionsBadge ws={ws} r={r} />}
         {r.regenOf && <button className="badge type link" onClick={() => openKey(`run:${r.regenOf}`)}>redraft</button>}
       </div>
 
-      <div className="outcomes" role="group" aria-label="How did it go?">
-        <b>How did it go?</b>
+      <div className="outcomes" role="group" aria-label="Outcome">
         {OUTCOMES.map((o) => (
           <button key={o} className={`chip ${r.outcome === o ? "on" : ""}`} aria-pressed={r.outcome === o}
             onClick={() => send({ action: "run.outcome", id: r.id, outcome: r.outcome === o ? null : o, note })}>
             {OUTCOME_LABEL[o]}
           </button>
         ))}
-        <input className="note" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)}
-          onBlur={() => r.outcome && note !== (r.outcomeNote ?? "") && send({ action: "run.outcome", id: r.id, outcome: r.outcome, note })} />
+        {r.outcome && (
+          <input className="note" placeholder="Note" aria-label="Outcome note" value={note} onChange={(e) => setNote(e.target.value)}
+            onBlur={() => r.outcome && note !== (r.outcomeNote ?? "") && send({ action: "run.outcome", id: r.id, outcome: r.outcome, note })} />
+        )}
       </div>
 
-      <section className="rd" data-section="why">
-        <h3>Why it looks like this</h3>
+      {!!rv?.lessons.length && (
+        <section className="rd" data-section="lessons">
+          <h3>Lessons</h3>
+          <ul className="rd-rows">{rv.lessons.map((l, i) => <LessonRow key={i} ws={ws} r={r} l={l} send={send} openKey={openKey} />)}</ul>
+        </section>
+      )}
+
+      {!!rv?.automations.length && (
+        <section className="rd" data-section="thirty">
+          <h3>Your 30%</h3>
+          <ul className="rd-rows">{rv.automations.map((a, i) => <IdeaRow key={i} ws={ws} r={r} a={a} send={send} openKey={openKey} />)}</ul>
+        </section>
+      )}
+
+      <details className="rd fold" data-section="why">
+        <summary>Why</summary>
         <div className="rd-pills"><span className="pill-type">{rv?.rationale?.account_type || r.diagnosis}</span></div>
         {(r.matched || rv?.rationale?.matched_past_work) && (
-          <p className="rd-line"><span className="label">Matched past work:</span>{" "}
+          <p className="rd-line">≈{" "}
             {r.matched
-              ? <button className="link" onClick={() => openKey(`account:${r.matched!.slug}`)}>{rv?.rationale?.matched_past_work || `${r.matched.name} (${Math.round(r.matched.score * 100)}% alike)`}</button>
+              ? <button className="link" onClick={() => openKey(`account:${r.matched!.slug}`)}>{rv?.rationale?.matched_past_work || `${r.matched.name} · ${Math.round(r.matched.score * 100)}%`}</button>
               : rv?.rationale?.matched_past_work}
           </p>
         )}
@@ -63,49 +74,33 @@ export function RunDetail({ ws, r, send, flash, openKey, toast }: {
         )}
         {!!rv?.taste_points.length && (
           <>
-            <h4>Where your taste matters</h4>
+            <h4>Your call</h4>
             <ul className="rd-list">{rv.taste_points.map((x, i) => <li key={i}>{x}</li>)}</ul>
           </>
         )}
         {!!rv?.next_prompts.length && (
           <>
-            <h4>Try next</h4>
+            <h4>Next</h4>
             <ul className="rd-list try">
               {rv.next_prompts.map((x, i) => <li key={i}><span>{x}</span> <button className="btn small" onClick={() => copy(x)}>Copy</button></li>)}
             </ul>
           </>
         )}
-        <details>
-          <summary>What Persona loaded ({r.used.length})</summary>
-          <ul className="rationale">
-            {r.used.map((u, i) => (
-              <RationaleLine key={i} label={u.type === "brief" ? "brief" : u.type.replace("_section", "")} text={`${u.title} (${u.why})`} r={r} send={send} userName={who(ws, r.user)} />
-            ))}
-          </ul>
-        </details>
-      </section>
-
-      <section className="rd" data-section="lessons">
-        <h3>Lessons</h3>
-        {rv?.lessons.length
-          ? <ul className="rd-rows">{rv.lessons.map((l, i) => <LessonRow key={i} ws={ws} r={r} l={l} send={send} openKey={openKey} />)}</ul>
-          : <p className="hint">{rv ? "No lessons proposed for this run." : "This run has no Persona card yet."} Correct any line under &quot;What Persona loaded&quot; to add one.</p>}
-      </section>
-
-      <section className="rd" data-section="thirty">
-        <h3>Your 30%</h3>
-        {rv?.automations.length
-          ? <ul className="rd-rows">{rv.automations.map((a, i) => <IdeaRow key={i} ws={ws} r={r} a={a} send={send} openKey={openKey} />)}</ul>
-          : <p className="hint">Nothing proposed for this run. In chat, use the <b>persona-find-my-30</b> prompt.</p>}
-      </section>
+        <h4>Loaded · {r.used.length}</h4>
+        <ul className="rationale">
+          {r.used.map((u, i) => (
+            <RationaleLine key={i} label={u.type === "brief" ? "brief" : u.type.replace("_section", "")} text={u.title} why={u.why} r={r} send={send} userName={who(ws, r.user)} />
+          ))}
+        </ul>
+        <div className="meta">{r.taskType.replace(/_/g, " ")}{r.group ? ` · ${r.group}` : ""} · {who(ws, r.user)} · {ago(r.createdAt)}</div>
+      </details>
 
       {r.output && (
-        <details>
-          <summary>Draft Persona wrote</summary>
+        <details className="fold">
+          <summary>Draft</summary>
           <p className="body"><Highlighted text={r.output} /></p>
         </details>
       )}
-      <div className="meta">{who(ws, r.user)} · {ago(r.createdAt)} · {r.id}</div>
     </article>
   );
 }
@@ -114,9 +109,9 @@ type Lesson = NonNullable<Run["review"]>["lessons"][number];
 type Idea = NonNullable<Run["review"]>["automations"][number];
 
 function savedText(ws: Workspace, i: Item) {
-  if (i.scope === "me") return `✓ Saved for ${who(ws, i.owner)}`;
-  if (i.scope.startsWith("account:")) return `✓ Saved for the team, ${accountName(ws, i.scope.slice(8))} only`;
-  return "✓ Saved for the team";
+  if (i.scope === "me") return "✓ Me";
+  if (i.scope.startsWith("account:")) return `✓ ${accountName(ws, i.scope.slice(8))}`;
+  return "✓ Team";
 }
 
 function LessonRow({ ws, r, l, send, openKey }: { ws: Workspace; r: Run; l: Lesson; send: Send; openKey: (k: string) => void }) {
@@ -125,19 +120,18 @@ function LessonRow({ ws, r, l, send, openKey }: { ws: Workspace; r: Run; l: Less
   const teamScope = l.suggested_scope === "account" && r.account ? "account" : "team";
   return (
     <li className={`rd-row ${skipped ? "skipped" : ""} ${saved ? "done" : ""}`} data-lesson={l.text}>
-      <div className="rd-text">
+      <div className="rd-text" title={l.why || undefined}>
         <span>{l.text}</span>
-        {l.why && <span className="hint"> {l.why}</span>}
       </div>
       {saved ? (
         <span className="ok">{savedText(ws, saved)} <button className="link" onClick={() => openKey(`item:${saved.id}`)}>Open</button></span>
       ) : skipped ? (
-        <span className="hint">Skipped <button className="link" onClick={() => setSkipped(false)}>Undo</button></span>
+        <span className="muted">Skipped <button className="link" onClick={() => setSkipped(false)}>Undo</button></span>
       ) : (
         <span className="rd-actions">
           <button className="btn small" onClick={() => send({ action: "lesson.fromRun", runId: r.id, text: l.text, scope: "me" })}>Me</button>
           <button className="btn small" onClick={() => send({ action: "lesson.fromRun", runId: r.id, text: l.text, scope: teamScope })}>
-            {teamScope === "account" ? `Team, ${accountName(ws, r.account)} only` : "Team"}
+            {teamScope === "account" ? accountName(ws, r.account) : "Team"}
           </button>
           <button className="btn small ghost" onClick={() => setSkipped(true)}>Skip</button>
         </span>
@@ -161,12 +155,12 @@ function IdeaRow({ ws, r, a, send, openKey }: { ws: Workspace; r: Run; a: Idea; 
   return (
     <li className={`rd-row ${skipped ? "skipped" : ""} ${saved ? "done" : ""}`} data-idea={a.title}>
       <div className="rd-text">
-        <b>{a.title}</b> <span className="hint">{a.what_it_saves}</span>
+        <b title={a.what_it_saves}>{a.title}</b>
       </div>
       {saved ? (
-        <span className="ok">✓ Skill added{saved.scope === "team" ? " for the team" : ` for ${who(ws, saved.owner)}`} <button className="link" onClick={() => openKey(`item:${saved.id}`)}>Open</button></span>
+        <span className="ok">✓ Skill · {saved.scope === "team" ? "Team" : "Me"} <button className="link" onClick={() => openKey(`item:${saved.id}`)}>Open</button></span>
       ) : skipped ? (
-        <span className="hint">Skipped <button className="link" onClick={() => setSkipped(false)}>Undo</button></span>
+        <span className="muted">Skipped <button className="link" onClick={() => setSkipped(false)}>Undo</button></span>
       ) : building ? (
         <div className="rd-build">
           {a.setup_questions.map((q, i) => (
@@ -175,14 +169,14 @@ function IdeaRow({ ws, r, a, send, openKey }: { ws: Workspace; r: Run; a: Idea; 
             </label>
           ))}
           <span className="rd-actions">
-            <button className="btn small primary" onClick={add}>Add skill {building === "team" ? "for the team" : `for ${who(ws, r.user)}`}</button>
+            <button className="btn small primary" onClick={add}>Add · {building === "team" ? "Team" : "Me"}</button>
             <button className="btn small ghost" onClick={() => setBuilding(null)}>Cancel</button>
           </span>
         </div>
       ) : (
         <span className="rd-actions">
-          <button className="btn small" onClick={() => setBuilding("me")}>Build for me</button>
-          <button className="btn small" onClick={() => setBuilding("team")}>Build for team</button>
+          <button className="btn small" onClick={() => setBuilding("me")}>Me</button>
+          <button className="btn small" onClick={() => setBuilding("team")}>Team</button>
           <button className="btn small ghost" onClick={() => setSkipped(true)}>Skip</button>
         </span>
       )}
@@ -190,7 +184,7 @@ function IdeaRow({ ws, r, a, send, openKey }: { ws: Workspace; r: Run; a: Idea; 
   );
 }
 
-function RationaleLine({ label, text, r, send, userName }: { label: string; text: string; r: Run; send: Send; userName: string }) {
+function RationaleLine({ label, text, why, r, send, userName }: { label: string; text: string; why?: string; r: Run; send: Send; userName: string }) {
   const [open, setOpen] = useState(false);
   const [rule, setRule] = useState("");
   const [scope, setScope] = useState<"me" | "team" | "account">("team");
@@ -200,17 +194,17 @@ function RationaleLine({ label, text, r, send, userName }: { label: string; text
   };
   return (
     <li>
-      <span className="label">{label}:</span> {text}{" "}
+      <span className="label">{label}</span> <span title={why}>{text}</span>{" "}
       {!open && <button className="link" onClick={() => setOpen(true)}>Correct</button>}
       {open && (
         <div className="correct">
-          <input autoFocus placeholder="The rule, e.g. 'For owner-led SMBs, lead with the founder's time saved.'" value={rule} onChange={(e) => setRule(e.target.value)} />
+          <input autoFocus placeholder="Lesson" aria-label="Lesson" value={rule} onChange={(e) => setRule(e.target.value)} />
           <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
-            <option value="me">Only {userName}</option>
+            <option value="me">{userName}</option>
             <option value="team">Team</option>
             {r.account && <option value="account">This account</option>}
           </select>
-          <button className="btn primary" onClick={save}>Save lesson</button>
+          <button className="btn primary" onClick={save}>Save</button>
           <button className="btn" onClick={() => setOpen(false)}>Cancel</button>
         </div>
       )}
@@ -221,5 +215,5 @@ function RationaleLine({ label, text, r, send, userName }: { label: string; text
 function CorrectionsBadge({ ws, r }: { ws: Workspace; r: Run }) {
   const c = correctionsFor(ws, r);
   const parts = [c.lessons && `${c.lessons} lesson${c.lessons === 1 ? "" : "s"}`, c.edits && `${c.edits} edit${c.edits === 1 ? "" : "s"}`, c.regenerations && `${c.regenerations} redraft${c.regenerations === 1 ? "" : "s"}`].filter(Boolean);
-  return <span className="badge type" data-corrections={c.total} title={parts.join(" · ") || "no corrections"}>{c.total} correction{c.total === 1 ? "" : "s"}</span>;
+  return <span className="badge type" data-corrections={c.total} title={parts.join(" · ") || "no corrections"}>{c.total}×</span>;
 }

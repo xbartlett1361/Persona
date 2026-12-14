@@ -120,19 +120,20 @@ test("Persona's URL fetcher only fetches public addresses, and says why when it 
   assert.match(r.message, /^Not saved: Persona couldn't fetch https:\/\/files\.example\.com\/private\.pdf: files\.example\.com answered 403: it may need you to be signed in/);
 });
 
-test("download prompt: an http(s) PDF asks Save / Add note; a blob download says to drag it in", () => {
+test("download prompt: an http(s) PDF asks Save / Note in 3 words; a blob download says to drag it in", () => {
   const pdf = { id: 7, state: "complete", filename: "/Users/sam/Downloads/Sparcle proposal.pdf", url: "https://files.example.com/p/Sparcle%20proposal.pdf", mime: "application/pdf" };
   const p = downloadPrompt(pdf);
   assert.ok(p);
   assert.equal(p.kind, "refetch");
-  assert.equal(p.title, "Save Sparcle proposal.pdf to Persona?");
-  assert.deepEqual(p.buttons, ["Save", "Add note"]);
+  assert.equal(p.title, "Save to Persona?");
+  assert.equal(p.message, "Sparcle proposal.pdf");
+  assert.deepEqual(p.buttons, ["Save", "Note"]);
   assert.equal(p.url, pdf.url);
 
   const blob = downloadPrompt({ ...pdf, filename: "C:\\Users\\sam\\Downloads\\export.pdf", url: "blob:https://app.example.com/1234-5678", finalUrl: "blob:https://app.example.com/1234-5678" });
   assert.ok(blob);
   assert.equal(blob.kind, "manual");
-  assert.equal(blob.title, "Save export.pdf to Persona?");
+  assert.equal(blob.title, "Drag it in");
   assert.ok(blob.message.endsWith(DRAG_INSTEAD), blob.message);
   assert.equal(DRAG_INSTEAD, "Drag it into the vault or the chat save box.");
   assert.deepEqual(blob.buttons, [], "no Save button that would fail silently");

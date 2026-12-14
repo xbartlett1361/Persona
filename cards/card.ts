@@ -104,35 +104,38 @@ function flash(row: HTMLElement) {
 }
 
 // ---------- review card ----------
+// Receipt on top, then at most 3 rows (misses, lessons, your 30%), the rest under "All",
+// and the rationale and next prompts folded under "Why".
+const VISIBLE = 3;
+const btn = (label: string, onclick: () => void, cls = "") => h("button", { type: "button", class: cls, onclick }, label) as HTMLButtonElement;
+const lock = (el: HTMLElement, on: boolean) => el.querySelectorAll("button,select,input").forEach((b) => ((b as HTMLButtonElement).disabled = on));
+
+function skipped(row: HTMLElement, actions: HTMLElement, status: HTMLElement, what: string) {
+  row.classList.add("dim"); actions.remove(); status.textContent = "Skipped"; tell(what);
+}
+
 function lessonRow(d: ReviewData, l: Lesson, n: number): HTMLElement {
   const status = h("div", { class: "status" });
-  const team = l.suggested_scope === "account" && d.account ? `Team · ${d.account.name}` : "Team";
-  const btn = (label: string, scope: "me" | "team", primary: boolean) =>
-    h("button", { type: "button", class: primary ? "primary" : "", onclick: () => save(scope) }, label);
+  const forAccount = l.suggested_scope === "account" && d.account ? d.account.name : undefined;
   const actions = h("div", { class: "actions" },
-    btn("Me", "me", l.suggested_scope === "me"),
-    btn(team, "team", l.suggested_scope !== "me"),
-    h("button", { type: "button", class: "ghost", onclick: () => { row.classList.add("dim"); actions.remove(); status.textContent = "Skipped"; tell(`skipped lesson ${n}: "${l.text}"`); } }, "Skip"),
+    btn("Me", () => save("me"), l.suggested_scope === "me" ? "suggested" : ""),
+    btn(forAccount ?? "Team", () => save("team"), l.suggested_scope !== "me" ? "suggested" : ""),
+    btn("Skip", () => skipped(row, actions, status, `skipped lesson ${n}: "${l.text}"`), "ghost"),
   );
-  const row = h("div", { class: "row", "data-lesson": String(n) },
-    h("div", { class: "main" }, h("div", { class: "text" }, l.text), l.why ? h("div", { class: "why" }, l.why) : null),
-    actions, status);
+  const row = h("div", { class: "row", "data-lesson": String(n), title: l.why ?? "" },
+    h("div", { class: "main" }, h("div", { class: "text" }, l.text)), actions, status);
   async function save(scope: "me" | "team") {
-    actions.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = true));
-    status.textContent = "Saving…";
+    lock(actions, true);
+    status.textContent = "…";
     try {
-      await call("save_lesson", {
-        rule: l.text, scope, run_id: d.run_id,
-        ...(scope === "team" && l.suggested_scope === "account" && d.account ? { client: d.account.name } : {}),
-      });
+      await call("save_lesson", { rule: l.text, scope, run_id: d.run_id, ...(scope === "team" && forAccount ? { client: forAccount } : {}) });
       actions.remove();
-      const forAccount = scope === "team" && l.suggested_scope === "account" && d.account;
-      status.replaceChildren(h("span", { class: "ok" }, scope === "me" ? "✓ Saved for you" : forAccount ? `✓ Saved for the team, ${d.account!.name} only` : "✓ Saved for the team"), " ", vaultLink(d.vault) ?? "");
+      status.replaceChildren(h("span", { class: "ok" }, `✓ ${scope === "me" ? "Me" : forAccount ?? "Team"}`));
       row.classList.add("done"); flash(row);
-      tell(`saved lesson ${n} for ${scope === "me" ? "themselves" : "the team"}: "${l.text}"`);
+      tell(`saved lesson ${n} for ${scope === "me" ? "themselves" : forAccount ? `the team, ${forAccount} only` : "the team"}: "${l.text}"`);
     } catch (e) {
-      actions.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = false));
-      status.replaceChildren(h("span", { class: "err" }, (e as Error).message), " ", vaultLink(d.vault) ?? "");
+      lock(actions, false);
+      status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
     }
   }
   return row;
@@ -141,28 +144,22 @@ function lessonRow(d: ReviewData, l: Lesson, n: number): HTMLElement {
 function ideaRow(d: ReviewData, idea: Idea, n: number): HTMLElement {
   const status = h("div", { class: "status" });
   const form = h("div", { class: "setup", hidden: "" });
-  let scope: "me" | "team" = "me";
   const actions = h("div", { class: "actions" },
-    h("button", { type: "button", class: "primary", onclick: () => build("me") }, "Build for me"),
-    h("button", { type: "button", onclick: () => build("team") }, "Build for team"),
-    h("button", { type: "button", class: "ghost", onclick: () => { row.classList.add("dim"); actions.remove(); form.remove(); status.textContent = "Skipped"; tell(`skipped automation "${idea.title}"`); } }, "Skip"),
+    btn("Build", () => build()),
+    btn("Skip", () => { form.remove(); skipped(row, actions, status, `skipped automation "${idea.title}"`); }, "ghost"),
   );
-  const row = h("div", { class: "row", "data-idea": String(n) },
-    h("div", { class: "main" }, h("div", { class: "text" }, idea.title), h("div", { class: "why" }, `Saves: ${idea.what_it_saves}`)),
-    actions, form, status);
-  function build(s: "me" | "team") {
-    scope = s;
+  const row = h("div", { class: "row", "data-idea": String(n), title: idea.what_it_saves },
+    h("div", { class: "main" }, h("div", { class: "text" }, idea.title)), actions, form, status);
+  function build() {
     form.replaceChildren(
-      h("div", { class: "why" }, `A few answers so it fits how you work (${s === "me" ? "just for you" : "for the team"}):`),
-      ...idea.setup_questions.map((q, i) => h("label", {}, h("span", {}, q), h("input", { "data-q": String(i), placeholder: "Your answer (optional)" }))),
-      h("div", { class: "actions" },
-        h("button", { type: "button", class: "primary", onclick: submit }, "Add skill"),
-        h("button", { type: "button", class: "ghost", onclick: () => { form.hidden = true; } }, "Cancel")),
+      ...idea.setup_questions.map((q, i) => h("label", {}, h("span", {}, q), h("input", { "data-q": String(i) }))),
+      h("div", { class: "actions" }, btn("Me", () => submit("me")), btn("Team", () => submit("team"))),
     );
     form.hidden = false;
+    actions.hidden = true;
     (form.querySelector("input") as HTMLInputElement | null)?.focus();
   }
-  async function submit() {
+  async function submit(scope: "me" | "team") {
     const answers = idea.setup_questions.map((q, i) => ({ question: q, answer: (form.querySelector(`input[data-q="${i}"]`) as HTMLInputElement).value.trim() }));
     const body = idea.body ?? [
       `What it saves: ${idea.what_it_saves}`,
@@ -170,16 +167,16 @@ function ideaRow(d: ReviewData, idea: Idea, n: number): HTMLElement {
       "## Setup",
       ...answers.map((a) => `- ${a.question} ${a.answer || "(not answered yet: ask the user the first time)"}`),
     ].join("\n");
-    status.textContent = "Adding…";
-    form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = true));
+    status.textContent = "…";
+    lock(form, true);
     try {
       await call("create_skill", { title: idea.title, scope, task_types: d.task_types, body_markdown: body, answers, run_id: d.run_id });
       actions.remove(); form.remove();
-      status.replaceChildren(h("span", { class: "ok" }, `✓ Skill added${scope === "team" ? " for the team" : ""}`), " ", vaultLink(d.vault, "See it in the vault") ?? "");
+      status.replaceChildren(h("span", { class: "ok" }, `✓ Skill · ${scope === "me" ? "Me" : "Team"}`));
       row.classList.add("done"); flash(row);
       tell(`added the skill "${idea.title}" for ${scope === "me" ? "themselves" : "the team"}`);
     } catch (e) {
-      form.querySelectorAll("button").forEach((b) => ((b as HTMLButtonElement).disabled = false));
+      lock(form, false);
       status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
     }
   }
@@ -194,27 +191,25 @@ function fileRow(d: ReviewData, p: FileProposal, n: number): HTMLElement {
     return opt;
   })) as HTMLSelectElement;
   const actions = h("div", { class: "actions" },
-    h("button", { type: "button", class: "primary", onclick: () => fileIt() }, "File it"),
     select,
-    h("button", { type: "button", class: "ghost", onclick: () => { row.classList.add("dim"); actions.remove(); status.textContent = "Left in the Inbox"; tell(`left ${p.filename} in the Inbox`); } }, "Skip"),
+    btn("File", () => void fileIt()),
+    btn("Skip", () => skipped(row, actions, status, `left ${p.filename} in the Inbox`), "ghost"),
   );
-  const row = h("div", { class: "row", "data-file": String(n) },
-    h("div", { class: "main" }, h("div", { class: "text" }, p.filename), p.summary ? h("div", { class: "why" }, p.summary) : null, p.why ? h("div", { class: "why" }, `Why there: ${p.why}`) : null),
-    actions, status);
+  const row = h("div", { class: "row", "data-file": String(n), title: [p.summary, p.why].filter(Boolean).join(" · ") },
+    h("div", { class: "main" }, h("div", { class: "text" }, p.filename)), actions, status);
   async function fileIt() {
-    const dest = select.value;
-    const label = select.options[select.selectedIndex]?.text ?? dest;
-    actions.querySelectorAll("button,select").forEach((b) => ((b as HTMLButtonElement).disabled = true));
-    status.textContent = "Filing…";
+    const label = select.options[select.selectedIndex]?.text ?? select.value;
+    lock(actions, true);
+    status.textContent = "…";
     try {
-      await call("file_to", { file_id: p.file_id, destination: dest, summary: p.summary });
+      await call("file_to", { file_id: p.file_id, destination: select.value, summary: p.summary });
       actions.remove();
-      status.replaceChildren(h("span", { class: "ok" }, `✓ Filed in ${label}`), " ", vaultLink(d.vault) ?? "");
+      status.replaceChildren(h("span", { class: "ok" }, `✓ ${label}`));
       row.classList.add("done"); flash(row);
       tell(`filed ${p.filename} in ${label}`);
     } catch (e) {
-      actions.querySelectorAll("button,select").forEach((b) => ((b as HTMLButtonElement).disabled = false));
-      status.replaceChildren(h("span", { class: "err" }, (e as Error).message), " ", vaultLink(d.vault) ?? "");
+      lock(actions, false);
+      status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
     }
   }
   return row;
@@ -224,9 +219,8 @@ function fileRow(d: ReviewData, p: FileProposal, n: number): HTMLElement {
 function missesBox(d: ReviewData): HTMLElement | null {
   if (!d.misses?.length || !d.fix) return null;
   const status = h("div", { class: "status" });
-  const btn = h("button", { type: "button", class: "primary", "data-fix": "" }, "Fix") as HTMLButtonElement;
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
+  const fix = btn("Fix", async () => {
+    fix.disabled = true;
     try {
       const r = await app.sendMessage({ role: "user", content: [{ type: "text", text: d.fix! }] });
       if (r?.isError) throw new Error("refused");
@@ -235,43 +229,52 @@ function missesBox(d: ReviewData): HTMLElement | null {
     } catch {
       await navigator.clipboard?.writeText(d.fix!).catch(() => {});
       status.replaceChildren(h("span", { class: "err" }, "Copied. Paste in chat."));
-      btn.disabled = false;
+      fix.disabled = false;
     }
-  });
-  return h("div", { class: "misses", "data-misses": String(d.misses.length) },
-    h("div", { class: "main" }, h("div", { class: "text" }, (d.misses_line ?? "").replace(/ Fix\?$/, "")),
-      h("ul", {}, ...d.misses.map((m) => h("li", { title: m.why }, `${m.title} · ${m.why}`)))),
-    h("div", { class: "actions" }, btn), status);
+  }, "primary");
+  fix.setAttribute("data-fix", "");
+  return h("div", { class: "row misses", "data-misses": String(d.misses.length), title: d.misses.map((m) => `${m.title}: ${m.why}`).join("\n") },
+    h("div", { class: "main" }, h("div", { class: "text" }, (d.misses_line ?? "").replace(/ Fix\?$/, ""))),
+    h("div", { class: "actions" }, fix), status);
+}
+
+function whyFold(d: ReviewData): HTMLElement | null {
+  const r = d.rationale;
+  if (!r || d.lessons_only) return null;
+  return h("details", { class: "fold", "data-why": "" },
+    h("summary", {}, "Why"),
+    h("div", { class: "pills" },
+      h("span", { class: "pill" }, r.account_type || "–"),
+      r.matched ? h("button", { type: "button", class: "pill link", onclick: () => open(r.matched?.url) }, r.matched.name)
+        : r.matched_past_work ? h("span", { class: "pill soft" }, r.matched_past_work) : null),
+    r.rules_applied.length ? h("ul", { class: "rules" }, ...r.rules_applied.map((x) => h("li", {}, x))) : null,
+    d.taste_points.length ? h("div", { class: "sub" }, h("h4", {}, "Your call"), h("ul", {}, ...d.taste_points.map((x) => h("li", {}, x)))) : null,
+    d.next_prompts.length ? h("div", { class: "sub" }, h("h4", {}, "Next"),
+      ...d.next_prompts.map((p) => {
+        const b = h("button", { type: "button", class: "small" }, "Copy");
+        b.addEventListener("click", () => copy(p, b));
+        return h("div", { class: "prompt" }, h("span", {}, p), b);
+      })) : null,
+  );
 }
 
 function review(d: ReviewData) {
-  const parts: HTMLElement[] = [];
-  const r = d.rationale;
-  if (r && !d.lessons_only) {
-    parts.push(section("Why it looks like this",
-      h("div", { class: "pills" },
-        h("span", { class: "pill" }, r.account_type || "No account type"),
-        r.matched ? h("button", { type: "button", class: "pill link", onclick: () => open(r.matched?.url) }, `Matched: ${r.matched.name}`)
-          : r.matched_past_work ? h("span", { class: "pill soft" }, `Matched: ${r.matched_past_work}`) : null),
-      r.rules_applied.length ? h("ul", { class: "rules" }, ...r.rules_applied.map((x) => h("li", {}, x))) : null,
-      d.taste_points.length ? h("div", { class: "sub" }, h("h4", {}, "Where your taste matters"), h("ul", {}, ...d.taste_points.map((x) => h("li", {}, x)))) : null,
-      d.next_prompts.length ? h("div", { class: "sub" }, h("h4", {}, "Try next"),
-        ...d.next_prompts.map((p) => {
-          const b = h("button", { type: "button", class: "small" }, "Copy");
-          b.addEventListener("click", () => copy(p, b));
-          return h("div", { class: "prompt" }, h("span", {}, p), b);
-        })) : null,
-    ));
-  }
-  if (d.files?.length) parts.push(section("Files to file", h("div", { class: "why" }, "From your Inbox holding space. File each where it belongs, or change the place first."), ...d.files.map((f, i) => fileRow(d, f, i + 1))));
-  if (d.lessons.length) parts.push(section(d.lessons_only ? (d.files?.length ? "Lessons from your Inbox" : "New lessons from your correction") : "Lessons", ...d.lessons.map((l, i) => lessonRow(d, l, i + 1))));
-  if (d.automations.length && !d.lessons_only) parts.push(section("Your 30%", h("div", { class: "why" }, "Work Persona could take off your plate. Build one and it becomes a skill."), ...d.automations.map((a, i) => ideaRow(d, a, i + 1))));
-  if (!parts.length) parts.push(h("p", { class: "why" }, "Nothing to review this time."));
+  const misses = missesBox(d);
+  const rows: HTMLElement[] = [
+    ...(d.files ?? []).map((f, i) => fileRow(d, f, i + 1)),
+    ...d.lessons.map((l, i) => lessonRow(d, l, i + 1)),
+    ...(d.lessons_only ? [] : d.automations.map((a, i) => ideaRow(d, a, i + 1))),
+  ];
+  const room = Math.max(0, VISIBLE - (misses ? 1 : 0));
+  const more = rows.slice(room);
   root.replaceChildren(
     ...(d.receipt ? [h("p", { class: "receipt", "data-receipt": "" }, d.receipt)] : []),
-    ...([missesBox(d)].filter(Boolean) as HTMLElement[]),
-    h("header", {}, h("b", {}, "Persona"), d.account ? h("span", { class: "muted" }, ` · ${d.account.name}`) : null, h("span", { class: "spacer" }), vaultLink(d.vault)),
-    ...parts,
+    ...([misses].filter(Boolean) as HTMLElement[]),
+    ...rows.slice(0, room),
+    ...(more.length ? [h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${rows.length}`), ...more)] : []),
+    ...([whyFold(d)].filter(Boolean) as HTMLElement[]),
+    ...(!rows.length && !misses ? [h("p", { class: "empty" }, "Nothing to review.")] : []),
+    h("footer", {}, h("b", {}, "Persona"), d.account ? h("span", { class: "muted" }, ` · ${d.account.name}`) : null, h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
   );
 }
 
@@ -280,36 +283,39 @@ function partBlock(d: ProfileData, p: ProfilePart): HTMLElement {
   const list = h("ul", {}, ...p.lines.map((x) => h("li", {}, x)));
   const fixes = h("ul", { class: "fixes" }, ...p.corrections.map((c) => h("li", {}, `Correction: ${c}`)));
   const status = h("div", { class: "status" });
-  const input = h("input", { placeholder: `Correct "${p.label}"…` }) as HTMLInputElement;
-  const saveBtn = h("button", { type: "button" }, "Save correction") as HTMLButtonElement;
-  const block = h("div", { class: "part", "data-part": p.key },
-    h("h4", {}, p.label, p.heading ? h("span", { class: "muted" }, ` · ${p.heading}`) : null),
+  const input = h("input", { placeholder: "Correct", "aria-label": `Correct ${p.label}` }) as HTMLInputElement;
+  const saveBtn = btn("Save", () => void save());
+  const block = h("details", { class: "part fold", "data-part": p.key },
+    h("summary", {}, p.label, h("span", { class: "muted" }, ` · ${p.lines.length}`)),
     list, fixes,
     h("div", { class: "correct" }, input, saveBtn),
     status);
   async function save() {
     const text = input.value.trim();
     if (!text) return;
-    saveBtn.disabled = true; status.textContent = "Saving…";
+    saveBtn.disabled = true; status.textContent = "…";
     try {
       await call("correct_profile", { part: p.key, label: p.label, text });
       fixes.append(h("li", {}, `Correction: ${text}`));
-      input.value = ""; status.replaceChildren(h("span", { class: "ok" }, "✓ Saved as a lesson"), " ", vaultLink(d.vault) ?? "");
+      input.value = ""; status.replaceChildren(h("span", { class: "ok" }, "✓ Lesson saved"));
       flash(block);
       tell(`corrected "${p.label}": ${text}`);
     } catch (e) {
       status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
     } finally { saveBtn.disabled = false; }
   }
-  saveBtn.addEventListener("click", save);
-  input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") save(); });
+  input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") void save(); });
   return block;
 }
 
 function profile(d: ProfileData) {
+  const parts = d.parts.map((p) => partBlock(d, p));
+  const more = parts.slice(VISIBLE);
   root.replaceChildren(
-    h("header", {}, h("b", {}, "Here's what I learned about you"), h("span", { class: "spacer" }), vaultLink(d.vault)),
-    d.parts.length ? h("div", { class: "parts" }, ...d.parts.map((p) => partBlock(d, p))) : h("p", { class: "why" }, d.empty ?? "Nothing learned yet."),
+    h("h2", {}, "What I learned"),
+    ...(parts.length ? parts.slice(0, VISIBLE) : [h("p", { class: "empty" }, d.empty ?? "Nothing yet.")]),
+    ...(more.length ? [h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${parts.length}`), ...more)] : []),
+    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
   );
 }
 
@@ -354,19 +360,19 @@ function saveBox(d: SaveData) {
   const list = h("ul", { class: "picked" });
   const results = h("div", { class: "results", role: "status" });
   const input = h("input", { type: "file", multiple: "", class: "hidden-input", "aria-label": "Choose files" }) as HTMLInputElement;
-  const note = h("input", { type: "text", placeholder: "Note (optional): why it matters, or who it's for", maxlength: "500", "aria-label": "Note" }) as HTMLInputElement;
+  const note = h("input", { type: "text", placeholder: "Note", maxlength: "500", "aria-label": "Note" }) as HTMLInputElement;
   note.value = d.note ?? "";
   const select = h("select", { "aria-label": "Where it goes" }, ...d.places.map((o) => {
     const opt = h("option", { value: o.id }, o.label) as HTMLOptionElement;
     if (o.id === d.suggested) opt.selected = true;
     return opt;
   })) as HTMLSelectElement;
-  const saveBtn = h("button", { type: "button", class: "primary", onclick: () => void save() }, "Save") as HTMLButtonElement;
+  const saveBtn = h("button", { type: "button", class: "primary wide", onclick: () => void save() }, "Save") as HTMLButtonElement;
   saveBtn.disabled = true;
 
   const showPicked = () => {
     list.replaceChildren(...picked.map((f) => h("li", {}, h("b", {}, f.name), h("span", { class: "muted" }, ` · ${mb(f.size)}`),
-      f.size > d.max ? h("span", { class: "err" }, ` · too big for the chat (${mb(d.max)} max)`) : null)));
+      f.size > d.max ? h("span", { class: "err" }, ` · over ${mb(d.max)}`) : null)));
     saveBtn.disabled = !picked.some((f) => f.size <= d.max);
     drop.classList.toggle("has", picked.length > 0);
   };
@@ -382,8 +388,7 @@ function saveBox(d: SaveData) {
   const drop = h("div", { class: "drop", tabindex: "0", role: "button", "aria-label": "Drop files here or choose files",
     onclick: () => input.click(),
     onkeydown: (e: Event) => { if ((e as KeyboardEvent).key === "Enter" || (e as KeyboardEvent).key === " ") { e.preventDefault(); input.click(); } },
-  }, h("b", {}, "Drop a file here"), h("span", { class: "muted" }, ` or `), h("span", { class: "linkish" }, "choose files"),
-  h("div", { class: "why" }, `PDF, image, DOCX, deck… up to ${mb(d.max)} each. Bigger files: drag them into the vault (25 MB).`));
+  }, h("b", {}, "Drop a file"), h("span", { class: "muted" }, " or "), h("span", { class: "linkish" }, "choose"));
   for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); add((e as DragEvent).dataTransfer?.files); });
@@ -418,7 +423,7 @@ function saveBox(d: SaveData) {
       }
     }
     for (const f of picked.filter((x) => x.size > d.max)) {
-      lines.push(h("p", { class: "err" }, `${f.name} is ${mb(f.size)}: too big for the chat box. Drag it into the vault (25 MB).`));
+      lines.push(h("p", { class: "err" }, `${f.name}: over ${mb(d.max)}. Drag it into the vault.`));
     }
     results.replaceChildren(...lines);
     if (saved) { picked = []; showPicked(); flash(results); }
@@ -427,10 +432,10 @@ function saveBox(d: SaveData) {
   }
 
   root.replaceChildren(
-    h("header", {}, h("b", {}, "Save to Persona"), h("span", { class: "spacer" }), vaultLink(d.vault)),
-    drop, input, list, note,
-    h("div", { class: "save-row" }, h("label", { class: "where" }, h("span", { class: "muted" }, "Where"), select), saveBtn),
+    h("h2", {}, "Save"),
+    drop, input, list, note, select, saveBtn,
     results,
+    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
   );
 }
 
@@ -469,5 +474,5 @@ app.connect().then(() => {
 // Preview and tests can hand data straight in.
 (window as unknown as { personaRender: (d: unknown) => void }).personaRender = render;
 setTimeout(() => {
-  if (!rendered) root.replaceChildren(h("p", { class: "why" }, "Loading the Persona card… If this stays empty, ask: \"Show the Persona card\"."));
+  if (!rendered) root.replaceChildren(h("p", { class: "why" }, "…"));
 }, 4000);

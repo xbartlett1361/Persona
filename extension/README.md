@@ -1,4 +1,4 @@
-# Persona capture (Chrome extension) · v1.1.0
+# Persona capture (Chrome extension) · v1.2.0
 
 Save what you select on LinkedIn, Gmail or any web page to your Persona inbox
 (vault → Team → Inbox), and save files (links, pages, downloads, screenshots)
@@ -26,10 +26,11 @@ Loading this folder straight from the repo instead? Put your address in
 
 - Select text → right-click → **Save to Persona**.
 - Or press **Alt+Shift+S** (**Option+Shift+S** on a Mac). Change it at `chrome://extensions/shortcuts`.
-- Or click the Persona icon → **Save from this tab**.
+- Or click the Persona icon → **Save** (the selection if there is one, else the tab). **Page** saves the whole page as a file, **Region** a screenshot of a box you drag.
 - After saving: a notice in the corner of the page, and the icon's badge counts today's saves.
-- In the popup: add a note to the last capture, mark it for **Me**, the **Team** or
-  **An account**, and see your last 5 captures with their status.
+- The popup shows your last 3 saves (✓ or ✕); **All** opens the rest, plus a note and
+  **Me / Team / Account** for the last capture.
+- The gear (⚙) holds the connection, download prompts, shortcuts and the privacy note.
 
 ## Files
 

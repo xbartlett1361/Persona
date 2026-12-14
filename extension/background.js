@@ -107,10 +107,7 @@ export async function capture(tab, extra = {}) {
     result = built.error ? { ok: false, message: built.error } : await sendCapture(settings, payload);
   }
   const count = await record(result, payload);
-  const text = result.ok
-    ? `${payload?.app === "gmail" ? "Saved the subject and sender to Persona" : "Saved to Persona"} ✓  (${count} today). Click the Persona icon to add a note.`
-    : result.message;
-  await toast(tab, text, result.ok);
+  await toast(tab, result.ok ? (payload?.app === "gmail" ? "Subject saved ✓" : "Saved ✓") : failWords(result.message), result.ok);
   return { ...result, count };
 }
 
@@ -147,6 +144,9 @@ export async function refreshBadge() {
   await chrome.action.setBadgeText({ text: s.failed ? "!" : n ? String(n) : "" });
   await chrome.action.setTitle({ title: s.failed ? "Persona: the last capture failed. Click for details." : `Persona: ${n} saved today` });
 }
+
+// Toasts are 3 words at most; the full reason is in the popup.
+const failWords = (message) => (message === NOT_SET_UP ? "Not set up" : "Not saved");
 
 async function toast(tab, text, ok) {
   try {
@@ -207,7 +207,7 @@ const bitmapOf = async (dataUrl) => createImageBitmap(await (await fetch(dataUrl
 // Anything else (Claude artifacts included): its readable text plus a full-page screenshot.
 export async function savePage(tab) {
   if (!(await setUp())) {
-    await toast(tab, NOT_SET_UP, false);
+    await toast(tab, "Not set up", false);
     return { ok: false, message: NOT_SET_UP };
   }
   if (pageIsFile(tab.url || "")) {
@@ -239,7 +239,7 @@ export async function savePage(tab) {
     : { filename: nameFromTitle(title || hostOf(tab.url), ".md"), mime: "text/markdown", dataUrl: `data:text/markdown;base64,${btoa(unescape(encodeURIComponent(header + text)))}`, title, source_url: tab.url, src: "extension-page", what: "page" };
   if (!shot && !text) {
     const message = "Not saved: Chrome wouldn't let Persona read this page.";
-    await toast(tab, message, false);
+    await toast(tab, "Not saved", false);
     return { ok: false, message };
   }
   await openSheet({ p: await stash(pending), src: "extension-page" }, tab);
@@ -303,7 +303,7 @@ export async function fullPageShot(tab, maxScreens = 10) {
 // Alt+Shift+X: drag a box; the box is saved as an image (default place: the Inbox).
 export async function regionShot(tab) {
   if (!(await setUp())) {
-    await toast(tab, NOT_SET_UP, false);
+    await toast(tab, "Not set up", false);
     return { ok: false, message: NOT_SET_UP };
   }
   let box;
@@ -410,7 +410,7 @@ export async function quickSaveDownload(d) {
   }
   await recordFile(r, { name: d.name, app: "download", url: d.url });
   await chrome.notifications.create(`done:${Date.now()}`, {
-    type: "basic", iconUrl: "icons/icon128.png", title: r.ok ? "Saved to Persona" : "Not saved", message: r.message, priority: r.ok ? 0 : 2,
+    type: "basic", iconUrl: "icons/icon128.png", title: r.ok ? "Saved ✓" : "Not saved", message: r.ok ? d.name : r.message, priority: r.ok ? 0 : 2,
   }).catch(() => {});
   return r;
 }

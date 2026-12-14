@@ -1,22 +1,22 @@
 "use client";
-// Small building blocks for the vault dashboard: a grid of tiles (6, then
-// "Show all"), the tile (2-line preview that expands), tabs, the side drawer
+// Small building blocks for the vault dashboard: a list of tiles (3, then
+// "All"), the tile (title only; tap opens the details), tabs, the side drawer
 // and toasts.
 import { isValidElement, useEffect, useState, type ReactNode } from "react";
 import type { Badge } from "./Card";
 
 // ---------- grid ----------
 
-export const GRID_LIMIT = 6;
+export const GRID_LIMIT = 3;
 
-// Tiles wrap into a grid. At most 6 show; "Show all" opens the rest. If
-// something new is among the hidden ones, the button says so and glows.
+// At most 3 show; "All · N" opens the rest. If something new is among the
+// hidden ones, the button glows.
 export function Grid({ children, label, empty, after, limit = GRID_LIMIT, wide }: {
   children: ReactNode[]; label: string; empty?: ReactNode; after?: ReactNode; limit?: number; wide?: boolean;
 }) {
   const [all, setAll] = useState(false);
   const count = children.length;
-  if (!count && !after) return <div className="tile-empty">{empty ?? "Nothing here yet"}</div>;
+  if (!count && !after) return <div className="tile-empty">{empty ?? "None yet"}</div>;
   const shown = all ? children : children.slice(0, limit);
   const hiddenNew = all ? 0 : children.slice(limit).filter((c) => isValidElement<{ flash?: boolean }>(c) && c.props.flash).length;
   return (
@@ -27,7 +27,7 @@ export function Grid({ children, label, empty, after, limit = GRID_LIMIT, wide }
       </div>
       {count > limit && (
         <button className={`link show-all ${hiddenNew ? "hot" : ""}`} aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show all ${count}${hiddenNew ? ` · ${hiddenNew} new` : ""}`}
+          {all ? "Less" : `All · ${count}`}
         </button>
       )}
     </div>
@@ -51,35 +51,17 @@ export function Shelf({ title, count, action, children, empty, after, wide }: { 
 
 export type TileData = { key: string; title: string; snippet?: string; badges?: Badge[]; meta?: string };
 
-const clean = (s: string) => s.replace(/\[\[YOU:|\]\]/g, "").replace(/^#+\s*/gm, "");
-
-// A 2-line preview. Clicking it shows everything in place, with "Open" for
-// the full card (edit, delete, judging). Runs open straight away (direct).
-export function Tile({ t, flash, onOpen, wide, direct }: { t: TileData; flash: boolean; onOpen: () => void; wide?: boolean; direct?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const body = (
-    <>
-      <span className="tile-title">{t.title}</span>
-      {t.snippet ? <span className="tile-snippet">{clean(t.snippet)}</span> : null}
-      <span className="tile-foot">
-        {(open ? t.badges : t.badges?.slice(0, 2))?.map((b, i) => <span key={i} className={`badge ${b.tone}`}>{b.text}</span>)}
-        {t.meta ? <span className="tile-meta">{t.meta}</span> : null}
-      </span>
-    </>
-  );
-  if (direct) {
-    return <button role="listitem" className={`tile ${flash ? "flash" : ""} ${wide ? "wide" : ""}`} data-key={t.key} onClick={onOpen} title="Open">{body}</button>;
-  }
+// Title plus status marks. Tap opens the details in the drawer.
+export function Tile({ t, flash, onOpen, wide }: { t: TileData; flash: boolean; onOpen: () => void; wide?: boolean; direct?: boolean }) {
   return (
-    <div role="listitem" className={`tile ${open ? "open" : ""} ${flash ? "flash" : ""} ${wide ? "wide" : ""}`} data-key={t.key}>
-      <button className="tile-main" aria-expanded={open} onClick={() => setOpen(!open)}>{body}</button>
-      {open && (
-        <div className="tile-actions">
-          <button className="btn small" onClick={onOpen}>Open</button>
-          <button className="link small" onClick={() => setOpen(false)}>Show less</button>
-        </div>
-      )}
-    </div>
+    <button role="listitem" className={`tile ${flash ? "flash" : ""} ${wide ? "wide" : ""}`} data-key={t.key} onClick={onOpen}>
+      <span className="tile-title">{t.title}</span>
+      {t.badges?.length ? (
+        <span className="tile-foot">
+          {t.badges.map((b, i) => <span key={i} className={`badge ${b.tone}`} aria-label={b.label} title={b.label}>{b.text}</span>)}
+        </span>
+      ) : null}
+    </button>
   );
 }
 

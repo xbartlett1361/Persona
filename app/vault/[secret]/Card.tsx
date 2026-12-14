@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 export type Field = { name: string; label: string; value: string; multiline?: boolean; options?: string[] };
-export type Badge = { text: string; tone: "team" | "me" | "client" | "sample" | "type" | "warm" | "flag" | "new" };
+export type Badge = { text: string; tone: "team" | "me" | "client" | "sample" | "type" | "warm" | "flag" | "new"; label?: string };
 export type CardData = {
   key: string; // stable id, used to spot changes and glow
   title: string;

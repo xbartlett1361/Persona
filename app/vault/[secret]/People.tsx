@@ -11,9 +11,9 @@ export function InviteDone({ id, name, secretPath, done }: { id: string; name?: 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   return (
     <div className="invite-done">
-      <p><b>Send {name || id} these two links:</b></p>
-      <p>Connector URL (add it as a connector in whichever AI they use; the onboarding page shows the steps for Claude, ChatGPT and others):<br /><code>{origin}/api/{secretPath}/{id}/mcp</code></p>
-      <p>Onboarding (free, runs in their own AI chat): <code>{origin}/start/{secretPath}?user={id}</code></p>
+      <p><b>Send {name || id}</b></p>
+      <p>Connector<br /><code>{origin}/api/{secretPath}/{id}/mcp</code></p>
+      <p>Onboarding<br /><code>{origin}/start/{secretPath}?user={id}</code></p>
       <p className="never">Never collected: personal accounts and private chats.</p>
       <button className="btn" onClick={done}>Done</button>
     </div>
@@ -28,10 +28,10 @@ export function InviteForm({ ws, send, done, cancel }: { ws: Workspace; send: Se
   };
   return (
     <div className="invite edit">
-      <p className="never">Persona gets the team playbook plus only the accounts you assign here. Never collected: personal accounts and private chats.</p>
-      <label><span>Name (capitals are fine){id ? <> · their link name: <code>{id}</code></> : null}</span><input value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} placeholder="e.g. Jordan Lee" /></label>
+      <p className="never">Never collected: personal accounts and private chats.</p>
+      <label><span>Name{id ? <> · <code>{id}</code></> : null}</span><input value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} /></label>
       <label><span>Role</span><input value={m.role} onChange={(e) => setM({ ...m, role: e.target.value })} /></label>
-      <label><span>Work email (optional: emailed lessons get credited to them)</span><input value={m.email} onChange={(e) => setM({ ...m, email: e.target.value })} /></label>
+      <label><span>Work email</span><input value={m.email} onChange={(e) => setM({ ...m, email: e.target.value })} /></label>
       <AccountPicker ws={ws} value={m.accounts} all={m.allAccounts} onChange={(accounts, allAccounts) => setM({ ...m, accounts, allAccounts })} />
       <div className="edit-actions">
         <button className="btn primary" disabled={!id} onClick={submit}>Invite {m.name.trim()}</button>
@@ -45,14 +45,14 @@ function AccountPicker({ ws, value, all, onChange }: { ws: Workspace; value: str
   const accounts = ws.accounts.filter((a) => !a.sample || ws.config.demoMode);
   return (
     <fieldset className="picker">
-      <legend>Accounts they can see</legend>
+      <legend>Accounts</legend>
       <label className="check"><input type="checkbox" checked={all} onChange={(e) => onChange(value, e.target.checked)} /> All accounts</label>
       {!all && accounts.map((a) => (
         <label key={a.slug} className="check">
           <input type="checkbox" checked={value.includes(a.slug)} onChange={(e) => onChange(e.target.checked ? [...value, a.slug] : value.filter((s) => s !== a.slug), false)} /> {a.name}
         </label>
       ))}
-      {!all && !accounts.length && <p className="empty">No accounts yet.</p>}
+      {!all && !accounts.length && <p className="empty">No accounts yet</p>}
     </fieldset>
   );
 }
@@ -60,7 +60,7 @@ function AccountPicker({ ws, value, all, onChange }: { ws: Workspace; value: str
 export function MemberRow({ ws, m, send, api }: { ws: Workspace; m: Member; send: Send; api: string }) {
   const [editing, setEditing] = useState(false);
   const [d, setD] = useState(m);
-  const names = m.allAccounts ? "all accounts" : m.accounts.map((s) => ws.accounts.find((a) => a.slug === s)?.name ?? s).join(", ") || "no accounts yet (only the ones they create)";
+  const names = m.allAccounts ? "all accounts" : m.accounts.map((s) => ws.accounts.find((a) => a.slug === s)?.name ?? s).join(", ") || "none";
   const offboard = () => {
     if (!confirm(`Offboard ${m.name}? Their connector stops working and their export downloads now. Their team contributions stay.`)) return;
     window.location.href = `${api}?format=member&id=${encodeURIComponent(m.id)}`;
@@ -73,7 +73,7 @@ export function MemberRow({ ws, m, send, api }: { ws: Workspace; m: Member; send
         <label><span>Role</span><input value={d.role} onChange={(e) => setD({ ...d, role: e.target.value })} /></label>
         <label><span>Work email</span><input value={d.email ?? ""} onChange={(e) => setD({ ...d, email: e.target.value })} /></label>
         <AccountPicker ws={ws} value={d.accounts} all={d.allAccounts} onChange={(accounts, allAccounts) => setD({ ...d, accounts, allAccounts })} />
-        <label className="check"><input type="checkbox" checked={!!d.readOnly} onChange={(e) => setD({ ...d, readOnly: e.target.checked })} /> Read-only from chat (their AI can read but not write; changes happen in the vault)</label>
+        <label className="check"><input type="checkbox" checked={!!d.readOnly} onChange={(e) => setD({ ...d, readOnly: e.target.checked })} /> Read-only</label>
         <div className="edit-actions">
           <button className="btn primary" onClick={async () => { if (await send({ action: "member.update", id: m.id, patch: { name: d.name, role: d.role, email: d.email ?? "", accounts: d.accounts, allAccounts: d.allAccounts, readOnly: !!d.readOnly } })) setEditing(false); }}>Save</button>
           <button className="btn" onClick={() => setEditing(false)}>Cancel</button>
@@ -99,7 +99,7 @@ export function MemberRow({ ws, m, send, api }: { ws: Workspace; m: Member; send
           )}
         </span>
       </div>
-      <div className="hint">Sees: {names}</div>
+      <div className="muted">{names}</div>
     </div>
   );
 }

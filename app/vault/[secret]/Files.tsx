@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Destination, FileRecord, Workspace } from "@/lib/types";
 import {
-  FIXED, destinationLabel, placeLabel, kindOf, extOf, MAX_DIRECT_BYTES, MAX_FILE_BYTES, type Choice,
+  FIXED, placeLabel, kindOf, extOf, MAX_DIRECT_BYTES, MAX_FILE_BYTES, type Choice,
 } from "@/lib/files-shared";
 import type { Send } from "./cards";
 import { ago } from "./cards";
@@ -190,16 +190,15 @@ export function SaveSheet({ env, files, preset, close }: { env: FilesEnv; files:
           })}
         </ul>
         <label className="sheet-note">
-          <span>Note (optional)</span>
-          <input ref={noteRef} value={note} onChange={(e) => setNote(e.target.value)} placeholder='e.g. "our best proposal for regulated buyers"' maxLength={300} />
+          <span>Note</span>
+          <input ref={noteRef} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
         </label>
         <div className="sheet-dest">
-          <span>Where it goes</span>
+          <span>Where</span>
           <DestinationPicker ws={ws} value={dest} onChange={setDest} viewerName={who(ws, viewer)} />
         </div>
         <div className="sheet-foot">
           <button type="submit" className="btn primary" disabled={busy}>{busy ? "Saving…" : files.length > 1 ? `Save ${files.length} files` : "Save"}</button>
-          <span className="hint">Enter saves{dest === "auto" ? " with Auto: Persona files it when it's sure, otherwise it waits in the Inbox with a suggestion." : ` to ${destinationLabel(ws, dest)}.`}</span>
         </div>
       </form>
     </div>
@@ -319,20 +318,16 @@ export function HoldingList({ env }: { env: FilesEnv }) {
   if (!holding.length) return null;
   return (
     <div className="holding">
-      <div className="row tight notes-head"><b>Files waiting</b> <span className="muted">{holding.length} to file</span></div>
+      <div className="row tight notes-head"><b>Files waiting</b> <span className="count">{holding.length}</span></div>
       <ul className="holding-list">
         {holding.map((f) => (
           <li key={f.id} className={`holding-row ${env.isFlash(`file:${f.id}`) ? "flash" : ""}`} data-file={f.id}>
             <button className="holding-thumb" onClick={() => env.openKey(`file:${f.id}`)} aria-label={`Open ${f.filename}`}><Thumb f={f} secret={env.secret} /></button>
             <div className="holding-main">
               <button className="link file-title" onClick={() => env.openKey(`file:${f.id}`)}>{f.filename}</button>
-              <span className="muted"> · {ago(f.created_at)} · {who(ws, f.owner)}</span>
-              {f.note && <p className="note-comment">Note: {f.note}</p>}
-              <p className="suggest-line">
-                {f.suggestion
-                  ? <>Suggested: <b>{placeLabel(ws, { destination: f.suggestion.destination, role: f.suggestion.role, status: "filed" })}</b> <span className="muted">({f.suggestion.reason})</span></>
-                  : <span className="muted">No guess yet: your AI files it when you process the Inbox, or pick a place.</span>}
-              </p>
+              {f.suggestion && (
+                <p className="suggest-line" title={f.suggestion.reason}>→ <b>{placeLabel(ws, { destination: f.suggestion.destination, role: f.suggestion.role, status: "filed" })}</b></p>
+              )}
               {changing === f.id && (
                 <DestinationPicker ws={ws} value={(f.suggestion?.destination ?? "inbox") as Choice} viewerName={who(ws, env.viewer)}
                   onChange={(d) => { if (d !== "auto" && d !== "inbox") { send({ action: "file.move", id: f.id, destination: d, by: env.viewer }); setChanging(null); } }} />
@@ -362,12 +357,12 @@ function Preview({ f, secret }: { f: FileRecord; secret: string }) {
   }, [kind, f.id, f.version, secret]);
   if (kind === "pdf") return <iframe className="file-frame" src={`${rawUrl(secret, f.id)}#view=FitH`} title={f.filename} />;
   if (kind === "image") return <img className="file-image" src={rawUrl(secret, f.id, `?v=${f.version}`)} alt={f.note ?? f.filename} />;
-  if (text === null) return <p className="muted">Loading…</p>;
-  if (!text) return <p className="muted">No readable text in this file. Download it to open it.</p>;
+  if (text === null) return <p className="muted">…</p>;
+  if (!text) return <p className="muted">No text</p>;
   return (
     <div className="file-text">
       <pre>{text.slice(0, 30_000)}</pre>
-      {text.length > 30_000 && <p className="muted">Showing the first 30,000 of {text.length.toLocaleString()} characters.</p>}
+      {text.length > 30_000 && <p className="muted">30,000 / {text.length.toLocaleString()}</p>}
     </div>
   );
 }
@@ -382,38 +377,42 @@ export function FileDrawer({ env, f, close }: { env: FilesEnv; f: FileRecord; cl
     <Drawer title={f.filename} onClose={close}>
       <div className={`file-view ${env.isFlash(`file:${f.id}`) ? "flash" : ""}`} data-file={f.id}>
         <p className="file-place">
-          {f.status === "holding" ? <>In the <b>Inbox holding space</b></> : <>In <b>{placeLabel(ws, f)}</b></>}
-          {f.auto && <> · <span className="badge auto">Auto-filed</span> <span className="muted">{f.auto.reason}</span> <button className="link small" onClick={() => send({ action: "file.undo", id: f.id })}>Undo</button></>}
+          {f.status === "holding" ? <b>Inbox</b> : <b>{placeLabel(ws, f)}</b>}
+          {f.auto && <> · <span className="badge auto" title={f.auto.reason}>Auto</span> <button className="link small" onClick={() => send({ action: "file.undo", id: f.id })}>Undo</button></>}
         </p>
         {f.status === "holding" && f.suggestion && (
-          <p className="suggest-line">Suggested: <b>{placeLabel(ws, { destination: f.suggestion.destination, role: f.suggestion.role, status: "filed" })}</b> <span className="muted">({f.suggestion.reason})</span>{" "}
+          <p className="suggest-line" title={f.suggestion.reason}>→ <b>{placeLabel(ws, { destination: f.suggestion.destination, role: f.suggestion.role, status: "filed" })}</b>{" "}
             <button className="btn small primary" onClick={() => send({ action: "file.accept", id: f.id, by: env.viewer })}>Accept</button></p>
         )}
         <div className="row tight">
-          <button className="btn small" aria-expanded={moving} onClick={() => setMoving(!moving)}>{moving ? "Cancel" : "Move to…"}</button>
           <a className="btn small" href={rawUrl(secret, f.id)} target="_blank" rel="noreferrer">Open</a>
-          <a className="btn small" href={rawUrl(secret, f.id, "?download=1")}>Download</a>
-          {acct && <button className="btn small" onClick={() => send({ action: "file.update", id: f.id, patch: { role: f.role === "research" ? "deliverable" : "research" } })}>{f.role === "research" ? "Show under Files" : "Show under Brief"}</button>}
-          {acct && <button className="btn small" onClick={() => send({ action: "file.update", id: f.id, patch: { best_candidate: !f.best_candidate } })}>{f.best_candidate ? "Remove from Best work" : "Add to Best work"}</button>}
-          {f.source === "extension-screenshot" && <button className="btn small" onClick={() => send({ action: "file.update", id: f.id, patch: { pinned: !f.pinned } })}>{f.pinned ? "Unpin" : "Pin (keep past 30 days)"}</button>}
-          <button className="btn small danger" onClick={() => confirm(`Delete ${f.filename} and all ${f.version} version${f.version > 1 ? "s" : ""}? Nothing is kept.`) && send({ action: "file.delete", id: f.id }).then((r) => r && close())}>Delete</button>
+          <button className="btn small" aria-expanded={moving} onClick={() => setMoving(!moving)}>{moving ? "Cancel" : "Move"}</button>
         </div>
         {moving && (
           <DestinationPicker ws={ws} value={(f.status === "holding" ? "inbox" : f.destination) as Choice} viewerName={who(ws, env.viewer)}
             onChange={(d) => { if (d !== "auto") { send({ action: "file.move", id: f.id, destination: d, by: env.viewer }); setMoving(false); } }} />
         )}
+        <Preview f={f} secret={secret} />
+        <details className="fold more-file">
+        <summary>More</summary>
+        <div className="row tight">
+          <a className="btn small" href={rawUrl(secret, f.id, "?download=1")}>Download</a>
+          {acct && <button className="btn small" onClick={() => send({ action: "file.update", id: f.id, patch: { role: f.role === "research" ? "deliverable" : "research" } })}>{f.role === "research" ? "→ Files" : "→ Brief"}</button>}
+          {acct && <button className="btn small" onClick={() => send({ action: "file.update", id: f.id, patch: { best_candidate: !f.best_candidate } })}>{f.best_candidate ? "− Best work" : "+ Best work"}</button>}
+          {f.source === "extension-screenshot" && <button className="btn small" onClick={() => send({ action: "file.update", id: f.id, patch: { pinned: !f.pinned } })}>{f.pinned ? "Unpin" : "Pin"}</button>}
+          <button className="btn small danger" onClick={() => confirm(`Delete ${f.filename} and all ${f.version} version${f.version > 1 ? "s" : ""}? Nothing is kept.`) && send({ action: "file.delete", id: f.id }).then((r) => r && close())}>Delete</button>
+        </div>
         <label className="file-note">
           <span>Note</span>
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note" />
-          {(note.trim() || undefined) !== (f.note || undefined) && <button className="btn small" onClick={() => send({ action: "file.update", id: f.id, patch: { note } })}>Save note</button>}
+          <input value={note} onChange={(e) => setNote(e.target.value)} />
+          {(note.trim() || undefined) !== (f.note || undefined) && <button className="btn small" onClick={() => send({ action: "file.update", id: f.id, patch: { note } })}>Save</button>}
         </label>
-        {f.summary && <p className="hint">Summary: {f.summary}</p>}
+        {f.summary && <p className="muted">{f.summary}</p>}
         <p className="muted file-meta">
           {mb(f.size)} · {f.mime} · saved {ago(f.updated_at)} by {who(ws, f.owner)} · from {SOURCE_LABEL[f.source] ?? f.source}
           {f.source_url && <> · <a href={f.source_url} target="_blank" rel="noreferrer">source</a></>}
-          {" · "}{f.text_chars ? `${f.text_chars.toLocaleString()} characters of text for the AI` : "no text for the AI"}
+          {" · "}{f.text_chars ? `${f.text_chars.toLocaleString()} chars` : "no text"}
         </p>
-        <Preview f={f} secret={secret} />
         <h3>Versions</h3>
         <ul className="versions">
           <li><b>v{f.version}</b> (current) · {ago(f.updated_at)} · {mb(f.size)} <a href={rawUrl(secret, f.id, "?download=1")}>Download</a></li>
@@ -421,6 +420,7 @@ export function FileDrawer({ env, f, close }: { env: FilesEnv; f: FileRecord; cl
             <li key={v.version}>v{v.version} · {ago(v.created_at)} · {mb(v.size)}{v.filename !== f.filename ? ` · ${v.filename}` : ""} <a href={rawUrl(secret, f.id, `?v=${v.version}&download=1`)}>Download</a></li>
           ))}
         </ul>
+        </details>
       </div>
     </Drawer>
   );

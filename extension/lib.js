@@ -190,7 +190,7 @@ export function showToast(text, ok) {
   box.setAttribute("role", ok ? "status" : "alert");
   box.textContent = text;
   box.style.cssText = [
-    "font: 600 14px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+    "font: 700 17px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
     "color: #fff",
     `background: ${ok ? "#111" : "#b42318"}`,
     `border-left: 5px solid ${ok ? "#10b981" : "#fff"}`,
@@ -304,12 +304,12 @@ export function downloadPrompt(item, mode = DEFAULT_DOWNLOAD_MODE, ownId) {
   if (!refetch) {
     return {
       kind: "manual", name, url,
-      title: `Save ${name} to Persona?`,
-      message: `This file was made inside the page, so Persona can't fetch it again. ${DRAG_INSTEAD}`,
+      title: "Drag it in",
+      message: `${name}: ${DRAG_INSTEAD}`,
       buttons: [],
     };
   }
-  return { kind: "refetch", name, url, title: `Save ${name} to Persona?`, message: "Save it as is, or add a note and pick where it goes.", buttons: ["Save", "Add note"] };
+  return { kind: "refetch", name, url, title: "Save to Persona?", message: name, buttons: ["Save", "Note"] };
 }
 
 // The extension fetches the file itself (signed in, when it has the site's permission).

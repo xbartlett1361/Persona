@@ -22,11 +22,11 @@ type Pitch = {
 
 type Props = { secret: string; initialUser: string; importId?: string; google: boolean; keyMissing?: string };
 
-// How to add the connector in each assistant. "Other" covers any MCP client.
+// How to add the connector in each assistant (folded behind "?").
 const TOOLS = {
-  claude: { name: "Claude", steps: <>In Claude: <b>Settings → Connectors → Add custom connector</b>. Name it Persona, paste the link, then switch Persona on in the chat&apos;s tools menu.</> },
-  chatgpt: { name: "ChatGPT", steps: <>In ChatGPT: <b>Settings → Apps → Advanced settings → Developer mode</b> on, then <b>Create</b>. Name it Persona, paste the link, choose No authentication. In a chat: <b>+ → More → Developer mode</b> and turn Persona on.</> },
-  other: { name: "Another AI", steps: <>Any assistant that supports <b>MCP connectors</b> (sometimes called custom connectors, tools or integrations) works. Add a new remote MCP server, name it Persona, paste the link, no authentication.</> },
+  claude: { name: "Claude", steps: <>Settings → Connectors → <b>Add custom connector</b>. Name: Persona. Paste the link. Turn Persona on in the chat&apos;s tools menu.</> },
+  chatgpt: { name: "ChatGPT", steps: <>Settings → Apps → Advanced → <b>Developer mode</b> on → Create. Name: Persona. Paste the link. No authentication. In a chat: + → More → Developer mode → Persona.</> },
+  other: { name: "Other", steps: <>Any assistant with <b>MCP connectors</b>: add a remote MCP server named Persona, paste the link, no authentication.</> },
 } as const;
 type Tool = keyof typeof TOOLS;
 
@@ -41,72 +41,85 @@ const chatPrompt = (name: string) => `I've attached some of my own work (proposa
 
 (I'm ${name} in Persona.)`;
 
+const STEPS = ["Connect", "Teach", "Done"] as const;
+
 export default function StartView(p: Props) {
   const [name, setName] = useState(p.initialUser); // as they typed it, capitals and all
   const user = userId(name) || "xander"; // the lowercase id in their link
   const [copied, setCopied] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("claude");
+  const [step, setStep] = useState(p.importId ? 3 : 0); // 3: the Google import came back, so only Advanced shows
   const [origin, setOrigin] = useState(""); // set after load, so server and browser render the same first
   useEffect(() => setOrigin(window.location.origin), []);
   const connector = `${origin}/api/${encodeURIComponent(p.secret)}/${user}/mcp`;
+  const vault = `/vault/${encodeURIComponent(p.secret)}`;
   const copy = async (what: string, text: string) => {
     try { await navigator.clipboard.writeText(text); setCopied(what); setTimeout(() => setCopied(null), 2500); }
-    catch { prompt("Copy this:", text); }
+    catch { prompt("Copy:", text); }
   };
+  const saveName = () => name.trim() && fetch(`/api/${encodeURIComponent(p.secret)}/onboard`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "name", user, name: name.trim() }) }).catch(() => {});
   return (
     <main className="start">
       <header className="bar">
         <b>Persona</b>
-        <a href={`/vault/${encodeURIComponent(p.secret)}`}>Open the vault</a>
       </header>
 
-      <section className="band hero">
-        <div className="inner">
-          <h1>Teach Persona how you work.</h1>
-          <p>It happens in a chat with the AI you already use (Claude, ChatGPT or another), so it&apos;s free: it runs on the plan you already have, not on API credits. Takes about five minutes.</p>
-          <label className="who">Your name <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)}
-            onBlur={() => name.trim() && fetch(`/api/${encodeURIComponent(p.secret)}/onboard`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "name", user, name: name.trim() }) }).catch(() => {})} /></label>
-          {name.trim() && user !== name.trim() && <p className="fine light">Your link uses <code>{user}</code>; you&apos;ll show as {name.trim()}.</p>}
-        </div>
-      </section>
-
       <div className="wrap">
-        <section className="panel">
-          <h2><span className="step">1</span> Connect Persona to your AI</h2>
-          <div className="row" role="group" aria-label="Which AI do you use?">
-            {(Object.keys(TOOLS) as Tool[]).map((t) => (
-              <button key={t} className={`pill ${t === tool ? "dark" : "ring"}`} aria-pressed={t === tool} onClick={() => setTool(t)}>{TOOLS[t].name}</button>
-            ))}
-          </div>
-          <p>{TOOLS[tool].steps} Already connected? Skip this.</p>
-          <div className="copy-row"><code>{connector}</code><button className="pill dark" onClick={() => copy("link", connector)}>{copied === "link" ? "Copied" : "Copy link"}</button></div>
-        </section>
+        {step < 3 && (
+          <ol className="steps" aria-label="Steps">
+            {STEPS.map((t, i) => <li key={t} className={i === step ? "on" : i < step ? "done" : ""} aria-current={i === step ? "step" : undefined}>{i < step ? "✓" : i + 1}</li>)}
+          </ol>
+        )}
 
-        <section className="panel">
-          <h2><span className="step">2</span> Start a new chat, attach your work, paste this</h2>
-          <p>Attach 3 to 10 things you wrote: proposals, decks as PDF, sent emails. Then paste:</p>
-          <textarea className="prompt" readOnly rows={14} value={chatPrompt(name.trim() || user)} onFocus={(e) => e.target.select()} />
-          <div className="row"><button className="pill dark" onClick={() => copy("prompt", chatPrompt(name.trim() || user))}>{copied === "prompt" ? "Copied" : "Copy the prompt"}</button></div>
-          <p className="fine">Tip: if your AI is already connected to your email or Google Drive, add &quot;also read my last 30 sent emails&quot; instead of attaching files. Never collected: personal accounts and private chats.</p>
-        </section>
+        {step === 0 && (
+          <section className="panel step-panel" data-step="connect">
+            <h1>Connect</h1>
+            <label className="who"><span>Name</span><input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={saveName} /></label>
+            <button className="pill dark wide" onClick={() => copy("link", connector)}>{copied === "link" ? "Copied ✓" : "Copy link"}</button>
+            <details className="fold help"><summary aria-label="How">?</summary>
+              <div className="seg" role="group" aria-label="Your AI">
+                {(Object.keys(TOOLS) as Tool[]).map((t) => (
+                  <button key={t} className={`pill ${t === tool ? "dark" : "ring"}`} aria-pressed={t === tool} onClick={() => setTool(t)}>{TOOLS[t].name}</button>
+                ))}
+              </div>
+              <p>{TOOLS[tool].steps}</p><code className="link-code">{connector}</code>
+            </details>
+            <button className="pill ring wide" onClick={() => { saveName(); setStep(1); }}>Next</button>
+          </section>
+        )}
 
-        <section className="panel">
-          <h2><span className="step">3</span> Watch it land</h2>
-          <p>Your AI shows you five parts, you correct up to three, and it saves. Your voice appears under <b>You</b> in the vault, past clients and pipeline under <b>Accounts</b>, and each correction becomes a personal lesson. Then it asks who you&apos;re pitching this week and drafts for them.</p>
-          <div className="row"><a className="pill ring" href={`/vault/${encodeURIComponent(p.secret)}`}>Open the vault</a></div>
-        </section>
+        {step === 1 && (
+          <section className="panel step-panel" data-step="teach">
+            <h1>Teach</h1>
+            <p className="one">Attach 3–10 things you wrote, then paste.</p>
+            <button className="pill dark wide" onClick={() => copy("prompt", chatPrompt(name.trim() || user))}>{copied === "prompt" ? "Copied ✓" : "Copy prompt"}</button>
+            <details className="fold"><summary>Prompt</summary>
+              <textarea className="prompt" readOnly rows={14} value={chatPrompt(name.trim() || user)} onFocus={(e) => e.target.select()} />
+            </details>
+            <p className="never">Never collected: personal accounts and private chats.</p>
+            <div className="row2">
+              <button className="pill ring" onClick={() => setStep(0)}>Back</button>
+              <button className="pill ring" onClick={() => setStep(2)}>Next</button>
+            </div>
+          </section>
+        )}
+
+        {step === 2 && (
+          <section className="panel step-panel" data-step="done">
+            <h1>Done</h1>
+            <a className="pill dark wide" href={vault}>Open vault</a>
+            <button className="pill ring wide" onClick={() => setStep(1)}>Back</button>
+          </section>
+        )}
 
         <details className="advanced" open={!!p.importId}>
           <summary>Advanced</summary>
           <div className="panel paid">
-          <h2>Upload files here instead (uses paid API credits)</h2>
+          <h2>Upload here (API)</h2>
           {p.keyMissing ? (
-            <p className="fine">This optional path has Persona&apos;s own server call an AI model, which needs a separate API key that bills per use. You don&apos;t need it: the steps above do the same thing for free in whichever AI you use.</p>
+            <p className="fine">Needs ANTHROPIC_API_KEY.</p>
           ) : (
-            <>
-              <p className="fine">This path has Persona&apos;s server call an AI model (Claude, via your ANTHROPIC_API_KEY), billed per use (roughly a few cents per run). Delete the key in Vercel to switch it off.</p>
-              <PaidFlow {...p} user={user} />
-            </>
+            <PaidFlow {...p} user={user} />
           )}
           </div>
         </details>
@@ -186,11 +199,11 @@ function PaidFlow(p: Props & { user: string }) {
         {busy && <div className="notice busy" aria-live="polite">{busy}</div>}
 
         <section className="panel">
-          <h2><span className="step">1</span> Your work</h2>
+          <h2><span className="step">1</span> Files</h2>
           <label className="drop">
             <input type="file" multiple accept={ACCEPT} onChange={(e) => setFiles([...files, ...Array.from(e.target.files ?? [])])} />
             <b>Choose files</b>
-            <span>PDF, DOCX, TXT, MD, .eml emails or an .mbox export · up to 4.5 MB per batch</span>
+            <span>PDF, DOCX, TXT, MD, EML, MBOX · 4.5 MB</span>
           </label>
           {files.length > 0 && (
             <ul className="files">
@@ -200,43 +213,43 @@ function PaidFlow(p: Props & { user: string }) {
               ))}
             </ul>
           )}
-          <textarea rows={5} placeholder="…or paste text here (an email thread, a proposal, notes)" value={text} onChange={(e) => setText(e.target.value)} />
+          <textarea rows={5} placeholder="Or paste text" value={text} onChange={(e) => setText(e.target.value)} />
           <div className="row">
-            <button className="pill dark" disabled={!!busy || (!files.length && !text.trim())} onClick={learn}>Learn from these</button>
-            {p.google && <a className="pill ring" href={`/api/${encodeURIComponent(p.secret)}/google/start?user=${encodeURIComponent(user)}`}>Import from Gmail and Drive (read-only)</a>}
+            <button className="pill dark" disabled={!!busy || (!files.length && !text.trim())} onClick={learn}>Learn</button>
+            {p.google && <a className="pill ring" href={`/api/${encodeURIComponent(p.secret)}/google/start?user=${encodeURIComponent(user)}`}>Gmail + Drive</a>}
           </div>
-          <p className="fine">Never collected: personal accounts and private chats. Files are read once to learn from; only what you save below is kept.</p>
+          <p className="never">Never collected: personal accounts and private chats.</p>
         </section>
 
         {learned && (
           <section className="band learned">
             <div className="inner">
               <h2>Here&apos;s what I learned about you</h2>
-              <p className="sub">From {learned.files.length} source{learned.files.length === 1 ? "" : "s"}{learned.skipped.length ? `. Skipped (empty or over the size limit): ${learned.skipped.join(", ")}` : ""}.</p>
+              <p className="sub">{learned.files.length} source{learned.files.length === 1 ? "" : "s"}{learned.skipped.length ? ` · skipped ${learned.skipped.join(", ")}` : ""}</p>
               <div className="parts">
                 {cardParts(learned.learned).map((part) => (
                   <div key={part.id} className="part">
                     <h3>{part.label}</h3>
-                    {part.lines.length ? <ul>{part.lines.map((l, i) => <li key={i}>{l}</li>)}</ul> : <p className="muted">Nothing clear in these files yet.</p>}
+                    {part.lines.length ? <ul>{part.lines.map((l, i) => <li key={i}>{l}</li>)}</ul> : <p className="muted">—</p>}
                   </div>
                 ))}
               </div>
               <div className="fixes">
-                <h3>Anything wrong? Correct up to {MAX_CORRECTIONS} things. Each becomes a lesson.</h3>
+                <h3>Corrections · {fixes.length}/{MAX_CORRECTIONS}</h3>
                 {fixes.map((f, i) => (
                   <div key={i} className="fix">
                     <select value={f.part} onChange={(e) => setFixes(fixes.map((x, j) => (j === i ? { ...x, part: e.target.value as Part } : x)))}>
                       {PARTS.map((pt) => <option key={pt.id} value={pt.id}>{pt.label}</option>)}
                     </select>
-                    <input placeholder="e.g. I never use bullet points in emails" value={f.text} onChange={(e) => setFixes(fixes.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} />
+                    <input placeholder="Correction" value={f.text} onChange={(e) => setFixes(fixes.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} />
                     <button className="x" aria-label="Remove correction" onClick={() => setFixes(fixes.filter((_, j) => j !== i))}>✕</button>
                   </div>
                 ))}
-                {fixes.length < MAX_CORRECTIONS && <button className="pill ring light-ring" onClick={() => setFixes([...fixes, { part: "voice", text: "" }])}>Add a correction</button>}
+                {fixes.length < MAX_CORRECTIONS && <button className="pill ring light-ring" onClick={() => setFixes([...fixes, { part: "voice", text: "" }])}>+ Correction</button>}
               </div>
               <div className="row">
-                <button className="pill white" disabled={!!busy || !!saved} onClick={save}>{saved ? "Saved" : "Looks right, save it"}</button>
-                {saved && <span>Saved {saved.items} items and {saved.accounts} accounts{saved.lessons ? `, including ${saved.lessons} lesson${saved.lessons > 1 ? "s" : ""}` : ""}.</span>}
+                <button className="pill white" disabled={!!busy || !!saved} onClick={save}>{saved ? "Saved ✓" : "Save"}</button>
+                {saved && <span>{saved.items} items · {saved.accounts} accounts{saved.lessons ? ` · ${saved.lessons} lesson${saved.lessons > 1 ? "s" : ""}` : ""}</span>}
               </div>
             </div>
           </section>
@@ -244,24 +257,24 @@ function PaidFlow(p: Props & { user: string }) {
 
         {(
           <section className="panel">
-            <h2><span className="step">{learned ? 3 : 2}</span> Who are you pitching this week?</h2>
-            <input className="big" placeholder="Company name" value={prospect} onChange={(e) => setProspect(e.target.value)} />
-            <textarea rows={3} placeholder="Anything you know: website, who you'd talk to, why now (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <h2><span className="step">{learned ? 3 : 2}</span> Pitch</h2>
+            <input className="big" placeholder="Company" value={prospect} onChange={(e) => setProspect(e.target.value)} />
+            <textarea rows={3} placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
             <div className="row">
               <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="What to write">
                 <option value="cold_email">Cold email</option>
                 <option value="proposal">Proposal</option>
                 <option value="call_script">Call script</option>
               </select>
-              <button className="pill dark" disabled={!!busy || !prospect.trim()} onClick={draft}>Draft it</button>
+              <button className="pill dark" disabled={!!busy || !prospect.trim()} onClick={draft}>Draft</button>
             </div>
 
             {result && (
               <div className="result">
                 <p className="diag"><b>{result.account}</b> · {result.diagnosis}</p>
                 <article className="draft"><Highlighted text={result.draft} /></article>
-                <details className="rationale-panel" open>
-                  <summary>Persona rationale</summary>
+                <details className="rationale-panel fold">
+                  <summary>Why</summary>
                   <dl>
                     <dt>Account type</dt><dd>{result.rationale.account_type}</dd>
                     <dt>Matched past work</dt><dd>{result.rationale.matched_past_work}{result.matched ? ` (closest: ${result.matched.name}, ${Math.round(result.matched.score * 100)}% alike)` : ""}</dd>
@@ -270,13 +283,12 @@ function PaidFlow(p: Props & { user: string }) {
                   </dl>
                 </details>
                 <div className="correct-box">
-                  <h3>One thing to change?</h3>
-                  <textarea rows={2} placeholder="e.g. Lead with the pilot price, not the case study" value={fix} onChange={(e) => setFix(e.target.value)} />
+                  <h3>Change</h3>
+                  <textarea rows={2} placeholder="Lesson" value={fix} onChange={(e) => setFix(e.target.value)} />
                   <div className="row">
-                    <button className="pill dark" disabled={!!busy || !fix.trim()} onClick={() => correct("me")}>Save for me</button>
-                    <button className="pill ring" disabled={!!busy || !fix.trim()} onClick={() => correct("team")}>Save for the team</button>
+                    <button className="pill dark" disabled={!!busy || !fix.trim()} onClick={() => correct("me")}>Me</button>
+                    <button className="pill ring" disabled={!!busy || !fix.trim()} onClick={() => correct("team")}>Team</button>
                   </div>
-                  <p className="fine">Saved as a lesson, then the draft is rewritten with it.</p>
                 </div>
               </div>
             )}

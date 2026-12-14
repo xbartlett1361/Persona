@@ -50,7 +50,7 @@ export default function VaultView({ secret }: { secret: string }) {
   const [open, setOpen] = useState<string | null>(null); // what the drawer shows
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [viewerPref, setViewer] = useStored<string>("persona:viewer", "");
-  const [help, setHelp] = useStored<"open" | "closed">("persona:help", "open");
+  const [help, setHelp] = useStored<"open" | "closed">("persona:help2", "closed");
   const seen = useRef<Map<string, string> | null>(null);
   const lastRaw = useRef("");
   const toastId = useRef(0);
@@ -84,7 +84,7 @@ export default function VaultView({ secret }: { secret: string }) {
         setTimeout(() => setFlash((s) => new Set([...s].filter((k) => !changed.includes(k)))), FLASH_MS);
       }
       const added = changed.filter((k) => !prev.has(k));
-      if (added.length > 3) toast(`Vault updated: ${added.length} new things`);
+      if (added.length > 3) toast(`${added.length} new`);
       else for (const k of added) toast(describe(data.ws, k), k);
     }
     seen.current = now;
@@ -137,7 +137,7 @@ export default function VaultView({ secret }: { secret: string }) {
     return data;
   };
 
-  if (!ws) return <main className="vault"><p className="muted">Loading vault…</p></main>;
+  if (!ws) return <main className="vault"><p className="muted">…</p></main>;
   const isFlash = (k: string) => flash.has(k);
   const active = ws.members.filter((m) => m.status === "active");
   // Default to the first real person, not the sample "teammate".
@@ -150,41 +150,46 @@ export default function VaultView({ secret }: { secret: string }) {
       <header className="top">
         <div className="brand">
           Persona
-          {meta && <a className="ws-name" href={`/admin/${safe}`} title="Active workspace: every connector link uses it. Switch on the admin page.">{meta.name}</a>}
-          <span className={`live ${online ? "" : "off"}`}>{online ? "Live" : "Reconnecting…"}</span>
+          {meta && <span className="ws-name">{meta.name}</span>}
+          <span className={`live-dot ${online ? "" : "off"}`} role="img" aria-label={online ? "Live" : "Reconnecting"} title={online ? "Live" : "Reconnecting"} />
         </div>
         <div className="actions">
-          <button className={`btn ${help === "open" ? "on" : ""}`} onClick={() => setHelp(help === "open" ? "closed" : "open")}>How it works</button>
           <details className="menu more">
-            <summary className="btn more-btn" aria-label="More: viewing as, demo, export" title="Viewing as, demo, export">⋯</summary>
-            <div className="menu-body">
-              <label className="viewer" title="Changes only the You column and the connector link below it">
+            <summary className="btn more-btn" aria-label="More" title="More">⋯</summary>
+            <div className="menu-body" onClick={closeMenu}>
+              <button className="btn" onClick={() => setHelp(help === "open" ? "closed" : "open")}>How it works</button>
+              <a className="btn" href={`/vault/${safe}/report`}>Monday report</a>
+              <label className="viewer">
                 <span>Viewing as</span>
                 <select value={viewer} onChange={(e) => setViewer(e.target.value)}>
                   {active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                   {!active.length && <option value="xander">xander</option>}
                 </select>
               </label>
+              <p className="menu-sub">Team</p>
+              <button className="btn" onClick={() => setOpen("grouping")}>Grouping</button>
+              {KITS.map((k) => (
+                <button key={k.id} className="btn" onClick={() => send({ action: "kit.apply", kit: k.id })}>Add {k.name} kit</button>
+              ))}
               <p className="menu-sub">Demo</p>
-              <p className="hint">Sample data is <b>{ws.config.demoMode ? "visible to the AI" : "hidden from the AI"}</b>.</p>
               <button className="btn" onClick={() => send({ action: "demoMode", on: !ws.config.demoMode })}>
-                {ws.config.demoMode ? "Hide sample data from the AI" : "Show sample data to the AI"}
+                {ws.config.demoMode ? "Hide samples" : "Show samples"}
               </button>
-              <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save as demo start</button>
+              <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save demo start</button>
               <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
               <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
               <p className="menu-sub">Files</p>
-              <AddFileButton onFiles={(l) => sheet.onFiles(l)} label="Save a file…" />
-              <p className="hint">{fileCfg.blob === "vercel" ? "Stored in Vercel Blob (up to 25 MB each)." : "Vercel Blob isn't connected: files up to 730 KB are kept in the database. Connect Blob in Vercel → Storage for bigger files."}</p>
-              {fileCfg.anthropicKey ? (
-                <button className="btn" onClick={() => send({ action: "aiFiling", on: !ws.config.aiFiling })} title="Uses API credits: Claude reads files the rules weren't sure about">
-                  {ws.config.aiFiling ? "Stop classifying files with Claude (API)" : "Classify unsure files with Claude (API, paid)"}
+              <AddFileButton onFiles={(l) => sheet.onFiles(l)} label="Save file" />
+              <p className="muted">{fileCfg.blob === "vercel" ? "25 MB" : "730 KB"}</p>
+              {fileCfg.anthropicKey && (
+                <button className="btn" onClick={() => send({ action: "aiFiling", on: !ws.config.aiFiling })} title="Uses API credits">
+                  {ws.config.aiFiling ? "AI filing: on" : "AI filing: off"}
                 </button>
-              ) : <p className="hint">Files the rules aren&apos;t sure about wait in the Inbox for your own AI (no API cost).</p>}
+              )}
               <p className="menu-sub">Export</p>
               <a className="btn" href={`${api}?download=1`}>Everything (JSON)</a>
-              <a className="btn" href={`${api}?format=zip`}>Markdown files (zip)</a>
-              <a className="btn" href={`${api}?format=csv`}>Accounts for Clay (CSV)</a>
+              <a className="btn" href={`${api}?format=zip`}>Markdown (zip)</a>
+              <a className="btn" href={`${api}?format=csv`}>Accounts (CSV)</a>
               <label className="btn">Import JSON…
                 <input type="file" accept=".json,application/json" hidden onChange={async (e) => {
                   const f = e.target.files?.[0];
@@ -195,7 +200,6 @@ export default function VaultView({ secret }: { secret: string }) {
                   if (confirm("Import replaces EVERYTHING in the vault with this file. Export first if you want a backup. Continue?")) send({ action: "import", ws: data });
                 }} />
               </label>
-              <a className="btn" href={`/vault/${safe}/report`}>Monday report</a>
               <a className="btn" href={`/admin/${safe}`}>Workspaces</a>
               <a className="btn" href={`/capture/${safe}?user=${encodeURIComponent(viewer)}`}>Capture setup</a>
             </div>
@@ -203,7 +207,7 @@ export default function VaultView({ secret }: { secret: string }) {
         </div>
       </header>
 
-      {storage !== "redis" && <div className="warn">No database connected. Saves are only in memory. Add Upstash Redis in Vercel → Storage, then redeploy.</div>}
+      {storage !== "redis" && <div className="warn" title="Add Upstash Redis in Vercel → Storage, then redeploy.">No database · memory only</div>}
       {help === "open" && <HowItWorks ws={ws} viewer={viewer} close={() => setHelp("closed")} />}
       <Last30 ws={ws} isFlash={isFlash} openKey={setOpen} />
 
@@ -216,7 +220,7 @@ export default function VaultView({ secret }: { secret: string }) {
       <DropOverlay on={dropping} />
       {sheet.files && <SaveSheet env={fenv} files={sheet.files} preset={sheet.preset} close={sheet.close} />}
 
-      {open && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} viewer={viewer} captureKeys={captureKeys} toast={toast} fenv={fenv} />}
+      {open && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} viewer={viewer} captureKeys={captureKeys} toast={toast} fenv={fenv} suggestion={suggestion} />}
       <Toasts toasts={toasts} dismiss={dismiss} />
     </main>
   );
@@ -232,7 +236,8 @@ function Last30({ ws, isFlash, openKey }: { ws: Workspace; isFlash: (k: string) 
   return (
     <section className="last30" aria-label="Last 30 days">
       <MetricTile ws={ws} open={() => openKey("metric")} flash={isFlash("stat:corrections")} />
-      <h2>Last 30 days</h2>
+      <details className="more-stats">
+        <summary>30 days</summary>
       <ul>
         {stats.map((s) => (
           <li key={s.id} className={`stat ${isFlash(`stat:${s.id}`) ? "flash" : ""}`} data-stat={s.id} title={delta(s)}>
@@ -242,9 +247,15 @@ function Last30({ ws, isFlash, openKey }: { ws: Workspace; isFlash: (k: string) 
           </li>
         ))}
       </ul>
+      </details>
     </section>
   );
 }
+
+// A menu closes once you pick something in it.
+const closeMenu = (e: React.MouseEvent<HTMLElement>) => {
+  if ((e.target as HTMLElement).closest("button, a")) e.currentTarget.closest("details")?.removeAttribute("open");
+};
 
 // ---------- how it works ----------
 
@@ -277,7 +288,7 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProp
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const link = `${origin}/api/${secret}/${viewer}/mcp`;
   const copy = async () => {
-    try { await navigator.clipboard.writeText(link); toast("Connector link copied. Add it as a connector (MCP server) in your AI. Teach it my style shows the steps."); }
+    try { await navigator.clipboard.writeText(link); toast("Link copied ✓"); }
     catch { prompt("Copy this connector link:", link); }
   };
   const tiles = (list: Item[]) => list.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />);
@@ -288,23 +299,24 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProp
     <section className="area you">
       <div className="area-head">
         <h2>You <span className="as">{who(ws, viewer)}</span></h2>
-      </div>
-      <div className="row tight">
-        <button className="btn small" onClick={copy}>Copy my connector link</button>
-        <a className="btn small" href={`/start/${secret}?user=${viewer}`}>Teach it my style</a>
-        <button className="btn small" onClick={() => openKey("capture")}>Capture keys</button>
+        <details className="menu">
+          <summary className="btn small icon" aria-label="Your settings" title="Your settings">⚙</summary>
+          <div className="menu-body" onClick={closeMenu}>
+            <button className="btn" onClick={copy}>Copy my link</button>
+            <a className="btn" href={`/start/${secret}?user=${viewer}`}>Teach my style</a>
+            <button className="btn" onClick={() => openKey("capture")}>Capture keys</button>
+          </div>
+        </details>
       </div>
       <div className="area-body">
-        <Shelf title="Voice and how I work" count={profile.length} empty={<>Not set yet. Use <b>Teach it my style</b>, or tell your AI &quot;save my writing voice to Persona&quot;.</>}>
+        <Shelf title="Voice" count={profile.length} empty={<a className="btn small" href={`/start/${secret}?user=${viewer}`}>Teach my style</a>}>
           {tiles(profile)}
         </Shelf>
-        <Shelf title="Personal lessons" count={lessons.length} empty={<>Correct your AI and say &quot;save that for me&quot;. Only {who(ws, viewer)} gets these.</>}>
+        <Shelf title="Lessons" count={lessons.length} empty="None yet">
           {tiles(lessons)}
         </Shelf>
-        <Shelf title="My go-to prompts" count={prompts.length} empty="None yet.">
-          {tiles(prompts)}
-        </Shelf>
-        <FileStrip title="My files" files={filesAt(ws, "me", { owner: viewer })} env={fenv} add="me" empty={<>Drag a file anywhere and pick <b>Me</b>.</>} />
+        {prompts.length > 0 && <Shelf title="Prompts" count={prompts.length}>{tiles(prompts)}</Shelf>}
+        <FileStrip title="Files" files={filesAt(ws, "me", { owner: viewer })} env={fenv} add="me" empty="None yet" />
       </div>
     </section>
   );
@@ -314,21 +326,12 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProp
 
 type TeamTab = "playbook" | "lessons" | "examples" | "files" | "prompts" | "people" | "inbox";
 const TEAM_TABS: TeamTab[] = ["playbook", "lessons", "examples", "files", "prompts", "people", "inbox"];
-const TEAM_HINT: Record<TeamTab, string> = {
-  playbook: "Shared voice and skills. Persona loads the right ones for each kind of task.",
-  lessons: "Rules for everyone, or for one account. Trial lessons become active after a win.",
-  examples: "Approved work. Its pattern notes help similar accounts; its text stays with its client.",
-  files: "Saved files: best work to match, design references, and guides the team works from. Drag a file anywhere to add one.",
-  prompts: "Ready-made prompts for your AI: Persona's own, the team's, and yours. Copy one, or pick it from the connector's prompt menu.",
-  people: "Each person has their own connector link and private lessons. Click someone to edit, assign accounts or offboard.",
-  inbox: "Files waiting to be filed, notes you captured from LinkedIn, Gmail, any page or your Mac, and emailed lessons. Nothing reaches the AI as a rule until it's processed or approved.",
-};
 const EMPTY: Record<string, string> = {
-  playbook: "No playbook yet. Add a starter kit, or tell your AI \"save our proposal structure for the team\".",
-  lessons: "No team lessons yet. Correct your AI and say \"save that for the team\".",
-  examples: "No examples yet. When you like a draft, tell your AI \"save this as an example\".",
-  prompts: "No shared prompts yet.",
-  inbox: "Inbox is empty.",
+  playbook: "No playbook yet",
+  lessons: "No team lessons yet",
+  examples: "No examples yet",
+  prompts: "No prompts yet",
+  inbox: "Inbox is empty",
 };
 
 function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps & { viewer: string; toast: (t: string) => void }) {
@@ -355,34 +358,29 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
       : keys.length;
     return { id, label, count, dot: keys.some(isFlash) };
   });
-  const kit = KITS.find((k) => k.id === ws.config.kit)?.name;
+  const cur = tabs.find((t) => t.id === tab)!;
 
   return (
     <section className="area team">
       <div className="area-head">
         <h2>Team</h2>
-        <details className="menu">
-          <summary className="btn small">Starter kit ▾</summary>
-          <div className="menu-body">
-            <p className="hint">Now: {kit ?? (ws.config.kit === "none" ? "none" : "not applied")}. Adding a kit keeps what you have and fills in missing sections.</p>
-            {KITS.map((k) => (
-              <button key={k.id} className="btn" onClick={() => send({ action: "kit.apply", kit: k.id })}>Add {k.name} kit</button>
-            ))}
-          </div>
-        </details>
+        <label className={`team-pick ${tabs.some((t) => t.dot && t.id !== tab) ? "hot" : ""}`}>
+          <span className="sr-only">Section</span>
+          <select value={tab} onChange={(e) => setTab(e.target.value as TeamTab)} aria-label="Team section" data-count={cur.count}>
+            {tabs.map((t) => <option key={t.id} value={t.id}>{t.label}{t.count ? ` · ${t.count}` : ""}{t.dot && t.id !== tab ? " •" : ""}</option>)}
+          </select>
+        </label>
       </div>
-      <Tabs tabs={tabs} value={tab} onChange={(t) => setTab(t as TeamTab)} label="Team sections" />
-      <p className="hint tab-hint">{TEAM_HINT[tab]}</p>
       <div className="area-body">
         {tab === "people" ? (
-          <Grid label="People" after={<AddTile label="Invite a member" onClick={() => openKey("invite")} />}>
+          <Grid label="People" after={<AddTile label="Invite" onClick={() => openKey("invite")} />}>
             {ws.members.map((m) => <Tile key={m.id} t={memberTile(ws, m)} flash={isFlash(`member:${m.id}`)} onOpen={() => openKey(`member:${m.id}`)} />)}
           </Grid>
         ) : tab === "files" ? (
           <div className="files-panel">
-            <FileStrip title="Best work" files={bestWork(ws)} env={fenv} add="best" empty={<>Proposals and decks the team should match. Drag one in and pick <b>Team best work</b>.</>} />
-            <FileStrip title="Design" files={filesAt(ws, "design")} env={fenv} empty={<>A DESIGN.md or brand guide. It loads for PDF, deck and UI tasks.</>} />
-            <FileStrip title="Playbook" files={filesAt(ws, "playbook")} env={fenv} empty={<>Guides, SOPs, systems and prompts the team works from.</>} />
+            <FileStrip title="Best work" files={bestWork(ws)} env={fenv} add="best" empty="None yet" />
+            <FileStrip title="Design" files={filesAt(ws, "design")} env={fenv} empty="None yet" />
+            <FileStrip title="Playbook" files={filesAt(ws, "playbook")} env={fenv} empty="None yet" />
           </div>
         ) : tab === "inbox" ? (
           <div className="inbox-panel">
@@ -390,12 +388,9 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
             <NotesInbox ws={ws} viewer={viewer} send={send} openKey={openKey} isFlash={isFlash} toast={toast} />
             <Suggestions ws={ws} send={send} viewer={viewer} />
             {lists.inbox.length > 0 && (
-              <>
-                <b className="inbox-sub">Lessons</b>
-                <Grid label="inbox">
-                  {lists.inbox.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
-                </Grid>
-              </>
+              <Shelf title="Lessons" count={lists.inbox.length}>
+                {lists.inbox.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
+              </Shelf>
             )}
           </div>
         ) : tab === "prompts" ? (
@@ -412,7 +407,7 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
 
 // ---------- Accounts ----------
 
-function AccountsArea({ ws, isFlash, openKey, send, suggestion }: AreaProps) {
+function AccountsArea({ ws, isFlash, openKey, suggestion }: AreaProps) {
   const axes = effectiveAxes(ws);
   const hasGroups = ws.accounts.some((a) => a.group);
   const [byPref, setBy] = useStored<string>("persona:groupBy", "");
@@ -424,30 +419,23 @@ function AccountsArea({ ws, isFlash, openKey, send, suggestion }: AreaProps) {
     <section className="area accounts">
       <div className="area-head">
         <h2>Accounts <span className="count">{ws.accounts.length}</span></h2>
-        <button className="btn small" onClick={() => openKey("grouping")}>Grouping settings</button>
+        {ws.accounts.length > 0 && (
+          <select className="groupby" value={by} onChange={(e) => setBy(e.target.value)} aria-label="Group by">
+            {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        )}
       </div>
-      <div className="groupby" role="group" aria-label="Group accounts by">
-        <span className="hint">Group by</span>
-        {options.map((o) => (
-          <button key={o.id} className={`chip ${o.id === by ? "on" : ""}`} aria-pressed={o.id === by} onClick={() => setBy(o.id)}>{o.name}</button>
-        ))}
-      </div>
-      {suggestion && (
-        <div className="suggest" role="status">
-          <p><b>Suggested grouping.</b> {suggestion.explanation} {suggestion.groups.map((g) => `${g.label} (${g.accounts.length})`).join(" · ")}. Nothing changes until you confirm.</p>
-          <div className="row">
-            <button className="btn small primary" onClick={() => send({ action: "groups.apply", groups: suggestion.groups })}>Confirm</button>
-            <button className="btn small" onClick={() => openKey("grouping")}>Edit names</button>
-            <button className="btn small" onClick={() => send({ action: "groups.dismiss", key: suggestion.key })}>Reject</button>
-          </div>
-        </div>
-      )}
       <div className="area-body">
+        {suggestion && (
+          <button className="suggest-row" onClick={() => openKey("grouping")}>
+            <span>Grouping</span><span className="badge new">New</span>
+          </button>
+        )}
         {ws.accounts.length ? buckets.map((b) => (
           <Shelf key={b.label} title={b.label} count={b.accounts.length}>
-            {b.accounts.map((a) => <Tile key={a.slug} t={accountTile(ws, a, by)} flash={isFlash(`account:${a.slug}`)} onOpen={() => openKey(`account:${a.slug}`)} />)}
+            {b.accounts.map((a) => <Tile key={a.slug} t={accountTile(ws, a)} flash={isFlash(`account:${a.slug}`)} onOpen={() => openKey(`account:${a.slug}`)} />)}
           </Shelf>
-        )) : <p className="tile-empty">No accounts yet. Ask your AI to write for a client and it saves the brief here.</p>}
+        )) : <p className="tile-empty">No accounts yet</p>}
       </div>
     </section>
   );
@@ -459,10 +447,8 @@ function RunsArea({ ws, isFlash, openKey }: AreaProps) {
   const runs = [...ws.runs].reverse();
   return (
     <section className="area runs">
-      <Shelf title="Runs" count={runs.length} wide
-        action={<span className="hint">Every time the AI asked Persona for context. Open one to see the Persona card: why, lessons, your 30%, and how it went.</span>}
-        empty="No runs yet. Ask your AI to write something for a client.">
-        {runs.map((r) => <Tile key={r.id} direct t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}
+      <Shelf title="Runs" count={runs.length} wide empty="No runs yet">
+        {runs.map((r) => <Tile key={r.id} t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}
       </Shelf>
     </section>
   );
@@ -470,9 +456,9 @@ function RunsArea({ ws, isFlash, openKey }: AreaProps) {
 
 // ---------- the drawer ----------
 
-function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, viewer, captureKeys, toast, fenv }: {
+function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, viewer, captureKeys, toast, fenv, suggestion }: {
   k: string; ws: Workspace; send: Send; isFlash: (k: string) => boolean; api: string; secretPath: string; openKey: (k: string) => void; close: () => void;
-  viewer: string; captureKeys: CaptureKeyView[]; toast: (t: string) => void; fenv: FilesEnv;
+  viewer: string; captureKeys: CaptureKeyView[]; toast: (t: string) => void; fenv: FilesEnv; suggestion?: Suggestion;
 }) {
   const colon = k.indexOf(":");
   const kind = colon < 0 ? k : k.slice(0, colon);
@@ -490,7 +476,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
     return f ? <FileDrawer key={k} env={fenv} f={f} close={close} /> : <Gone close={close} />;
   }
   if (k === "metric") return <MetricDrawer ws={ws} close={close} openKey={openKey} />;
-  if (k === "grouping") return <Drawer title="Grouping settings" onClose={close}><GroupingSettings ws={ws} send={send} /></Drawer>;
+  if (k === "grouping") return <Drawer title="Grouping" onClose={close}><GroupingSettings ws={ws} send={send} suggestion={suggestion} openKey={openKey} /></Drawer>;
 
   if (kind === "item") {
     const i = ws.items.find((x) => x.id === id);
@@ -537,8 +523,8 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
         <MemberRow key={k} ws={ws} m={m} send={send} api={api} />
         {m.status === "active" && (
           <div className="links">
-            <p className="hint">Connector link (goes in whichever AI they use):<br /><code>{origin}/api/{secretPath}/{m.id}/mcp</code></p>
-            <p className="hint">Onboarding (free, runs in their own AI chat): <a href={`/start/${secretPath}?user=${m.id}`}>open their onboarding page</a></p>
+            <p>Connector<br /><code>{origin}/api/{secretPath}/{m.id}/mcp</code></p>
+            <p><a href={`/start/${secretPath}?user=${m.id}`}>Onboarding →</a></p>
           </div>
         )}
       </Drawer>
@@ -548,7 +534,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
 }
 
 function Gone({ close }: { close: () => void }) {
-  return <Drawer title="Gone" onClose={close}><p className="empty">This was deleted.</p></Drawer>;
+  return <Drawer title="Gone" onClose={close}><p className="empty">Deleted</p></Drawer>;
 }
 
 function InviteDrawer({ ws, send, secretPath, close }: { ws: Workspace; send: Send; secretPath: string; close: () => void }) {
@@ -560,7 +546,7 @@ function InviteDrawer({ ws, send, secretPath, close }: { ws: Workspace; send: Se
   );
 }
 
-function GroupingSettings({ ws, send }: { ws: Workspace; send: Send }) {
+function GroupingSettings({ ws, send, suggestion }: { ws: Workspace; send: Send; suggestion?: Suggestion; openKey?: (k: string) => void }) {
   const axes = effectiveAxes(ws);
   const [proposal, setProposal] = useState<Proposal | undefined>(undefined);
   const groups = [...new Set(ws.accounts.map((a) => a.group).filter(Boolean))] as string[];
@@ -570,17 +556,23 @@ function GroupingSettings({ ws, send }: { ws: Workspace; send: Send }) {
   };
   return (
     <div className="settings">
+      {suggestion && (
+        <div className="suggest" role="status" title={suggestion.explanation}>
+          <ul className="plain">{suggestion.groups.map((g) => <li key={g.label}><b>{g.label}</b> · {g.accounts.length}</li>)}</ul>
+          <div className="row">
+            <button className="btn primary" onClick={() => send({ action: "groups.apply", groups: suggestion.groups })}>Confirm</button>
+            <button className="btn" onClick={() => send({ action: "groups.dismiss", key: suggestion.key })}>Reject</button>
+          </div>
+        </div>
+      )}
       <h3>Axes</h3>
-      <p className="hint">The questions Persona asks about every account. Accounts that answer them alike count as similar and share pattern notes. Each axis is also a Group by option.</p>
       <AxesEditor axes={axes} send={send} />
-      <h3>Learned groups</h3>
-      <p className="hint">Persona can suggest groups from the axes. Nothing changes until you confirm.</p>
-      <div><button className="btn" onClick={propose}>Propose groupings</button></div>
-      {proposal === null && <p className="hint">Not enough signals yet. Add signals to at least two accounts (or ask your AI to diagnose them).</p>}
+      <h3>Groups</h3>
+      <div><button className="btn" onClick={propose}>Propose</button></div>
+      {proposal === null && <p className="hint">Not enough signals yet</p>}
       {proposal && <ProposalPanel p={proposal} ws={ws} send={send} done={() => setProposal(undefined)} />}
       {groups.length > 0 && (
         <>
-          <p className="hint">Rename a group:</p>
           <div className="chips">
             {groups.map((g) => (
               <button key={g} className="chip" onClick={() => { const to = prompt(`Rename group "${g}" to:`, g); if (to && to !== g) send({ action: "group.rename", from: g, to }); }}>{g} ✎</button>
@@ -593,93 +585,64 @@ function GroupingSettings({ ws, send }: { ws: Workspace; send: Send }) {
 }
 
 // ---------- tiles ----------
-
-const noSend: Send = async () => null;
+// Titles only; details on tap. Status is a badge only for Pending (yellow), else an icon.
 
 function itemTile(ws: Workspace, i: Item): TileData {
-  const c = i.type === "lesson" ? lessonCard(ws, i, noSend) : i.type === "example" ? exampleCard(ws, i, noSend) : itemCard(ws, i, noSend);
   const badges = i.status === "pending"
-    ? [{ text: "Pending", tone: "new" as const }, ...(i.conflict ? [{ text: "conflict", tone: "type" as const }] : []), ...(c.badges ?? []).filter((b) => b.tone !== "new" && b.text !== "pending")]
-    : [...(c.badges ?? []), ...tallyBadge(ws, i)];
-  return {
-    key: c.key, title: c.title, badges,
-    snippet: i.type === "lesson" ? (i.status === "pending" ? (evidenceLabel(i.evidence) || i.body) : undefined) : i.patternNotes || i.body,
-    meta: i.type === "example" ? `${who(ws, i.owner)} · ${ago(i.createdAt)}` : undefined,
-  };
+    ? [{ text: "Pending", tone: "new" as const }, ...(i.conflict ? [{ text: "⚠", tone: "type" as const }] : [])]
+    : i.status === "trial" ? [{ text: "◐", tone: "type" as const }] : [];
+  return { key: `item:${i.id}`, title: i.title, badges };
 }
 
-// Lessons and examples used in winning and losing runs: "won 2 · lost 1".
-function tallyBadge(ws: Workspace, i: Item) {
-  if (i.type !== "lesson" && i.type !== "example") return [];
+// "won 2 · lost 1" for lessons and examples (shown in their detail).
+export function tallyText(ws: Workspace, i: Item) {
   const t = outcomeTally(ws, i.id);
-  const text = [t.won ? `won ${t.won}` : "", t.lost ? `lost ${t.lost}` : ""].filter(Boolean).join(" · ");
-  return text ? [{ text, tone: "type" as const }] : [];
+  return [t.won ? `won ${t.won}` : "", t.lost ? `lost ${t.lost}` : ""].filter(Boolean).join(" · ");
 }
 
-function accountTile(ws: Workspace, a: Account, by: string): TileData {
-  const lessons = ws.items.filter((i) => i.type === "lesson" && (i.scope === `account:${a.slug}` || i.account === a.slug)).length;
-  const runs = ws.runs.filter((r) => r.account === a.slug).length;
-  const other = effectiveAxes(ws).find((x) => x.id !== by && a.signals?.[x.id]);
-  return {
-    key: `account:${a.slug}`, title: a.name, snippet: a.brief || "No brief yet.",
-    badges: [
-      ...(a.sample ? [{ text: "SAMPLE", tone: "sample" as const }] : []),
-      ...(by !== GROUP && a.group ? [{ text: a.group, tone: "type" as const }] : []),
-      ...(other ? [{ text: a.signals[other.id], tone: "client" as const }] : []),
-    ].slice(0, 2),
-    meta: [lessons && `${lessons} lesson${lessons > 1 ? "s" : ""}`, runs && `${runs} run${runs > 1 ? "s" : ""}`].filter(Boolean).join(" · ") || undefined,
-  };
+function accountTile(ws: Workspace, a: Account): TileData {
+  return { key: `account:${a.slug}`, title: a.name, badges: a.sample ? [{ text: "sample", tone: "sample" as const }] : [] };
 }
 
+const OUTCOME_ICON: Record<string, string> = { won: "✓", meeting: "●", replied: "↩", lost: "✕", no_response: "–" };
 function runTile(ws: Workspace, r: Run): TileData {
-  const acct = accountName(ws, r.account);
   return {
-    key: `run:${r.id}`, title: r.task, snippet: r.diagnosis,
-    badges: [
-      ...(acct ? [{ text: acct, tone: "client" as const }] : []),
-      r.outcome ? { text: OUTCOME_LABEL[r.outcome], tone: POSITIVE.includes(r.outcome) ? ("team" as const) : ("me" as const) } : { text: "How did it go?", tone: "type" as const },
-    ],
-    meta: `${who(ws, r.user)} · ${ago(r.createdAt)}`,
+    key: `run:${r.id}`, title: r.task,
+    badges: r.outcome ? [{ text: OUTCOME_ICON[r.outcome] ?? "·", tone: POSITIVE.includes(r.outcome) ? ("team" as const) : ("me" as const), label: OUTCOME_LABEL[r.outcome] }] : [],
   };
 }
 
 function memberTile(ws: Workspace, m: Member): TileData {
-  const sees = m.allAccounts ? "all accounts" : m.accounts.map((s) => accountName(ws, s)).join(", ") || "only accounts they create";
-  const lessons = ws.items.filter((i) => i.type === "lesson" && i.scope === "me" && i.owner === m.id).length;
-  return {
-    key: `member:${m.id}`, title: m.name, snippet: `Sees ${sees}.`,
-    badges: [{ text: m.role, tone: "type" }, ...(m.status === "left" ? [{ text: "left", tone: "warm" as const }] : [])],
-    meta: `${lessons} private lesson${lessons === 1 ? "" : "s"}`,
-  };
+  return { key: `member:${m.id}`, title: m.name, badges: m.status === "left" ? [{ text: "left", tone: "warm" as const }] : [] };
 }
 
-// The toast line for something that just appeared.
+// The toast line for something that just appeared: at most 3 words of our own,
+// then the thing's own name.
 function describe(ws: Workspace, k: string): string {
   const id = k.slice(k.indexOf(":") + 1);
+  const q = (t: string, n = 60) => `“${t.length > n ? `${t.slice(0, n - 1)}…` : t}”`;
   if (k.startsWith("item:")) {
     const i = ws.items.find((x) => x.id === id);
     if (!i) return "Vault updated";
-    if (i.status === "pending") return "New lesson waiting in Team → Inbox";
-    if (i.type === "lesson") return `New lesson (${i.scope === "me" ? `only ${who(ws, i.owner)}` : "team"}): “${i.title.slice(0, 80)}”`;
-    if (i.type === "example") return `New example: ${i.title}`;
-    return `Saved “${i.title}” to ${i.scope === "me" ? `${who(ws, i.owner)}'s profile` : "the team playbook"}`;
+    if (i.status === "pending") return `Inbox · ${q(i.title)}`;
+    if (i.type === "lesson") return `New lesson · ${i.scope === "me" ? "Me" : "Team"} · ${q(i.title)}`;
+    if (i.type === "example") return `New example · ${q(i.title)}`;
+    return `Saved · ${q(i.title)}`;
   }
-  if (k.startsWith("account:")) return `New account: ${accountName(ws, id)}`;
+  if (k.startsWith("account:")) return `New account · ${accountName(ws, id)}`;
   if (k.startsWith("run:")) {
     const r = ws.runs.find((x) => x.id === id);
-    return r ? `${who(ws, r.user)} asked Persona: “${r.task.slice(0, 70)}”` : "New run";
+    return r ? `New run · ${q(r.task)}` : "New run";
   }
-  if (k.startsWith("member:")) return `New member: ${who(ws, id)}`;
+  if (k.startsWith("member:")) return `New member · ${who(ws, id)}`;
   if (k.startsWith("file:")) {
     const f = ws.files?.find((x) => x.id === id);
     if (!f) return "New file";
-    return f.status === "holding"
-      ? `${f.filename} is waiting in Team → Inbox${f.suggestion ? `: suggested ${placeLabel(ws, { destination: f.suggestion.destination, role: f.suggestion.role, status: "filed" })}` : ""}`
-      : `Saved ${f.filename} to ${placeLabel(ws, f)}${f.auto ? " (auto-filed)" : ""}`;
+    return f.status === "holding" ? `Inbox · ${f.filename}` : `${f.filename} → ${placeLabel(ws, f)}${f.auto ? " · Auto" : ""}`;
   }
   if (k.startsWith("note:")) {
     const n = ws.notes?.find((x) => x.id === id);
-    return n ? `New note from ${n.app === "mac" ? "the Mac shortcut" : n.app === "browser" ? "the browser" : n.app === "gmail" ? "Gmail" : "LinkedIn"}: “${n.text.slice(0, 60)}”` : "New note";
+    return n ? `New note · ${q(n.text)}` : "New note";
   }
   return "Vault updated";
 }

@@ -2,81 +2,83 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Persona capture</title>
+  <title>Persona</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <header>
-    <img src="icons/icon32.png" alt="" width="20" height="20">
-    <b>Persona capture</b>
-    <span class="muted" id="version"></span>
-    <button class="link" id="toggle-settings" type="button">Settings</button>
+    <img src="icons/icon32.png" alt="" width="24" height="24">
+    <b>Persona</b>
+    <span class="dot" id="dot" role="img" aria-label="Not connected"></span>
+    <button class="icon" id="toggle-settings" type="button" aria-label="Settings" aria-expanded="false">⚙</button>
   </header>
 
   <section id="setup" hidden>
-    <h2>Connect to Persona</h2>
-    <label>Persona address
-      <input id="address" type="url" placeholder="https://your-project.vercel.app" autocomplete="off" spellcheck="false">
+    <h1>Connect</h1>
+    <label>Address
+      <input id="address" type="url" placeholder="https://…vercel.app" autocomplete="off" spellcheck="false">
     </label>
-    <label>Capture key
+    <label>Key
       <input id="key" type="password" placeholder="pcap_…" autocomplete="off" spellcheck="false">
     </label>
-    <button class="btn primary" id="save-settings" type="button">Save and test</button>
-    <p class="hint">Both are on your Persona capture page (vault → You → Capture keys → Set up). The key can only add notes; it can't read your vault. Never paste your vault link here.</p>
+    <p class="status" id="setup-status" role="status"></p>
+    <button class="btn primary wide" id="save-settings" type="button">Connect</button>
   </section>
 
   <main id="main" hidden>
-    <p class="status ok" id="connected"></p>
     <div class="banner" id="error" role="alert" hidden>
       <span id="error-text"></span>
-      <button class="link" id="error-dismiss" type="button">OK</button>
+      <button class="icon small" id="error-dismiss" type="button" aria-label="Dismiss">✕</button>
     </div>
 
-    <button class="btn primary wide" id="capture" type="button">Save from this tab</button>
-    <button class="btn wide" id="learn" type="button" hidden>Learn from this</button>
-    <button class="btn wide" id="check" type="button" hidden>Check with Persona</button>
-    <p class="hint center" id="shortcut"></p>
+    <button class="btn primary wide" id="capture" type="button">Save</button>
     <div class="row2">
-      <button class="btn" id="save-page" type="button">Save this page</button>
-      <button class="btn" id="region" type="button">Screenshot a region</button>
+      <button class="btn" id="save-page" type="button">Page</button>
+      <button class="btn" id="learn" type="button" hidden>Learn</button>
+      <button class="btn" id="check" type="button" hidden>Check</button>
+      <button class="btn" id="region" type="button">Region</button>
     </div>
-    <p class="hint center" id="file-shortcuts"></p>
-
-    <section id="last" hidden>
-      <h2>Last capture</h2>
-      <p class="preview" id="last-text"></p>
-      <p class="meta" id="last-meta"></p>
-      <div class="hints" role="group" aria-label="Who is this for?">
-        <span class="muted">For</span>
-        <button class="chip" data-hint="me" type="button">Me</button>
-        <button class="chip" data-hint="team" type="button">Team</button>
-        <button class="chip" data-hint="account" type="button">An account</button>
-      </div>
-      <textarea id="note" rows="2" placeholder="Add a note: why it matters, what to do with it"></textarea>
-      <button class="btn" id="add-note" type="button">Add note</button>
-      <p class="status" id="last-status" role="status"></p>
-    </section>
-
-    <section id="downloads">
-      <h2>Downloads</h2>
-      <label class="inline">Ask to save a download
-        <select id="download-mode">
-          <option value="docs">Only PDF, DOCX, MD</option>
-          <option value="all">Ask on every download</option>
-          <option value="off">Off</option>
-        </select>
-      </label>
-      <p class="hint" id="download-status"></p>
-      <button class="btn" id="allow-downloads" type="button" hidden>Allow download prompts</button>
-    </section>
 
     <section id="recent" hidden>
-      <h2>Recent</h2>
       <ul id="history"></ul>
+      <button class="link" id="all" type="button" aria-expanded="false">All</button>
+    </section>
+
+    <section id="all-panel" hidden>
+      <section id="last" hidden>
+        <p class="preview" id="last-text"></p>
+        <div class="hints" role="group" aria-label="For">
+          <button class="chip" data-hint="me" type="button">Me</button>
+          <button class="chip" data-hint="team" type="button">Team</button>
+          <button class="chip" data-hint="account" type="button">Account</button>
+        </div>
+        <textarea id="note" rows="2" placeholder="Note"></textarea>
+        <button class="btn wide" id="add-note" type="button">Add note</button>
+        <p class="status" id="last-status" role="status"></p>
+      </section>
+      <ul id="history-all"></ul>
     </section>
   </main>
 
-  <footer class="hint">Sends only what you save, and only when you ask: a selection with the page's address and title, a file, a page's text and screenshot, or a region you drag. On Gmail: only the subject and sender, never the email.</footer>
+  <section id="settings" hidden>
+    <h2>Connection</h2>
+    <p class="row"><span id="connected"></span><button class="btn" id="edit-key" type="button">Change</button></p>
+    <h2>Downloads</h2>
+    <select id="download-mode" aria-label="Ask on downloads">
+      <option value="docs">PDF, DOCX, MD</option>
+      <option value="all">Every download</option>
+      <option value="off">Off</option>
+    </select>
+    <p class="status" id="download-status"></p>
+    <button class="btn wide" id="allow-downloads" type="button" hidden>Allow</button>
+    <h2>Shortcuts</h2>
+    <ul class="keys" id="keys"></ul>
+    <details class="help">
+      <summary aria-label="Privacy">?</summary>
+      <p>Sends only what you save, only when you ask. Gmail: subject and sender; Learn and Check read one email or draft when tapped.</p>
+    </details>
+    <p class="version" id="version"></p>
+  </section>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

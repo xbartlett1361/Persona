@@ -83,8 +83,8 @@ async function fromPending(id) {
   const blob = await (await fetch(p.dataUrl)).blob();
   file = { blob, filename: p.filename, mime: p.mime, text: p.text, source_url: p.source_url };
   showFile(p.filename, p.mime, blob.size, p.dataUrl);
-  if (p.what === "page") detail(`${sizeLabel(blob.size)} · ${p.mime === "text/markdown" ? "the page's text" : "a screenshot of the whole page, plus its text"}`);
-  if (p.what === "screenshot") detail(`${sizeLabel(blob.size)} · screenshot. Your AI looks at it when you process the Inbox; screenshots are deleted after 30 days unless pinned.`);
+  if (p.what === "page") detail(`${sizeLabel(blob.size)} · ${p.mime === "text/markdown" ? "text" : "page + text"}`);
+  if (p.what === "screenshot") detail(`${sizeLabel(blob.size)} · kept 30 days`);
 }
 
 async function fromLink(raw) {
@@ -98,7 +98,7 @@ async function fromLink(raw) {
   const google = ["gdoc", "gslides", "gsheet"].includes(link.kind);
   const hinted = q.get("name") || link.filename || (google && title ? nameFromTitle(title, ".pdf") : "") || baseName(new URL(link.fileUrl).pathname);
   showFile(hinted || hostOf(raw), "", 0);
-  detail(`Getting it from ${hostOf(link.fileUrl)}…`);
+  detail(`${hostOf(link.fileUrl)}…`);
   const origin = link.permission ?? `${new URL(link.fileUrl).origin}/*`;
   const signedIn = await chrome.permissions.contains({ origins: [origin] }).catch(() => false);
 
@@ -117,8 +117,8 @@ async function fromLink(raw) {
   // Google needs you signed in: offer the permission first (Persona can still fetch public docs).
   if (link.permission === "https://docs.google.com/*" && !signedIn) {
     byUrl = { url: raw, filename: hinted };
-    detail("Persona fetches it when you save, if it's shared publicly.");
-    $("permission-text").textContent = "To save Google Docs only you can open, allow Persona to read docs.google.com (asked once).";
+    detail("Fetched on save");
+    $("permission-text").textContent = "Private doc?";
     $("permission").hidden = false;
     $("allow").onclick = () => grant(link, origin, tryFetch);
     return;
@@ -128,7 +128,7 @@ async function fromLink(raw) {
     // Too big to send from Chrome: Persona fetches it itself, if it's public.
     byUrl = { url: link.fileUrl, filename: got.filename };
     showFile(got.filename, got.mime, got.blob.size);
-    detail(`${sizeLabel(got.blob.size)}: Persona fetches it from ${hostOf(link.fileUrl)} when you save.`);
+    detail(`${sizeLabel(got.blob.size)} · fetched on save`);
     return;
   }
   if (got.ok) {
@@ -138,10 +138,10 @@ async function fromLink(raw) {
   }
   // Chrome couldn't fetch it: Persona fetches public files itself...
   byUrl = { url: raw, filename: hinted };
-  detail(`Persona fetches it from ${hostOf(link.fileUrl)} when you save.`);
+  detail("Fetched on save");
   // ...and if it needs you signed in, you can let the extension fetch it.
   if (got.blocked && !signedIn) {
-    $("permission-text").textContent = `If it needs you signed in to ${hostOf(link.fileUrl)}, allow Persona to fetch it.`;
+    $("permission-text").textContent = `Signed in to ${hostOf(link.fileUrl)}?`;
     $("permission").hidden = false;
     $("allow").onclick = () => grant(link, origin, tryFetch);
   }
@@ -154,7 +154,7 @@ async function grant(link, origin, tryFetch) {
     return;
   }
   $("permission").hidden = true;
-  detail("Getting it…");
+  detail("…");
   const got = await tryFetch("include");
   if (got.ok) {
     byUrl = null;

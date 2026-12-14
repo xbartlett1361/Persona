@@ -48,10 +48,10 @@ function Frame({ c, onCall }: { c: CardSpec; onCall: (l: LogLine) => void }) {
 
   return (
     <div className="card-frame" data-card={c.id}>
-      <div className="card-frame-head"><b>{c.title}</b> <span className="muted">tool: {c.tool} · {status}</span></div>
+      <div className="card-frame-head"><b>{c.title}</b> <span className={`live-dot ${status === "connected" ? "" : "off"}`} role="img" aria-label={status} title={`${c.tool} · ${status}`} /></div>
       <iframe ref={ref} title={c.title} sandbox="allow-scripts allow-forms allow-popups" style={{ height }} />
-      <details>
-        <summary>Plain-text version (what the AI shows if the card can&apos;t render)</summary>
+      <details className="fold">
+        <summary>Text</summary>
         <pre>{c.text}</pre>
       </details>
     </div>
@@ -64,18 +64,18 @@ export default function CardsPreview({ secret, cards }: { secret: string; cards:
   return (
     <main className="admin cards-preview">
       <header className="top">
-        <div className="brand">Persona <span className="muted">cards</span></div>
-        <a className="btn" href={`/vault/${encodeURIComponent(secret)}`}>Open the vault</a>
+        <div className="brand">Persona <span className="ws-name">Cards</span></div>
+        <a className="btn" href={`/vault/${encodeURIComponent(secret)}`}>Vault</a>
       </header>
-      <p className="lead">The cards Claude and ChatGPT show after a draft, with sample data, through the same MCP Apps bridge the chat apps use. Buttons don&apos;t save here (except the save box, which really saves): the log shows the exact tool call each button makes.</p>
       <div className="cards-grid">
         {cards.map((c) => <Frame key={c.id} c={c} onCall={onCall} />)}
       </div>
-      <h2>Tool calls from the cards</h2>
-      <ol className="call-log">
-        {log.length === 0 && <li className="muted">Click a button in a card.</li>}
-        {log.map((l, i) => <li key={i}><code>{l.tool}</code> from card {l.card}: <code>{JSON.stringify(l.args)}</code></li>)}
-      </ol>
+      <details className="fold call-fold" open={log.length > 0}>
+        <summary>Log · {log.length}</summary>
+        <ol className="call-log">
+          {log.map((l, i) => <li key={i}><code>{l.tool}</code> from card {l.card}: <code>{JSON.stringify(l.args)}</code></li>)}
+        </ol>
+      </details>
     </main>
   );
 }

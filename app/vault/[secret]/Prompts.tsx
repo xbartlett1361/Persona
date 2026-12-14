@@ -29,7 +29,7 @@ export function PromptsPanel({ ws, viewer, viewerName, send, isFlash, openKey, t
     })),
   ];
   const copy = async (r: Row) => {
-    if (await copyText(r.text)) toast(`Copied "${r.title}". Paste it in your AI chat (fill in anything in [brackets]).`);
+    if (await copyText(r.text)) toast("Copied ✓");
     else window.prompt("Copy this prompt:", r.text);
   };
   return (
@@ -38,8 +38,7 @@ export function PromptsPanel({ ws, viewer, viewerName, send, isFlash, openKey, t
         {rows.map((r) => (
           <li key={r.key} className={`prompt-row ${r.itemId && isFlash(`item:${r.itemId}`) ? "flash" : ""}`} data-prompt={r.key}>
             <div className="prompt-main" onClick={() => setOpen(open === r.key ? null : r.key)}>
-              <b>{r.title}</b> <span className="badge team">{r.scope}</span>
-              <p className={`prompt-desc ${open === r.key ? "open" : ""}`}>{r.description}</p>
+              <b title={r.description}>{r.title}</b> <span className="badge team">{r.scope}</span>
               {open === r.key && <pre className="prompt-text">{r.text}</pre>}
             </div>
             <div className="prompt-actions">
@@ -50,9 +49,8 @@ export function PromptsPanel({ ws, viewer, viewerName, send, isFlash, openKey, t
         ))}
       </ul>
       {adding ? <AddPrompt viewer={viewer} viewerName={viewerName} send={send} done={() => setAdding(false)} /> : (
-        <button className="btn small" onClick={() => setAdding(true)}>+ Add a prompt</button>
+        <button className="btn small" onClick={() => setAdding(true)}>+ Add</button>
       )}
-      <p className="hint">In Claude these are also in the chat&apos;s <b>+</b> menu under the Persona connector.</p>
     </div>
   );
 }

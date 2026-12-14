@@ -29,7 +29,7 @@ function SuggestionRow({ s, ws, send, viewer }: { s: Suggestion; ws: Workspace; 
       <p className="suggestion-text">{s.kind === "retire" && lesson ? <>“{lesson.title}” · {s.text}</> : s.text}</p>
       {label && <span className="badge type">{label}</span>}
       {s.kind === "gap" && (
-        <input className="note" placeholder="The missing rule" value={text} onChange={(e) => setText(e.target.value)} aria-label="Missing lesson" />
+        <input className="note" placeholder="Lesson" value={text} onChange={(e) => setText(e.target.value)} aria-label="Missing lesson" />
       )}
       <div className="row">
         {s.kind === "merge" && <button className="btn primary" onClick={() => send({ action: "suggestion.merge", key: s.key, items: s.items!, text })}>Team</button>}

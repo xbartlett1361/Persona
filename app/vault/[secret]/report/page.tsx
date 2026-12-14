@@ -20,7 +20,7 @@ export default async function ReportPage({ params }: { params: Promise<{ secret:
   return (
     <main className="report">
       <header className="top">
-        <div className="brand">Persona <span className="muted">{meta.name}</span></div>
+        <div className="brand">Persona <span className="ws-name">{meta.name}</span></div>
         <a className="btn" href={vault}>Vault</a>
       </header>
       <h1>{day(r.from)} – {day(r.to)}</h1>
@@ -42,7 +42,7 @@ export default async function ReportPage({ params }: { params: Promise<{ secret:
                     return <li key={i}>{h ? <a href={h}>{d.text}</a> : d.text}{d.sub && <span className="muted"> · {d.sub}</span>}</li>;
                   })}
                 </ul>
-              ) : <p className="muted">Nothing this week.</p>}
+              ) : <p className="muted">None</p>}
             </details>
           </li>
         ))}

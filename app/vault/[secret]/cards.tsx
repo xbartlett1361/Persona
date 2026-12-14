@@ -78,7 +78,7 @@ function LessonJudging({ ws, l, send }: { ws: Workspace; l: Item; send: Send }) 
     <div className="judging">
       {stats.map((s) => (
         <div key={s.group} className="stat">
-          <b>{s.group}</b>: used {s.runs}× · {s.judged ? `${s.wins} good, ${s.losses} bad${s.won ? `, ${s.won} won` : ""}` : "no outcomes yet"}
+          <b>{s.group}</b> · {s.runs}× · {s.judged ? `${s.wins} ✓ ${s.losses} ✕${s.won ? ` · ${s.won} won` : ""}` : "—"}
         </div>
       ))}
       {flags.map((f) => (
@@ -93,8 +93,7 @@ function LessonJudging({ ws, l, send }: { ws: Workspace; l: Item; send: Send }) 
       ))}
       {promote && (
         <div className="row">
-          <span className="hint">Trial lesson with a win.</span>
-          <button className="btn primary" onClick={() => send({ action: "lesson.promote", id: l.id })}>Promote to active</button>
+          <button className="btn primary" onClick={() => send({ action: "lesson.promote", id: l.id })}>Promote</button>
         </div>
       )}
     </div>
@@ -188,10 +187,9 @@ export function AxesEditor({ axes, send }: { axes: Axis[]; send: Send }) {
         </div>
       ))}
       <div className="row">
-        <button className="btn" onClick={() => setList([...list, { id: `axis_${Date.now().toString(36)}`, name: "" }])}>Add axis</button>
-        <button className="btn primary" onClick={() => send({ action: "axes.set", axes: list })}>Save axes</button>
+        <button className="btn" onClick={() => setList([...list, { id: `axis_${Date.now().toString(36)}`, name: "" }])}>+ Axis</button>
+        <button className="btn primary" onClick={() => send({ action: "axes.set", axes: list })}>Save</button>
       </div>
-      <p className="hint">e.g. &quot;Practice area&quot; or &quot;Firm size&quot; for a company selling to law firms. Renaming keeps existing values.</p>
     </div>
   );
 }
@@ -201,11 +199,11 @@ export function ProposalPanel({ p, ws, send, done }: { p: NonNullable<Proposal>;
   const name = (slug: string) => ws.accounts.find((a) => a.slug === slug)?.name ?? slug;
   return (
     <div className="proposal">
-      <p><b>Suggested:</b> {p.explanation}</p>
+      <p title={p.explanation}><b>Suggested</b></p>
       {p.groups.map((g, i) => (
         <div key={g.label} className="prop-group">
           <input value={labels[i]} onChange={(e) => setLabels(labels.map((l, j) => (j === i ? e.target.value : l)))} aria-label="Group name" />
-          <span className="hint">{g.accounts.map(name).join(", ")}</span>
+          <span className="muted">{g.accounts.map(name).join(", ")}</span>
         </div>
       ))}
       <div className="row">

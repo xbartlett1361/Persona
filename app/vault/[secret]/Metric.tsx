@@ -56,13 +56,13 @@ export function MetricDrawer({ ws, close, openKey }: { ws: Workspace; close: () 
         <summary>?</summary>
         <p className="hint">Per draft: lessons proposed + edits before sending + redrafts. Weekly average.</p>
       </details>
-      {!weeks.length && <p className="empty">No drafts yet.</p>}
+      {!weeks.length && <p className="empty">No drafts yet</p>}
       <h3>Weeks</h3>
       {weeks.map((w, i) => (
         <details key={w.week} className="metric-week" open={i === 0} data-week={w.week}>
           <summary>
             <span>{weekLabel(w.week)}{i === weeks.length - 1 && weeks.length > 1 ? " · week 1" : ""}</span>
-            <span className="nums"><b>{fmt(w.avg)}</b><span>{w.corrections} / {w.drafts} drafts</span></span>
+            <span className="nums"><b>{fmt(w.avg)}</b><span>{w.corrections}/{w.drafts}</span></span>
           </summary>
           <WeekRuns ws={ws} w={w} openKey={openKey} />
         </details>

@@ -13,7 +13,7 @@ const APP_LABEL: Record<Note["app"], string> = { browser: "Web", gmail: "Gmail",
 const PROCESS_PROMPT = PERSONA_PROMPTS.find((p) => p.id === "persona-process-notes")!.text({});
 
 async function copy(text: string, toast: (t: string) => void, what: string) {
-  try { await navigator.clipboard.writeText(text); toast(`Copied ${what}. Paste it in your AI chat.`); }
+  try { await navigator.clipboard.writeText(text); toast("Copied ✓"); }
   catch { window.prompt(`Copy ${what}:`, text); }
 }
 
@@ -61,27 +61,25 @@ export function NotesInbox({ ws, viewer, send, openKey, isFlash, toast }: {
   return (
     <div className="notes">
       <div className="row tight notes-head">
-        <b>Captured notes</b> <span className="muted">{open.length} to process</span>
+        <b>Notes</b> <span className="count">{open.length}</span>
         <span className="spacer" />
-        <button className="btn small" onClick={() => copy(PROCESS_PROMPT, toast, "the process prompt")}>Copy process prompt</button>
-        <button className="btn small ghost" onClick={() => openKey("capture")}>Set up capture</button>
+        <button className="btn small" onClick={() => copy(PROCESS_PROMPT, toast, "the process prompt")}>Copy prompt</button>
       </div>
-      {open.length === 0 && <p className="tile-empty">No notes waiting. Save text from LinkedIn, Gmail or any page with the Persona extension, or from any Mac app with the shortcut.</p>}
+      {open.length === 0 && <p className="tile-empty">No notes waiting</p>}
       <ul className="note-list">{open.map((n) => <NoteRow key={n.id} ws={ws} n={n} send={send} openKey={openKey} isFlash={isFlash} />)}</ul>
       {done.length > 0 && (
         <>
-          <button className="link small" onClick={() => setShowDone(!showDone)}>{showDone ? "Hide" : "Show"} {done.length} processed or dismissed</button>
+          <button className="link small" onClick={() => setShowDone(!showDone)}>{showDone ? "Less" : `Done · ${done.length}`}</button>
           {showDone && <ul className="note-list">{done.map((n) => <NoteRow key={n.id} ws={ws} n={n} send={send} openKey={openKey} isFlash={isFlash} />)}</ul>}
         </>
       )}
-      <p className="hint">{viewer && "Notes are processed in chat: paste the process prompt (or pick persona-process-notes from the connector's menu)."}</p>
     </div>
   );
 }
 
 export function NoteDrawer({ ws, n, send, openKey, close, isFlash }: { ws: Workspace; n: Note; send: Send; openKey: (k: string) => void; close: () => void; isFlash: (k: string) => boolean }) {
   return (
-    <Drawer title="Captured note" onClose={close}>
+    <Drawer title="Note" onClose={close}>
       <ul className="note-list"><NoteRow ws={ws} n={n} send={send} openKey={openKey} isFlash={isFlash} expanded /></ul>
     </Drawer>
   );
@@ -95,12 +93,12 @@ export function CaptureDrawer({ keys, viewer, viewerName, secret, send, close, t
   const [fresh, setFresh] = useState<string | null>(null);
   return (
     <Drawer title={`Capture keys · ${viewerName}`} onClose={close}>
-      <p className="hint">A capture key lets the Persona browser extension and the Mac shortcut <b>add notes</b> for {viewerName}. It can&apos;t read anything in Persona. Your vault secret never goes into them. Revoke a key any time.</p>
+      <details className="fold help"><summary aria-label="Help">?</summary><p>Write-only: adds notes and files for {viewerName}, reads nothing. The vault secret never goes in.</p></details>
       <ul className="key-list">
-        {mine.length === 0 && <li className="muted">No capture keys yet.</li>}
+        {mine.length === 0 && <li className="muted">No keys yet</li>}
         {mine.map((k) => (
           <li key={k.key} className={`key-row ${fresh === k.key ? "flash" : ""}`} data-key={k.key}>
-            <div><b>{k.label}</b> <span className="muted">made {ago(k.createdAt)}{k.lastUsedAt ? ` · last used ${ago(k.lastUsedAt)} · ${k.count ?? 0} notes` : " · not used yet"}</span>
+            <div><b>{k.label}</b> <span className="muted">{k.lastUsedAt ? `${ago(k.lastUsedAt)} · ${k.count ?? 0}` : "unused"}</span>
               <code className="key-code">{k.key}</code></div>
             <div className="row tight">
               <button className="btn small" onClick={() => copy(k.key, toast, "the capture key")}>Copy</button>
@@ -110,14 +108,14 @@ export function CaptureDrawer({ keys, viewer, viewerName, secret, send, close, t
         ))}
       </ul>
       <div className="row tight">
-        <input className="key-label" value={label} placeholder="Label, e.g. Chrome on my laptop" onChange={(e) => setLabel(e.target.value)} />
+        <input className="key-label" value={label} placeholder="Label" aria-label="Key label" onChange={(e) => setLabel(e.target.value)} />
         <button className="btn primary small" onClick={async () => {
           const r = await send({ action: "capture.create", user: viewer, label });
           const k = (r?.created as CaptureKeyView | undefined)?.key;
-          if (k) { setFresh(k); setLabel(""); toast("New capture key made. Copy it into the extension or the Mac shortcut."); }
-        }}>Make a capture key</button>
+          if (k) { setFresh(k); setLabel(""); toast("Key made ✓"); }
+        }}>Make key</button>
       </div>
-      <p><a className="btn small" href={`/capture/${secret}?user=${encodeURIComponent(viewer)}`}>Set up the extension and Mac shortcut →</a></p>
+      <p><a className="btn small" href={`/capture/${secret}?user=${encodeURIComponent(viewer)}`}>Setup →</a></p>
     </Drawer>
   );
 }
