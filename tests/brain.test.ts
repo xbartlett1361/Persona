@@ -4,22 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryKV, useKV } from "../lib/kv";
 import { loadWorkspace, writeWorkspace } from "../lib/repo";
-import { registerTools } from "../lib/tools";
 import { pinned } from "../lib/scope";
 import { receipt, weekly, metric, trendLabel, correctionsFor, weekOf, isDraft } from "../lib/brain";
 import type { Run, Workspace } from "../lib/types";
-import { realWs, item, account, at } from "./helpers";
-
-type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> };
-export function tools(user = "xander") {
-  const cbs: Record<string, (a: Record<string, unknown>) => Promise<Result>> = {};
-  const fake = { registerTool: (name: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[name] = cb; } };
-  registerTools(fake as never, user, { vault: "https://persona.example/vault/s3cret" });
-  return async (name: string, args: Record<string, unknown>) => {
-    const r = await pinned(() => cbs[name](args));
-    return { text: r.content[0].text, error: !!r.isError, data: r.structuredContent };
-  };
-}
+import { realWs, item, account, at, tools } from "./helpers";
 
 const run = (p: Partial<Run> & Pick<Run, "id">): Run => ({ user: "xander", task: "Write a cold email", taskType: "cold_email", diagnosis: "", used: [], createdAt: at, ...p });
 

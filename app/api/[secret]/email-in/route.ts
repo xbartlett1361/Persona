@@ -5,6 +5,8 @@
 // nothing reaches the AI until it's approved in the vault inbox.
 // An email with attachments saves each attachment as a file instead: the
 // email's text is the note, and a line "to: Sparcle" says where they go.
+// A sent email a member bcc'd here is compared with the AI's draft (nothing else is kept),
+// and a forwarded client email becomes a feedback lesson for that account.
 import { isValidSecret, WRONG_SECRET } from "@/lib/util";
 import { loadWorkspace, putItem, logError } from "@/lib/repo";
 import { normalizeInbound, inboxItems, emailFileNote } from "@/lib/inbox";
@@ -12,6 +14,8 @@ import { saveFile } from "@/lib/files";
 import { parseDestination, TEAM_INBOX } from "@/lib/files-shared";
 
 import { pinned } from "@/lib/scope";
+import { learnFromSent, saveFeedback } from "@/lib/learn-store";
+import { runTag } from "@/lib/learn";
 
 export const dynamic = "force-dynamic";
 
@@ -20,10 +24,21 @@ async function postImpl(req: Request, { params }: { params: Promise<{ secret: st
   try {
     const email = normalizeInbound(await req.json());
     const ws = await loadWorkspace();
+    const member = ws.members.find((m) => m.email && m.email.toLowerCase() === email.from);
+    // 1. A sent email (bcc'd here, or carrying a run tag): learn from what changed. Never stored as lessons or files.
+    if (member && (email.bcc || runTag(`${email.html ?? ""}\n${email.text}`))) {
+      const r = await learnFromSent({ user: member.id, subject: email.subject, to: email.to, text: email.text, html: email.html }, "bcc");
+      return Response.json({ ok: true, sent: r });
+    }
+    // 2. A forwarded client email: feedback for that account.
+    if (member && email.forwarded && !email.attachments?.length) {
+      const forwardedFrom = (email.text.match(/From:.*?([\w.+-]+@[\w.-]+\.\w+)/i) ?? [])[1];
+      const it = await saveFeedback({ text: forwardedBody(email.text), user: member.id, via: "email", emails: forwardedFrom ? [forwardedFrom] : [] });
+      return Response.json({ ok: true, feedback: it ? 1 : 0 });
+    }
     if (email.attachments?.length) {
       const { note, to } = emailFileNote(email);
       const dest = to ? parseDestination(ws, to) : undefined;
-      const member = ws.members.find((m) => m.email && m.email.toLowerCase() === email.from);
       // An unknown sender's files belong to the team inbox (like their lessons): anyone can file them.
       const owner = member?.id ?? TEAM_INBOX;
       const saved: string[] = [];
@@ -56,3 +71,14 @@ async function postImpl(req: Request, { params }: { params: Promise<{ secret: st
 
 // Pinned to the workspace that was active when the request arrived.
 export const POST = (req: Request, ctx: { params: Promise<{ secret: string }> }) => pinned(() => postImpl(req, ctx));
+
+// The forwarded part of an email (after the "Forwarded message" header block), else the whole text.
+function forwardedBody(text: string): string {
+  const parts = text.split(/-{5,}\s*Forwarded message\s*-{5,}|Begin forwarded message:/i);
+  if (parts.length < 2) return text;
+  const lines = parts[1].split("\n");
+  // drop the From/Date/Subject/To header lines
+  let i = 0;
+  while (i < lines.length && (/^\s*(from|date|sent|subject|to|cc)\s*:/i.test(lines[i]) || !lines[i].trim())) i++;
+  return lines.slice(i).join("\n").trim(); // the client's words, not the note above the forward
+}

@@ -15,8 +15,8 @@ import { createCaptureKey, revokeCaptureKey, listCaptureKeys } from "@/lib/captu
 import { accountsCsv, markdownZip, memberExport, parseImport } from "@/lib/exchange";
 import { storageMode } from "@/lib/kv";
 import { isValidSecret, WRONG_SECRET, newId, now, normalizeUser } from "@/lib/util";
-import { initialLessonStatus } from "@/lib/judging";
-import type { Item, Account, Axis, Outcome, Scope, Member, Workspace } from "@/lib/types";
+import { initialLessonStatus, promotedByWin } from "@/lib/judging";
+import type { Item, Account, Axis, Outcome, Scope, Member, Workspace, Run } from "@/lib/types";
 import { kitItems, proposeGroupings, groupSuggestion } from "@/lib/accounts";
 import { activeWorkspace } from "@/lib/workspaces";
 import { pinned } from "@/lib/scope";
@@ -75,6 +75,12 @@ type Body =
   | { action: "member.update"; id: string; patch: Partial<Member> }
   | { action: "member.offboard" | "member.reactivate"; id: string }
   | { action: "inbox.approve"; id: string; scope: Scope; owner?: string }
+  | { action: "lesson.conflict"; id: string; keep: "new" | "old" }
+  | { action: "lesson.retire"; id: string }
+  | { action: "suggestion.dismiss"; key: string }
+  | { action: "suggestion.merge"; key: string; items: string[]; text: string }
+  | { action: "suggestion.gap"; key: string; taskType: string; text: string }
+  | { action: "suggestion.skill"; key: string; runs: string[]; title: string; body: string; scope: "me" | "team"; owner: string }
   | { action: "import"; ws: Workspace }
   | { action: "file.move"; id: string; destination: string; role?: "deliverable" | "research"; by?: string }
   | { action: "file.accept" | "file.undo" | "file.delete"; id: string; by?: string }
@@ -170,9 +176,11 @@ async function postImpl(req: Request, { params }: Ctx) {
         const ws = await loadWorkspace();
         const r = ws.runs.find((x) => x.id === body.id);
         if (!r) throw new Error("that run no longer exists");
-        await putRun(body.outcome
+        const next: Run = body.outcome
           ? { ...r, outcome: body.outcome, outcomeNote: body.note?.trim() || undefined, outcomeAt: now() }
-          : { ...r, outcome: undefined, outcomeNote: undefined, outcomeAt: undefined });
+          : { ...r, outcome: undefined, outcomeNote: undefined, outcomeAt: undefined };
+        await putRun(next);
+        await Promise.all(promotedByWin({ ...ws, runs: ws.runs.map((x) => (x.id === r.id ? next : x)) }, r.id).map(putItem));
         break;
       }
       case "lesson.keep":
@@ -215,7 +223,64 @@ async function postImpl(req: Request, { params }: Ctx) {
         const owner = body.scope === "me" ? normalizeUser(body.owner ?? "") : l.owner;
         if (body.scope === "me" && !owner) throw new Error("pick whose personal lesson this is");
         if (body.scope.startsWith("account:") && !ws.accounts.some((a) => `account:${a.slug}` === body.scope)) throw new Error("that account no longer exists");
-        await putItem({ ...l, scope: body.scope, owner: owner === "inbox" ? "team" : owner, status: "active" });
+        // A lesson Persona caught by itself starts as a trial; one win proves it.
+        await putItem({ ...l, scope: body.scope, owner: owner === "inbox" ? "team" : owner, status: l.source === "learned" ? "trial" : "active", conflict: undefined });
+        break;
+      }
+      case "lesson.conflict": {
+        // The user picks which rule wins: the new one replaces the old (retired), or the new one is dropped.
+        const ws = await loadWorkspace();
+        const l = ws.items.find((i) => i.id === body.id);
+        if (!l?.conflict) throw new Error("that lesson no longer has a conflict");
+        const old = ws.items.find((i) => i.id === l.conflict!.with);
+        if (body.keep === "new") {
+          await putItem({ ...l, status: "active", conflict: undefined, owner: l.owner === "inbox" ? "team" : l.owner });
+          if (old) await putItem({ ...old, status: "retired" });
+        } else await deleteItem(l.id);
+        break;
+      }
+      case "lesson.retire": {
+        const ws = await loadWorkspace();
+        const l = ws.items.find((i) => i.id === body.id);
+        if (!l) throw new Error("that lesson no longer exists");
+        await putItem({ ...l, status: "retired" });
+        break;
+      }
+      case "suggestion.dismiss": {
+        const ws = await loadWorkspace();
+        await setConfig({ dismissed: [...new Set([...(ws.config.dismissed ?? []), body.key])].slice(-500) });
+        break;
+      }
+      case "suggestion.merge": {
+        // The same fix from 2+ people: one team lesson; the personal copies retire.
+        const ws = await loadWorkspace();
+        const mine = ws.items.filter((i) => body.items.includes(i.id));
+        if (mine.length < 2) throw new Error("those lessons no longer exist");
+        await putItem({
+          id: newId("l-"), type: "lesson", scope: "team", owner: mine[0].owner, title: body.text.trim() || mine[0].title, body: "",
+          source: "learned", status: "active", createdAt: now(), updatedAt: now(),
+          evidence: mine.map((l) => ({ kind: "fix" as const, run: l.runId, user: l.owner, account: l.account, at: l.createdAt })),
+        });
+        await Promise.all(mine.map((l) => putItem({ ...l, status: "retired" })));
+        break;
+      }
+      case "suggestion.gap": {
+        const ws = await loadWorkspace();
+        const text = body.text.trim();
+        if (!text) throw new Error("the lesson is empty");
+        await putItem({ id: newId("l-"), type: "lesson", scope: "team", owner: "team", title: text, body: "", tasks: [body.taskType], source: "manual", status: "trial", createdAt: now(), updatedAt: now() });
+        await setConfig({ dismissed: [...new Set([...(ws.config.dismissed ?? []), body.key])] });
+        break;
+      }
+      case "suggestion.skill": {
+        const ws = await loadWorkspace();
+        const r = ws.runs.find((x) => body.runs.includes(x.id));
+        if (!r) throw new Error("those runs no longer exist");
+        await createSkill(normalizeUser(body.owner || r.user), {
+          title: body.title.trim() || "My format", scope: body.scope === "team" ? "team" : "me",
+          task_types: r.taskType !== "unclear" ? [r.taskType] : [], body_markdown: body.body, run_id: r.id,
+        }, "manual");
+        await setConfig({ dismissed: [...new Set([...(ws.config.dismissed ?? []), body.key])] });
         break;
       }
       case "file.move": {

@@ -63,3 +63,13 @@ export function initialLessonStatus(ws: Workspace, accountSlug: string | undefin
   if (!a?.group) return "trial";
   return ws.accounts.some((x) => x.slug !== a.slug && x.group === a.group) ? "active" : "trial";
 }
+
+// Proven: a trial lesson used in a run that was won gets promoted (in that run's group). Returns the lessons to save.
+export function promotedByWin(ws: Workspace, runId: string): Item[] {
+  const run = ws.runs.find((r) => r.id === runId);
+  if (!run || run.outcome !== "won") return [];
+  return ws.items
+    .filter((i) => i.type === "lesson" && i.status === "trial" && run.used.some((u) => u.id === i.id))
+    .filter((i) => !run.review?.receipt || run.review.receipt.applied.includes(i.id))
+    .map((i) => ({ ...i, status: "active" as const }));
+}

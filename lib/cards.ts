@@ -10,6 +10,7 @@ import type { ReviewData, ProfileData, ProfilePart, FileProposal, SaveData } fro
 import { FIXED, parseDestination, destinationLabel } from "./files-shared";
 import { canSeeAccount } from "./context";
 import { receipt as receiptFor } from "./brain";
+import { repeatedInstructions } from "./learn";
 
 export type { ReviewData, ProfileData, ProfilePart, SaveData };
 
@@ -91,10 +92,18 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     taste_points: input.taste_points ?? [],
     next_prompts: input.next_prompts ?? [],
     lessons: (input.proposed_lessons ?? []).filter((l) => l.text.trim()),
-    automations: (input.automation_ideas ?? []).slice(0, 3),
+    automations: [...repeatIdea(ws, run), ...(input.automation_ideas ?? [])].slice(0, 3),
     lessons_only: lessonsOnly,
     ...(input.file_proposals?.length ? { files: fileProposals(ws, input), places: placesFor(ws, user) } : {}),
   };
+}
+
+// "You've explained your PDF format 3 times. Make it a skill?" when this run's instructions repeat earlier ones.
+function repeatIdea(ws: Workspace, run: Run | undefined) {
+  if (!run?.instructions) return [];
+  const no = new Set(ws.config.dismissed ?? []);
+  const s = repeatedInstructions(ws).find((x) => x.runs?.includes(run.id) && !no.has(x.key));
+  return s ? [{ title: `${s.title} skill`, what_it_saves: s.text, setup_questions: [], body: s.body }] : [];
 }
 
 // What's kept on the run, so the vault's run detail shows the same three sections.

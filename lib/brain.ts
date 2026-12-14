@@ -9,7 +9,8 @@ import type { Workspace, Item, Run } from "./types";
 const STOP = new Set(
   "a an the and or but of to in on for with at by from as is are was were be been it its this that these those you your we our i me my they them their he she his her not no do does don't dont never always use using put keep make than then so if into about over under up out".split(" "),
 );
-export const norm = (s: string) => s.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9$%'\s]/g, " ").replace(/\s+/g, " ").trim();
+export const norm = (s: string) =>
+  s.toLowerCase().replace(/[’‘']/g, "'").replace(/[^a-z0-9$%'\s]/g, " ").replace(/(^|\s)'+|'+(?=\s|$)/g, "$1").replace(/\s+/g, " ").trim();
 export const words = (s: string) => norm(s).split(" ").filter(Boolean);
 export const contentWords = (s: string) => words(s).filter((w) => !STOP.has(w) && w.length > 1).map(stem);
 export function stem(w: string) {

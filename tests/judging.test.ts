@@ -98,7 +98,7 @@ function tools(user = "xander") {
   };
 }
 
-test("get_context stores a run; record_outcome judges the lessons it used; trial lessons become promotable after a win", async () => {
+test("get_context stores a run; record_outcome judges the lessons it used; a win proves the trial lessons it used", async () => {
   useKV(new MemoryKV());
   const ws = twoClients();
   ws.accounts.push(account("newco", "NewCo", "A new kind of client", { signals: { who_pays: "Enterprise" } }));
@@ -127,7 +127,9 @@ test("get_context stores a run; record_outcome judges the lessons it used; trial
   w = await loadWorkspace();
   assert.equal(w.runs[0].outcome, "won");
   assert.equal(w.runs[0].outcomeNote, "signed a pilot");
-  assert.equal(canPromote(w, w.items.find((i) => i.id === trial.id)!), true);
+  // Proven: a win promotes the trial lesson it used (trial → active), no click needed.
+  assert.equal(w.items.find((i) => i.id === trial.id)!.status, "active");
+  assert.match(rec.text, /Proven by this win/);
 
   const bad = await call("record_outcome", { run_id: "r-nope", outcome: "lost" });
   assert.ok(bad.error);

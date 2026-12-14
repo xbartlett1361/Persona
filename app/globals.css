@@ -544,3 +544,7 @@ mark.you { background: #dce6ff; color: var(--ink); border-radius: 6px; padding: 
   .thumb { width: 116px; height: 150px; }
 }
 .receipt { font-weight: 700; margin: 0 0 8px; }
+.suggestions { display: grid; gap: 8px; margin-bottom: 12px; }
+.suggestion .suggestion-text { margin: 0 0 6px; font-weight: 600; }
+.suggestion .row, .conflict .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.conflict { border: 1.5px solid var(--ink); border-radius: 12px; padding: 8px 10px; margin-top: 8px; }

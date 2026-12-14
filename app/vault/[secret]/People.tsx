@@ -1,4 +1,5 @@
 "use client";
+import { evidenceLabel } from "@/lib/learn";
 // Members (invite, assign accounts, offboard) and lesson-inbox cards.
 import { useState } from "react";
 import type { Workspace, Member, Item } from "@/lib/types";
@@ -109,6 +110,7 @@ export function PendingCard({ ws, l, send, flash }: { ws: Workspace; l: Item; se
   const active = ws.members.filter((m) => m.status === "active");
   const [target, setTarget] = useState(l.owner !== "inbox" && active.some((m) => m.id === l.owner) ? `me:${l.owner}` : "team");
   const [text, setText] = useState(l.title);
+  const clash = l.conflict ? ws.items.find((i) => i.id === l.conflict!.with && i.status !== "retired") : undefined;
   const approve = async () => {
     if (text.trim() !== l.title) await send({ action: "item.update", id: l.id, patch: { title: text.trim() } });
     const [scope, who] = target.startsWith("me:") ? ["me", target.slice(3)] : [target, undefined];
@@ -116,9 +118,18 @@ export function PendingCard({ ws, l, send, flash }: { ws: Workspace; l: Item; se
   };
   return (
     <article className={`card ${flash ? "flash" : ""}`}>
-      <div className="badges"><span className="badge new">Pending</span></div>
+      <div className="badges"><span className="badge new">Pending</span>{l.evidence?.length ? <span className="badge type" data-evidence="">{evidenceLabel(l.evidence)}</span> : null}</div>
       <textarea className="rule" rows={2} value={text} onChange={(e) => setText(e.target.value)} aria-label="Lesson text" />
       <div className="meta">{l.body}</div>
+      {clash && (
+        <div className="conflict" data-conflict="">
+          <b>Conflicts with</b> “{clash.title}”
+          <div className="row">
+            <button className="btn primary" onClick={() => send({ action: "lesson.conflict", id: l.id, keep: "new" })}>New wins</button>
+            <button className="btn" onClick={() => send({ action: "lesson.conflict", id: l.id, keep: "old" })}>Old wins</button>
+          </div>
+        </div>
+      )}
       <div className="row">
         <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Approve for">
           <option value="team">Team</option>

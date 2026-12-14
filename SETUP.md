@@ -278,6 +278,8 @@ I used **Postmark** rather than Resend. Postmark's inbound webhook sends the who
 6. Add members' work emails in the vault so their emailed lessons are credited to them.
 7. **Files by email:** an email with attachments saves each attachment as a file instead (no lessons). The email's text becomes the note; a line `to: Sparcle` (or the subject `to: Sparcle`) says where they go, otherwise Persona files them as usual. Signature logos (inline images) are skipped. Files from someone who isn't a member wait in the Team → Inbox for anyone to file. Keep attachments under about 3 MB per email (a Vercel function takes 4.5 MB per request, and email encoding adds a third).
 
+8. **Bcc it on emails you send** that the AI drafted: Persona learns from your edits (section 9). **Forward a client's email** to it: the client's words become an account lesson.
+
 Any other service that POSTs JSON with `from`, `subject` and `text` (and `attachments` with `filename`, `content` in base64) to the same URL works too.
 
 ### Capture notes and files from anywhere (Chrome extension, Mac, iPhone, email)
@@ -350,6 +352,24 @@ Persona's promise is that your team never makes the same correction twice. The v
 - **Weekly average** = corrections ÷ drafts for drafts created that week (weeks start Monday, UTC). The trend compares the latest week with the first week that had drafts.
 - **The receipt line** counts the lessons that were in the run's context and that the AI says it followed (`rules_applied`). "Past corrections" are the ones that began as a correction on a run for a similar account (same account or group) or the same task type.
 
+## 9. Learning from everywhere
+
+Persona finds lessons nobody points out. Each one waits in **Team → Inbox → Lessons** with its evidence ("seen 3× · 2 people · 4 accounts") until someone approves it.
+
+- **What was sent (the strongest signal).** Bcc the Persona email-in address (section 7) when you send an email the AI drafted. Persona matches it to the draft (by the hidden run tag the AI adds when it writes the email in Gmail, otherwise by subject, body and the recipient's company, from the same person, within 30 days), compares the two and saves each real change as a lesson: "moved price up", "cut company history", "softer opener". Greetings, sign-offs, signatures, whitespace and the quoted thread are ignored. Nothing of the email itself is kept, only the change summaries on the run. The sender must be a member (Team → People → email). No match = nothing kept.
+- **Or tap it in Gmail.** Open the email in **Sent**, click the extension → **Learn from this** (or right-click → *Persona: learn from this sent email*). It sends only that email's body, only when tapped.
+- **Client feedback.** Forward a client's email to the email-in address (no attachments), or start a note with `feedback:` (extension, Mac, iPhone; add `to: Acme` for the account). It becomes an account lesson with the client's words.
+- **Repeated instructions.** When someone gives the AI the same long instruction (25+ words, similar wording) in 3 runs, the card's **Your 30%** offers "You've explained your proposal format 3 times. Make it a skill?" once, not three times. The AI passes the instruction as `user_instructions` to `get_context`.
+- **Gaps.** A task type with 3+ redrafts on a run, or runs with no outcome and nothing saved after 7 days, shows "Missing a lesson for proposals?" with a box to add one.
+- **Same fix by 2+ people** becomes a suggested team lesson (**Team** merges them).
+- **Outcomes.** Mark Meeting / Won / Lost on the run (vault) or say it in chat (`record_outcome`). Lessons and examples show "won 2 · lost 1". A trial lesson used in a win becomes proven.
+
+**Threshold:** a lesson shows after 2 sightings, or after 1 from a sent email, a forwarded email or client feedback.
+
+**Lifecycle:** lesson (waiting) → trial (approved from evidence) → proven (used in a win) → retired. Persona suggests retiring a lesson that keeps losing or went unused for 90 days, and only retires it when you tap **Retire**.
+
+**Contradictions:** a new lesson that says the opposite of a live one ("price before the pilot" vs "price after the pilot") is flagged on both, with **New wins** / **Old wins**.
+
 ---
 
 ## Decisions made (and why)
@@ -396,4 +416,8 @@ Persona's promise is that your team never makes the same correction twice. The v
 - **The extension's "last 5 captures" show Saved or Failed as seen when sending,** not whether a note was later processed: a capture key can't read the vault. The vault's Inbox shows processed status.
 - **Gmail captures are the subject and sender only,** taken from the open email's header. If the latest message is from you, the sender shown is the other person, so your own address isn't sent. With no email open, it refuses with a clear message.
 - **Wrong secret now answers 403** (it was 404) on every route, so a bad link reads as "not allowed" rather than "missing page".
+- **Sent-email learning is rule-based, not AI.** Persona pairs sentences, finds moves, cuts, additions and opener rewrites, and names them by topic (price, company history, proof, timeline, the ask). It's free, instant and explainable; a change it can't name is skipped rather than guessed.
+- **No reply detection in Gmail.** Gmail import uses its token once and never stores it, so Persona can't watch for replies. Outcomes come from the buttons on a run and `record_outcome`.
+- **"Learn from this" is a popup button and a Gmail-only right-click item,** not a button inside Gmail. A button inside Gmail would need permanent permission to read Gmail; this way the extension reads one email only when you tap.
+- **Bcc'd emails are matched, never stored.** A bcc from a member, or an email carrying a run tag, goes to learning and nowhere else.
 - **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.

@@ -6,7 +6,7 @@
 import { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } from "@modelcontextprotocol/ext-apps";
 
 type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string };
-type Idea = { title: string; what_it_saves: string; setup_questions: string[] };
+type Idea = { title: string; what_it_saves: string; setup_questions: string[]; body?: string };
 export type FileProposal = { file_id: string; filename: string; destination: string; label: string; summary?: string; why?: string };
 export type ReviewData = {
   kind: "review";
@@ -162,7 +162,7 @@ function ideaRow(d: ReviewData, idea: Idea, n: number): HTMLElement {
   }
   async function submit() {
     const answers = idea.setup_questions.map((q, i) => ({ question: q, answer: (form.querySelector(`input[data-q="${i}"]`) as HTMLInputElement).value.trim() }));
-    const body = [
+    const body = idea.body ?? [
       `What it saves: ${idea.what_it_saves}`,
       "",
       "## Setup",

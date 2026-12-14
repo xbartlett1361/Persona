@@ -6,6 +6,7 @@ import {
   pushHistory, todayKey, preview, NOT_SET_UP,
   pageIsFile, readablePage, pickRegion, nameFromTitle, screenshotName, downloadPrompt,
   fetchFile, uploadFile, saveByUrl, hostOf, SCREENSHOT_WARNING, DEFAULT_DOWNLOAD_MODE, MAX_UPLOAD,
+  gmailView, grabSentEmail,
 } from "./lib.js";
 import { DEFAULT_ADDRESS } from "./config.js";
 
@@ -13,6 +14,7 @@ const MENU = "save-to-persona";
 const LINK = "save-link";
 const PAGE = "save-page";
 const REGION = "region-shot";
+const LEARN = "learn-sent";
 const GREEN = "#10b981";
 const RED = "#d93025";
 
@@ -21,6 +23,7 @@ chrome.runtime.onInstalled.addListener(async () => {
     chrome.contextMenus.create({ id: MENU, title: "Save to Persona", contexts: ["selection"] });
     chrome.contextMenus.create({ id: LINK, title: "Save link to Persona", contexts: ["link", "image"] });
     chrome.contextMenus.create({ id: PAGE, title: "Save this page to Persona", contexts: ["page", "frame"] });
+    chrome.contextMenus.create({ id: LEARN, title: "Persona: learn from this sent email", contexts: ["page", "frame"], documentUrlPatterns: ["https://mail.google.com/*"] });
   });
   const { address } = await chrome.storage.local.get("address");
   if (!address && DEFAULT_ADDRESS) await chrome.storage.local.set({ address: DEFAULT_ADDRESS });
@@ -33,6 +36,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === MENU && tab) void capture(tab, { selectionText: info.selectionText });
   if (info.menuItemId === LINK) void openSheet({ link: info.linkUrl || info.srcUrl, src: "extension-link", from: tab?.url }, tab);
   if (info.menuItemId === PAGE && tab) void savePage(tab);
+  if (info.menuItemId === LEARN && tab) void learnFromSent(tab);
 });
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
@@ -53,6 +57,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     (async () => {
       const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       reply(tab ? await (msg.type === "save-page" ? savePage(tab) : regionShot(tab)) : { ok: false, message: "No tab to save." });
+    })();
+    return true;
+  }
+  if (msg?.type === "learn-sent") {
+    (async () => {
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      reply(tab ? await learnFromSent(tab) : { ok: false, message: "No tab." });
     })();
     return true;
   }
@@ -410,3 +421,28 @@ globalThis.personaOpenSheet = openSheet;
 globalThis.personaPromptForDownload = promptForDownload;
 globalThis.personaQuickSaveDownload = quickSaveDownload;
 globalThis.personaListenForDownloads = listenForDownloads;
+
+// ---------------------------------------------------------------------------
+// Gmail: "Learn from this" on a sent email. Sends that one email's body, only when tapped;
+// Persona compares it with the AI draft it came from and keeps what changed.
+export async function learnFromSent(tab) {
+  const settings = await chrome.storage.local.get(["address", "key"]);
+  if (!settings.address || !settings.key) return { ok: false, message: NOT_SET_UP };
+  if (gmailView(tab.url) !== "sent") {
+    await toast(tab, "Open a sent email", false);
+    return { ok: false, message: "Open a sent email in Gmail first." };
+  }
+  let email;
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: grabSentEmail });
+    email = r?.result;
+  } catch { /* Gmail not readable right now */ }
+  if (!email?.text) {
+    await toast(tab, "No email open", false);
+    return { ok: false, message: "Open a sent email in Gmail first." };
+  }
+  const r = await sendCapture(settings, { subject: email.subject, to: email.to, text: email.text }, fetch, 20000, "/api/capture/sent");
+  await toast(tab, r.ok ? (r.changes ? `Learned ${r.changes} change${r.changes === 1 ? "" : "s"}` : "Nothing changed") : r.status === 200 ? "No matching draft" : "Not sent", r.ok);
+  return r;
+}
+globalThis.personaLearnFromSent = learnFromSent;

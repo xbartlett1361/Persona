@@ -3,15 +3,16 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildContext, canSeeAccount } from "./context";
-import { loadWorkspace, putItem, putAccount, putRun, putNote, logError, setConfig } from "./repo";
+import { loadWorkspace, putItem, putAccount, putRun, putNote, logError, setConfig, deleteItem } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
 import { classifySection, classifyTask, TASK_TYPES } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope, Outcome, Account, Note } from "./types";
-import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
-import { receipt, regenerationOf } from "./brain";
+import { initialLessonStatus, OUTCOME_LABEL, lessonFlags, promotedByWin } from "./judging";
+import { receipt, regenerationOf, sameRule } from "./brain";
+import { addCandidate } from "./learn";
 import { createSkill } from "./skills";
 import { moveFile, fileBytes, fileText, saveFile } from "./files";
 import { parseDestination, placeLabel, destinationLabel, MAX_DIRECT_BYTES, canHandle } from "./files-shared";
@@ -208,15 +209,19 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const clean = rule.trim();
         const itemScope: Scope = who === "team" ? (slug ? `account:${slug}` : "team") : "me";
         const dupe = ws.items.some(
-          (i) => i.type === "lesson" && i.title === clean && i.scope === itemScope && (who === "team" || (i.owner === user && i.account === slug)),
+          (i) => i.type === "lesson" && !(i.status === "pending" && i.source === "learned") && i.title === clean && i.scope === itemScope && (who === "team" || (i.owner === user && i.account === slug)),
         );
         const status = initialLessonStatus(ws, slug, !!standing);
         const lessonId = newId("l-");
+        const waiting = ws.items.filter((i) => i.status === "pending" && i.source === "learned" && sameRule(i.title, clean));
+        for (const w of waiting) await deleteItem(w.id);
+        const evidence = waiting.flatMap((w) => w.evidence ?? []);
         if (!dupe) {
           await putItem({
             id: lessonId, type: "lesson", scope: itemScope, owner: user, title: clean, body: "",
             account: who === "me" ? slug : undefined, source: run_id ? "card" : "chat", status, createdAt: now(), updatedAt: now(),
             runId: run_id && ws.runs.some((r) => r.id === run_id) ? run_id : undefined,
+            ...(evidence.length ? { evidence } : {}),
           });
         }
         const where = who === "team" ? "for the whole team" : `for ${user} only`;
@@ -361,11 +366,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const updated = { ...run, outcome: outcome as Outcome, outcomeNote: note?.trim() || undefined, outcomeAt: now() };
         await putRun(updated);
         const after = { ...ws, runs: ws.runs.map((r) => (r.id === run.id ? updated : r)) };
+        const proven = promotedByWin(after, run.id);
+        await Promise.all(proven.map(putItem));
         const lessons = after.items.filter((i) => i.type === "lesson" && run.used.some((u) => u.id === i.id));
         const flags = lessons.flatMap((l) => lessonFlags(after, l).map((f) => `- "${l.title}": ${f.text}`));
         const acct = ws.accounts.find((a) => a.slug === run.account);
         return [
           `Recorded: ${OUTCOME_LABEL[outcome as Outcome]}${acct ? ` for ${acct.name}` : ""}. ${lessons.length} lesson${lessons.length === 1 ? "" : "s"} used in that run got a data point.`,
+          ...(proven.length ? [`Proven by this win (trial → active): ${proven.map((l) => `"${l.title}"`).join(", ")}.`] : []),
           ...(flags.length ? ["", "Ask the user about these (they decide in the vault):", ...flags] : []),
         ].join("\n");
       }),
@@ -525,6 +533,17 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           const root = run.regenOf ? ws.runs.find((r) => r.id === run.regenOf) : undefined;
           if (redraft && root) await putRun({ ...root, regenerations: (root.regenerations ?? 0) + 1 });
           await putRun(redraft && !root ? { ...updated, regenerations: (run.regenerations ?? 0) + 1 } : updated);
+          // Every proposed lesson is a sighting. Saved from the card, it becomes a rule; skipped but proposed
+          // again on another run, it waits in the vault inbox with its evidence ("seen 2×").
+          let cur = ws;
+          for (const l of data.lessons) {
+            const scope = l.suggested_scope === "me" ? "me" : l.suggested_scope === "account" && run.account ? (`account:${run.account}` as const) : "team";
+            if (cur.items.some((i) => i.type === "lesson" && i.evidence?.some((e) => e.kind === "proposed" && e.run === run.id) && sameRule(i.title, l.text))) continue;
+            const it = addCandidate(cur, { text: l.text, scope, owner: user, evidence: { kind: "proposed", run: run.id, user, account: run.account, at: now(), detail: l.why?.slice(0, 200) } });
+            if (!it) continue;
+            await putItem(it);
+            cur = { ...cur, items: [...cur.items.filter((i) => i.id !== it.id), it] };
+          }
         }
         const missing = run ? "" : `\n(Note: no run "${input.run_id}" in Persona. Call get_context first next time so the card links to the run.)`;
         return { text: reviewText(data) + missing, data };

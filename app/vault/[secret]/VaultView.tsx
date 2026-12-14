@@ -19,6 +19,9 @@ import {
 } from "./cards";
 import { RunDetail } from "./RunDetail";
 import { MetricTile, MetricDrawer } from "./Metric";
+import { Suggestions } from "./Suggestions";
+import { shown, evidenceLabel, suggestions, outcomeTally } from "@/lib/learn";
+import { lessonFlags } from "@/lib/judging";
 import { last30, delta } from "@/lib/stats";
 import { Grid, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
 import { PromptsPanel } from "./Prompts";
@@ -336,7 +339,7 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
     lessons: ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse(),
     examples: ws.items.filter((i) => i.type === "example").reverse(),
     prompts: ws.items.filter((i) => i.type === "prompt" && (i.scope === "team" || i.owner === viewer)),
-    inbox: ws.items.filter((i) => i.status === "pending").reverse(),
+    inbox: ws.items.filter((i) => i.status === "pending" && shown(i)).reverse(),
   };
   const tabs = TEAM_TABS.map((id) => {
     const teamFiles = (ws.files ?? []).filter((f) => f.status === "filed" && ["best", "design", "playbook"].includes(f.destination) || (f.status === "filed" && f.best_candidate));
@@ -345,7 +348,11 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
       : id === "files" ? teamFiles.map((f) => `file:${f.id}`)
       : lists[id].map((i) => `item:${i.id}`);
     const label = id[0].toUpperCase() + id.slice(1);
-    return { id, label, count: id === "people" ? ws.members.filter((m) => m.status === "active").length : id === "prompts" ? keys.length + PERSONA_PROMPTS.length : keys.length, dot: keys.some(isFlash) };
+    const count = id === "people" ? ws.members.filter((m) => m.status === "active").length
+      : id === "prompts" ? keys.length + PERSONA_PROMPTS.length
+      : id === "inbox" ? keys.length + suggestions(ws, (l) => lessonFlags(ws, l)).length
+      : keys.length;
+    return { id, label, count, dot: keys.some(isFlash) };
   });
   const kit = KITS.find((k) => k.id === ws.config.kit)?.name;
 
@@ -380,9 +387,10 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
           <div className="inbox-panel">
             <HoldingList env={fenv} />
             <NotesInbox ws={ws} viewer={viewer} send={send} openKey={openKey} isFlash={isFlash} toast={toast} />
+            <Suggestions ws={ws} send={send} viewer={viewer} />
             {lists.inbox.length > 0 && (
               <>
-                <b className="inbox-sub">Emailed lessons waiting for approval</b>
+                <b className="inbox-sub">Lessons</b>
                 <Grid label="inbox">
                   {lists.inbox.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
                 </Grid>
@@ -589,12 +597,22 @@ const noSend: Send = async () => null;
 
 function itemTile(ws: Workspace, i: Item): TileData {
   const c = i.type === "lesson" ? lessonCard(ws, i, noSend) : i.type === "example" ? exampleCard(ws, i, noSend) : itemCard(ws, i, noSend);
-  const badges = i.status === "pending" ? [{ text: "Pending", tone: "new" as const }, ...(c.badges ?? []).filter((b) => b.tone !== "new" && b.text !== "pending")] : c.badges;
+  const badges = i.status === "pending"
+    ? [{ text: "Pending", tone: "new" as const }, ...(i.conflict ? [{ text: "conflict", tone: "type" as const }] : []), ...(c.badges ?? []).filter((b) => b.tone !== "new" && b.text !== "pending")]
+    : [...(c.badges ?? []), ...tallyBadge(ws, i)];
   return {
     key: c.key, title: c.title, badges,
-    snippet: i.type === "lesson" ? (i.status === "pending" ? i.body : undefined) : i.patternNotes || i.body,
+    snippet: i.type === "lesson" ? (i.status === "pending" ? (evidenceLabel(i.evidence) || i.body) : undefined) : i.patternNotes || i.body,
     meta: i.type === "example" ? `${who(ws, i.owner)} · ${ago(i.createdAt)}` : undefined,
   };
+}
+
+// Lessons and examples used in winning and losing runs: "won 2 · lost 1".
+function tallyBadge(ws: Workspace, i: Item) {
+  if (i.type !== "lesson" && i.type !== "example") return [];
+  const t = outcomeTally(ws, i.id);
+  const text = [t.won ? `won ${t.won}` : "", t.lost ? `lost ${t.lost}` : ""].filter(Boolean).join(" · ");
+  return text ? [{ text, tone: "type" as const }] : [];
 }
 
 function accountTile(ws: Workspace, a: Account, by: string): TileData {

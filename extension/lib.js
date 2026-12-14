@@ -119,7 +119,7 @@ export function buildPayload(page, extra = {}) {
 }
 
 // POST to Persona. Always resolves to {ok, message, ...}: never throws, never silent.
-export async function sendCapture(settings, body, fetchImpl = fetch, timeoutMs = TIMEOUT_MS) {
+export async function sendCapture(settings, body, fetchImpl = fetch, timeoutMs = TIMEOUT_MS, path = "/api/capture") {
   const address = settings?.address;
   const key = settings?.key;
   if (!address || !key) return { ok: false, message: NOT_SET_UP };
@@ -127,7 +127,7 @@ export async function sendCapture(settings, body, fetchImpl = fetch, timeoutMs =
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res;
   try {
-    res = await fetchImpl(`${address}/api/capture`, {
+    res = await fetchImpl(`${address}${path}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -146,7 +146,7 @@ export async function sendCapture(settings, body, fetchImpl = fetch, timeoutMs =
   let data = null;
   try { data = await res.json(); } catch { /* not Persona, or not JSON */ }
   if (data && typeof data.message === "string") {
-    return { ok: res.ok && data.ok !== false, status: res.status, message: data.message, id: data.id, user: data.user };
+    return { ok: res.ok && data.ok !== false, status: res.status, message: data.message, id: data.id, user: data.user, misses: data.misses, changes: data.changes };
   }
   if (res.status >= 500) return { ok: false, status: res.status, message: `Not saved: Persona had a problem (${res.status}). Try again in a minute.` };
   return {
@@ -467,4 +467,70 @@ export function pickRegion(warning) {
     });
     document.documentElement.append(host);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Gmail: learn from a sent email, check a draft. Each reads one thing, only when tapped.
+
+// "https://mail.google.com/mail/u/0/#sent/FMfcg…" = a sent email is open.
+export function gmailView(url) {
+  if (appFromUrl(url || "") !== "gmail") return "";
+  const hash = (url.split("#")[1] || "").split("?")[0];
+  if (/compose=/.test(url)) return "compose";
+  if (/^sent\/[A-Za-z0-9]+/.test(hash)) return "sent";
+  return "mail";
+}
+
+// Runs inside Gmail when "Learn from this" is tapped: the open sent email's
+// subject, recipients and body (without the quoted thread or the signature).
+export function grabSentEmail() {
+  const clean = (s) => String(s ?? "").replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const bodies = Array.from(document.querySelectorAll("div.a3s")).filter((el) => el.offsetParent !== null);
+  const last = bodies[bodies.length - 1];
+  if (!last) return { text: "" };
+  const copy = last.cloneNode(true);
+  copy.querySelectorAll(".gmail_quote, .gmail_signature, blockquote, .yj6qo, .adL").forEach((x) => x.remove());
+  const box = last.closest(".adn, .h7") || document;
+  const to = Array.from(box.querySelectorAll("span.g2[email], .hb span[email]")).map((el) => el.getAttribute("email")).filter(Boolean);
+  const subject = clean(document.querySelector("h2.hP")?.textContent);
+  document.body.append(copy); copy.style.cssText = "position:fixed;left:-99999px;top:0;white-space:pre-wrap";
+  const text = clean(copy.innerText);
+  copy.remove();
+  return { subject, to: [...new Set(to)], text };
+}
+
+// Runs inside Gmail when "Check" is tapped: the draft being written (the
+// compose box that has focus, else the last one open), never anything else.
+export function grabDraft() {
+  const boxes = Array.from(document.querySelectorAll('div[contenteditable="true"][aria-label], div[contenteditable="true"].editable')).filter((el) => el.offsetParent !== null);
+  const box = boxes.find((el) => el.contains(document.activeElement)) || boxes[boxes.length - 1];
+  if (!box) return { text: "" };
+  const form = box.closest("form, .M9, .AD") || document;
+  const subject = form.querySelector('input[name="subjectbox"]')?.value || "";
+  const copy = box.cloneNode(true);
+  copy.querySelectorAll(".gmail_quote, .gmail_signature, blockquote").forEach((x) => x.remove());
+  document.body.append(copy); copy.style.cssText = "position:fixed;left:-99999px;top:0;white-space:pre-wrap";
+  const text = String(copy.innerText || "").replace(/\u00a0/g, " ").trim();
+  copy.remove();
+  return { subject, text };
+}
+
+// A small overlay on the page listing what a check found (or a one-word all-clear).
+export function showMisses(misses, title) {
+  const id = "persona-check";
+  document.getElementById(id)?.remove();
+  const host = document.createElement("div");
+  host.id = id;
+  const root = host.attachShadow({ mode: "open" });
+  const items = (misses || []).map((m) => `<li><b></b><span></span></li>`).join("");
+  root.innerHTML = `<style>
+    .box{position:fixed;right:20px;bottom:20px;z-index:2147483647;width:340px;max-width:calc(100vw - 40px);background:#fff;color:#000;border:2px solid #000;border-radius:16px;padding:16px 18px;font:17px/1.4 system-ui,-apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.18)}
+    h2{font-size:20px;margin:0 0 8px} ul{margin:0;padding:0;list-style:none} li{padding:8px 0;border-top:1px solid #ddd} li b{display:block} li span{color:#444;font-size:15px}
+    button{margin-top:10px;width:100%;min-height:48px;border-radius:999px;border:2px solid #000;background:#000;color:#fff;font:700 17px system-ui;cursor:pointer}
+  </style><div class="box" role="dialog" aria-label="Persona check"><h2></h2><ul>${items}</ul><button type="button">OK</button></div>`;
+  root.querySelector("h2").textContent = title;
+  root.querySelectorAll("li").forEach((li, i) => { li.querySelector("b").textContent = misses[i].title; li.querySelector("span").textContent = misses[i].why || ""; });
+  root.querySelector("button").addEventListener("click", () => host.remove());
+  document.documentElement.append(host);
+  if (!misses?.length) setTimeout(() => host.remove(), 2500);
 }

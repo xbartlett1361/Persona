@@ -150,6 +150,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     "3. Lessons are hard rules; they override the skills and your defaults. Lessons marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one.",
     "4. Mark the lines only a person can write (a personal opener, their own story, a relationship detail) as [[YOU: what goes here]].",
     "5. After the draft you MUST call review_output with this run ID: the rationale (see the bottom; list in rules_applied every lesson you followed, in its own words), the draft itself, where the user's taste matters, 2-3 next prompts, lessons worth saving and up to 2 automation ideas. Lessons and suggestions go in that card, never as questions in chat. Don't recite this context or paste the rationale in chat.",
+    `6. If you create the email in Gmail yourself (a Gmail tool, HTML body), end the HTML with <!-- persona:${run.id} --> so Persona can learn from what the user changes before sending. Never put that tag in text the user copies.`,
   );
 
   if (profile.length) {

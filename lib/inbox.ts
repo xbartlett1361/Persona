@@ -5,7 +5,18 @@ import type { Workspace, Item } from "./types";
 import { newId, now } from "./util";
 
 export type InboundAttachment = { name: string; mime: string; base64: string };
-export type InboundEmail = { from: string; subject: string; text: string; attachments?: InboundAttachment[] };
+export type InboundEmail = {
+  from: string; subject: string; text: string; attachments?: InboundAttachment[];
+  to?: string[]; cc?: string[]; html?: string;
+  recipient?: string; // the address it arrived at (Postmark OriginalRecipient)
+  bcc?: boolean; // that address wasn't in To or Cc: the sender bcc'd Persona on a sent email
+  forwarded?: boolean; // a forwarded message (client feedback)
+};
+const EMAIL = /[\w.+-]+@[\w.-]+\.\w+/g;
+const emailsIn = (v: unknown): string[] => {
+  if (Array.isArray(v)) return v.flatMap((x) => emailsIn(x && typeof x === "object" && "Email" in x ? (x as { Email: string }).Email : x));
+  return typeof v === "string" ? (v.match(EMAIL) ?? []).map((e) => e.toLowerCase()) : [];
+};
 
 // Postmark inbound (recommended), Resend-style {data: {...}}, or plain {from, subject, text}.
 export function normalizeInbound(body: Record<string, unknown>): InboundEmail {
@@ -31,11 +42,23 @@ export function normalizeInbound(body: Record<string, unknown>): InboundEmail {
     if (a?.ContentID && /^image\//i.test(String(a?.ContentType ?? ""))) continue;
     attachments.push({ name, base64, mime: String(a?.ContentType ?? a?.content_type ?? a?.contentType ?? "") });
   }
+  const to = [...new Set([...emailsIn(b.ToFull), ...emailsIn(b.To), ...emailsIn(b.to)])];
+  const cc = [...new Set([...emailsIn(b.CcFull), ...emailsIn(b.Cc), ...emailsIn(b.cc)])];
+  const recipient = emailsIn(b.OriginalRecipient ?? b.recipient)[0];
+  const html = str("HtmlBody", "html");
+  // The full text body: a sent email must be compared whole (StrippedTextReply drops quoted parts only).
+  const text = str("TextBody", "text", "plain", "body", "StrippedTextReply") || html.replace(/<br\s*\/?>|<\/p>|<\/div>/gi, "\n").replace(/<[^>]+>/g, " ");
+  const subject = str("Subject", "subject");
   return {
     from: email,
-    subject: str("Subject", "subject"),
-    text: str("StrippedTextReply", "TextBody", "text", "plain", "body") || str("HtmlBody", "html").replace(/<[^>]+>/g, " "),
+    subject,
+    text,
     ...(attachments.length ? { attachments } : {}),
+    ...(to.length ? { to } : {}),
+    ...(cc.length ? { cc } : {}),
+    ...(html ? { html } : {}),
+    ...(recipient ? { recipient, bcc: !to.includes(recipient) && !cc.includes(recipient) } : {}),
+    ...(/^\s*(fwd?|fw)\s*:/i.test(subject) || /-{5,}\s*Forwarded message\s*-{5,}|Begin forwarded message:/i.test(text) ? { forwarded: true } : {}),
   };
 }
 

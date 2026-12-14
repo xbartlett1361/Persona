@@ -6,6 +6,8 @@ import { randomBytes, createHash, createHmac, timingSafeEqual } from "node:crypt
 import { kv } from "./kv";
 import { putNote, loadWorkspace } from "./repo";
 import { currentId } from "./scope";
+import { saveFeedback } from "./learn-store";
+import { accountFor } from "./learn";
 import { newId, now, normalizeUser, expectedSecret as demoSecret } from "./util";
 import type { Note, NoteApp } from "./types";
 
@@ -82,7 +84,7 @@ export async function captureNote(k: CaptureKey, input: CaptureInput): Promise<N
   };
   await putNote(note);
   await kv().hset(KEYS, k.key, { ...k, lastUsedAt: now(), count: (k.count ?? 0) + 1 });
-  return note;
+  return (await noteFeedback(note)) ?? note;
 }
 
 // From the popup: a comment or a Me / Team / An account hint on a note this key sent.
@@ -98,7 +100,7 @@ export async function annotateNote(k: CaptureKey, id: string, patch: { comment?:
     hint: hint === "me" || hint === "team" || hint === "account" ? hint : n.hint,
   };
   await putNote(next);
-  return next;
+  return (next.hint === "account" && n.hint !== "account" ? await noteFeedback(next) : undefined) ?? next;
 }
 
 // Upload tokens: what the in-chat save box (open_save_box) uploads with.
@@ -130,4 +132,21 @@ export function readUploadToken(token: string | undefined | null, at = Date.now(
   } catch {
     return undefined;
   }
+}
+
+// Client feedback captured as a note ("feedback: …" from the Mac or iPhone, or a selection marked
+// "An account" in the extension) becomes a lesson for that account, waiting in the vault inbox.
+// Gmail captures are only a subject and sender, so they never count.
+export async function noteFeedback(n: Note): Promise<Note | undefined> {
+  if (n.app === "gmail" || n.status !== "unprocessed") return undefined;
+  const flagged = /^\s*(feedback|client( said)?)\s*:/i.test(n.text);
+  if (!flagged && n.hint !== "account") return undefined;
+  const ws = await loadWorkspace();
+  const account = accountFor(ws, [n.source_title ?? "", n.comment ?? "", n.text].join("\n"));
+  if (!flagged && !account) return undefined; // "An account" but no account named: leave it for the AI to process
+  const it = await saveFeedback({ text: n.text, user: n.user, via: n.app === "mac" ? "shortcut" : "extension", account });
+  if (!it) return undefined;
+  const done: Note = { ...n, status: "processed", result_item_id: it.id, resolved_at: now() };
+  await putNote(done);
+  return done;
 }

@@ -1,6 +1,6 @@
 // Persona capture: the popup. Settings, the last capture (note + who it's
 // for), and the last 5 captures with their status.
-import { normalizeAddress, checkKey, sendCapture, appLabel, ago, preview } from "./lib.js";
+import { normalizeAddress, checkKey, sendCapture, appLabel, ago, preview, gmailView } from "./lib.js";
 import { DEFAULT_ADDRESS } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
@@ -200,3 +200,16 @@ void renderDownloads();
 
 chrome.storage.onChanged.addListener(() => void render());
 void render();
+
+// On Gmail's Sent view: "Learn from this" sends that one email so Persona can learn from your edits.
+chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => {
+  $("learn").hidden = gmailView(tab?.url) !== "sent";
+});
+$("learn").addEventListener("click", async () => {
+  const btn = $("learn");
+  btn.disabled = true;
+  const r = await chrome.runtime.sendMessage({ type: "learn-sent" }).catch((e) => ({ ok: false, message: e.message }));
+  btn.disabled = false;
+  btn.textContent = r?.ok ? (r.changes ? `Learned ${r.changes}` : "Nothing changed") : "No match";
+  if (r && !r.ok) { $("error").hidden = false; $("error-text").textContent = r.message; }
+});
