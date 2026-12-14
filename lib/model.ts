@@ -105,3 +105,36 @@ export function playMarkdown(ws: Workspace, p: Item, group: string, how: "set" |
     p.starter ? "- Starter default from the kit: not yet proven on this team's work." : `- Proven by ${examples} example${examples === 1 ? "" : "s"}.`,
   ];
 }
+
+// ---------- corrections (teach-back) ----------
+// A correction is a lesson whose body names the card part it corrects, e.g. "formula:<id>" or "voice".
+
+export const PART_PREFIX = "Correction to profile part ";
+export const correctionBody = (key: string, label: string) => `${PART_PREFIX}${key} (${label}).`;
+export const correctionKey = (body: string) => (body.startsWith(PART_PREFIX) ? body.slice(PART_PREFIX.length).split(" (")[0] : undefined);
+
+// The card parts an item belongs to: a correction to any of them overrides it.
+export function partKeys(i: Item): string[] {
+  if (i.type === "skill" && i.formula) return [`formula:${i.id}`, "formulas"];
+  if (i.type === "play") return [`play:${i.id}`, "plays"];
+  if (i.type === "profile_section") {
+    if (i.area === "voice" || /-learned-voice$/.test(i.id)) return ["voice", "standards"];
+    if (i.area) return [i.area, "standards"];
+    if (/-learned-templates$/.test(i.id)) return ["templates", "formulas"];
+    if (/-learned-research$/.test(i.id)) return ["research"];
+  }
+  return [];
+}
+
+export const CORRECTED = "\n\nCorrections (these win over the above):";
+
+// Append the corrections that apply to an item. Corrections from teach-back override what was extracted.
+export function withCorrections(i: Item, lessons: Item[]): Item {
+  const keys = partKeys(i);
+  const base = i.body.split(CORRECTED)[0];
+  const fixes = keys.length
+    ? [...new Set(lessons.filter((l) => l.type === "lesson" && l.status !== "retired" && keys.includes(correctionKey(l.body) ?? "")).map((l) => l.title))]
+    : [];
+  const body = fixes.length ? `${base}${CORRECTED}\n${fixes.map((f) => `- ${f}`).join("\n")}` : base;
+  return body === i.body ? i : { ...i, body };
+}

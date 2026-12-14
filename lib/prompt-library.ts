@@ -17,19 +17,23 @@ export const PERSONA_PROMPTS: BuiltInPrompt[] = [
   {
     id: "persona-setup",
     title: "Set up Persona from my work",
-    description: "Learns your deliverables, voice, research method, client groups and pipeline from files you attach.",
+    description: "Turns your past work into standards, formulas, segments and plays, lets you correct it, then drafts for a real account.",
     args: [],
-    text: () => `Learn how I work, for Persona, from the files I've attached (past proposals, decks, emails, notes).
+    text: () => `Set up Persona from my work: the files, emails and notes I've attached, and any connected systems you can read. Work through these 8 steps in order. Never invent facts. Mark anything you inferred as (guess). Everything you save needs a source link: the file name or email subject it came from.
 
-1. Call Persona's get_context first (task: "Set up Persona from my past work") so you know the grouping axes.
-2. Inventory the kinds of deliverable in my files (proposals, cold emails, decks, one-pagers...). For each one, reverse-engineer a formula: the inputs I use, the steps, the structure, the voice and format rules, and what changes between clients and why.
-3. Write voice rules as defaults with reasons ("Default: no exclamation marks, because they read as salesy to owners"), not blanket bans.
-4. Describe my research method: where I look and in what order.
-5. Group my past clients. For each, note: who pays, deal size, whether they're already searching for a solution, whether the value shows in 3 seconds, how much trust is needed, and time to value. Add industry axes if they matter. Then group clients that share the signals that matter.
-6. List my open pipeline: name, stage, next step.
-7. Never invent facts. Mark anything you inferred as (guess).
-8. Save it all in one save_onboarding call: formulas (one skill each), voice, research, new axes, groups, past clients and pipeline as accounts, and 2-4 starter lessons. Share formulas, voice and research with the team (share: "team") unless I say they're only mine.
-9. Then call show_learned_profile so I can see and correct it, and ask me: "Who are you pitching this week?"`,
+1. Read and sort. Call Persona's get_context (task: "Set up Persona from my work") to see the grouping axes. List every piece I gave you, by type (proposal, cold email, sequence, battlecard, deck, playbook, template...) and by account. Call save_onboarding with only that inventory (plus connected, if you can read my CRM or email). Persona answers with my level (0 almost nothing, 1 scattered work, 2 a playbook or templates, 3 connected systems), the starter kit it picked, and what's missing to reach 3 pieces of one deliverable type. Ask me only for that. If Persona says level 0, jump to "Level 0" below.
+2. Standards. My voice and format as defaults with reasons ("Default: no exclamation marks, because they read as salesy to owners"), each with when it bends. Hard rules only from things I stated explicitly. No client names, numbers or results.
+3. Formulas, worked backward. For each deliverable type (at most 5): the inputs, the steps, the section order, the length, and what differed between accounts. Mark anything inferred as a guess.
+4. Accounts and signals. One short brief per account, with a value on each of the universal six (who pays, deal size, demand, shows in 3 seconds, trust, time to value) and any other axis get_context lists, each marked known or guessed. Note the deliverable each account got and its angle.
+5. Segments and plays. Find pairs of accounts that got clearly different work. Turn the reasons into candidate axes. Keep only axes where opposite ends got different formulas or angles, at most 3. Write one play per group: the formula, the angle, a one-line reason, and the accounts whose work proves it. With fewer than 5 accounts, say so: Persona uses the starter kit's axes and plays.
+6. Reconcile. Where a playbook or template says one thing and the work I actually sent does another, list both sides with their sources. Don't pick.
+Save steps 2-6 in one save_onboarding call (share: "team" unless I say it's only mine). If Persona rejects anything, fix it and resend only those items.
+7. Teach back. Call show_learned_profile: formulas (one line each), voice, segments, plays and conflicts, each correctable, with a "Which wins?" choice for each conflict. Accept up to 3 corrections; each becomes a lesson and overrides what you extracted.
+8. Prove it. Ask me: "Who are you working on this week?" Research that account, save it with save_client_brief (signals marked known or guessed), call get_context with it, and draft its most common deliverable using the play Persona names. End with review_output so I get the receipt line and the Persona card.
+
+Level 0 (almost nothing to learn from): skip steps 3-6. Ask "Who are you working on this week?", draft from the starter kit for that real account, then save my first 3 corrections with save_onboarding (corrections). They become the formula and standards.
+
+The starter kit: Persona picks it from what I upload (proposals mean an agency; sequences or battlecards mean a founding GTM team). If I say it's the wrong one, call save_onboarding with the kit I want.`,
   },
   {
     id: "persona-research-client",

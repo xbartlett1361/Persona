@@ -9,6 +9,7 @@ import { cardParts, PARTS, MAX_CORRECTIONS, type Part } from "@/lib/onboard-shar
 import { ACCEPT } from "@/lib/extract-shared";
 import { Highlighted } from "../../vault/[secret]/Card";
 import { userId } from "@/lib/names-shared";
+import { findPrompt } from "@/lib/prompt-library";
 
 const MAX_UPLOAD = 4.4 * 1024 * 1024; // Vercel's request limit is 4.5 MB
 
@@ -30,14 +31,8 @@ const TOOLS = {
 } as const;
 type Tool = keyof typeof TOOLS;
 
-// The prompt the user pastes into their AI chat for the free path.
-const chatPrompt = (name: string) => `I've attached some of my own work (proposals, decks, sent emails). Learn how I work from it, for Persona.
-
-1. Call Persona's get_context first so you know the grouping axes.
-2. Show me "Here's what I learned about you" in five parts: my voice, the templates and structures I reuse, how I research, my past clients grouped by signal, and my open pipeline. Only include what the files actually show.
-3. Ask me to correct up to 3 things.
-4. When I say it looks right, save everything with Persona's save_onboarding tool (my corrections included), then call show_learned_profile so I can see and correct it.
-5. Then ask me "Who are you pitching this week?", draft for them with get_context, and call review_output after the draft.
+// The prompt the user pastes into their AI chat for the free path: the one setup prompt.
+const chatPrompt = (name: string) => `${findPrompt("persona-setup")!.text({})}
 
 (I'm ${name} in Persona.)`;
 
@@ -94,7 +89,7 @@ export default function StartView(p: Props) {
             <p className="one">Attach 3–10 things you wrote, then paste.</p>
             <button className="pill dark wide" onClick={() => copy("prompt", chatPrompt(name.trim() || user))}>{copied === "prompt" ? "Copied ✓" : "Copy prompt"}</button>
             <details className="fold"><summary>Prompt</summary>
-              <textarea className="prompt" readOnly rows={14} value={chatPrompt(name.trim() || user)} onFocus={(e) => e.target.select()} />
+              <textarea className="prompt" readOnly rows={18} value={chatPrompt(name.trim() || user)} onFocus={(e) => e.target.select()} />
             </details>
             <p className="never">Never collected: personal accounts and private chats.</p>
             <div className="row2">

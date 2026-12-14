@@ -62,7 +62,7 @@ test("save_onboarding (free, in chat) saves the five parts and corrections, and 
   await writeWorkspace(realWs());
   const call = tools("jordan");
   const r = await call("save_onboarding", {
-    voice: { summary: "Short and warm.", rules: ["Open with one line about their news", "Sign off with first name only"] },
+    voice: { summary: "Short and warm.", rules: ["Open with one line about their news", "Sign off with first name only"], sources: ["sent-emails.mbox"] },
     templates: [{ name: "Pilot proposal", structure: "1. Problem 2. Pilot 3. Price", used_for: "proposals" }],
     research: { summary: "Reads their last 3 posts.", steps: ["Check LinkedIn", "Check press"] },
     past_clients: [{ name: "Fictional Bakery Co", signals: [{ axis: "Who pays", value: "SMB owner" }], what_worked: "A two-week pilot.", pattern: "Start small, price as a pilot." }],

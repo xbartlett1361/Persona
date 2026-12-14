@@ -12,7 +12,7 @@ import { canSeeAccount } from "./context";
 import { receipt as receiptFor } from "./brain";
 import { checkRun, missesLine, fixPrompt } from "./check";
 import { repeatedInstructions } from "./learn";
-import { playLine } from "./model";
+import { playLine, correctionBody, PART_PREFIX } from "./model";
 
 export type { ReviewData, ProfileData, ProfilePart, SaveData };
 
@@ -185,8 +185,7 @@ const strip = (s: string) => s.replace(/^#+\s*/gm, "").trim();
 const lines = (body: string, max = 8) =>
   body.split("\n").map((l) => l.replace(/^\s*[-*•]\s*|^\s*\d+[.)]\s*/, "").trim()).filter(Boolean).map(strip).filter(Boolean).slice(0, max);
 
-const PART_PREFIX = "Correction to profile part ";
-export const correctionBody = (key: string, label: string) => `${PART_PREFIX}${key} (${label}).`;
+export { correctionBody };
 
 function correctionsFor(ws: Workspace, user: string, key: string): string[] {
   return ws.items

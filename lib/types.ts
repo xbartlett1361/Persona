@@ -49,6 +49,7 @@ export type Item = {
   formula?: Formula; // formulas (skills): one per deliverable type
   play?: Play; // plays
   starter?: boolean; // a starter-kit default, not learned from this team's work
+  work?: { formula: string; angle?: string }; // examples: the deliverable type and angle this account got
 };
 
 // ---------- the onboarding model: seven objects ----------

@@ -8,7 +8,7 @@ import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
 import { classifySection, classifyTask, TASK_TYPES } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
-import { DEFAULT_KIT } from "./kits";
+import { DEFAULT_KIT, KITS } from "./kits";
 import type { Item, Scope, Outcome, Account, Note } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags, promotedByWin } from "./judging";
 import { receipt, regenerationOf, sameRule } from "./brain";
@@ -20,8 +20,8 @@ import { makeUploadToken, UPLOAD_TTL_MS } from "./capture";
 import { currentId } from "./scope";
 import { placesFor } from "./cards";
 import { kindOf } from "./twin";
-import { learnedRecords, setupRecords, mergedAxes, shareLearned } from "./onboard-records";
-import type { Learned } from "./prompts";
+import { planSetup, setupReply, LIMITS, type SetupIn } from "./setup";
+import { partKeys, withCorrections } from "./model";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { CARD, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
 
@@ -279,10 +279,12 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         signals: z.record(z.string(), z.string()).optional()
           .describe('The account\'s value on each grouping axis, e.g. {"who_pays": "SMB", "deal_size": "$5–50K", "demand": "not searching"}.'),
         group: z.string().optional().describe("Only if the user named a group for this account."),
+        guessed: z.array(z.string()).optional().describe("The axes whose value is a guess (inferred, not found stated). The rest count as known."),
+        sources: z.array(z.string()).optional().describe("Where the brief and signals came from (URLs, file names)."),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ client, content, signals, group }) =>
+    async ({ client, content, signals, group, guessed, sources }) =>
       writing("save_client_brief", "save the brief", user, async () => {
         const ws = await loadWorkspace();
         const slug = resolveAccount(ws, client);
@@ -292,10 +294,16 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const name = existing?.name ?? client.trim().replace(/\.+$/, "");
         const sig = { ...(existing?.signals ?? {}), ...normalizeSignals(ws, signals ?? {}) };
         const brief = content?.trim() || existing?.brief || "";
+        const given = Object.keys(normalizeSignals(ws, signals ?? {}));
+        const guess = Object.keys(normalizeSignals(ws, Object.fromEntries((guessed ?? []).map((g) => [g, "x"]))));
+        const known = (existing?.guessed ?? []).filter((id) => !given.includes(id) || guess.includes(id));
+        const marks = [...new Set([...known, ...guess.filter((id) => sig[id])])];
+        const src = [...new Set([...(existing?.sources ?? []), ...(sources ?? []).map((x) => x.trim()).filter(Boolean)])];
+        const extra = { guessed: marks.length ? marks : undefined, sources: src.length ? src : undefined };
         await putAccount(
           existing
-            ? { ...existing, brief, signals: sig, group: group?.trim() || existing.group, sample: undefined }
-            : { slug, name, brief, signals: sig, group: group?.trim() || undefined, owner: user, source: "chat", createdAt: now(), updatedAt: now() },
+            ? { ...existing, brief, signals: sig, group: group?.trim() || existing.group, sample: undefined, ...extra }
+            : { slug, name, brief, signals: sig, group: group?.trim() || undefined, owner: user, source: "chat", createdAt: now(), updatedAt: now(), ...extra },
         );
         const axes = axesOf(ws);
         const missing = axes.filter((a) => !sig[a.id]).map((a) => a.name);
@@ -381,91 +389,110 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
 
   // Free onboarding: the AI the user already pays for reads their files in the
   // chat, and this tool only stores what it learned. No API credits involved.
-  const sig = () => z.array(z.object({ axis: z.string(), value: z.string() })).optional()
-    .describe("Signals on the grouping axes get_context lists, e.g. [{axis: 'who_pays', value: 'SMB'}]. Leave out what the files don't show.");
+  // The quality checks live here, not only in the prompt (lib/setup.ts).
+  const src = (what: string) => z.array(z.string()).optional()
+    .describe(`Source links for ${what}: the file names or email subjects it came from. Required: anything without one is rejected.`);
+  const sig = () => z.array(z.object({ axis: z.string(), value: z.string(), guess: z.boolean().optional().describe("true if inferred rather than stated") })).optional()
+    .describe("A value on every axis get_context lists, e.g. [{axis: 'who_pays', value: 'SMB'}], each marked guess: true when inferred.");
+  const side = () => z.object({ text: z.string(), sources: src("this side") });
   server.registerTool(
     "save_onboarding",
     {
       title: "Save what you learned about me",
       description:
-        "Onboarding. Use when the user shares their own past work (proposals, emails, decks) and asks you to learn how they work (or runs the persona-setup prompt). " +
-        "Call this once with everything you learned: a formula per kind of deliverable, voice, templates, research method, new grouping axes, groups, past clients, open pipeline, starter lessons and any corrections. " +
-        "Never invent facts; mark inferences as (guess). Past clients and pipeline become shared accounts. " +
-        "Then call show_learned_profile so the user can see and correct it, and ask 'Who are you pitching this week?'.",
+        "Onboarding (the persona-setup prompt). Call it first with only inventory: Persona answers with the level, the starter kit, and what (if anything) to ask for. " +
+        "Then call it once with everything from steps 2-6: standards, formulas, past clients with signals and the work each got, segments, plays, conflicts and starter lessons. " +
+        "Persona enforces the checks: every rule, formula, play and starter lesson needs a source link; no client names, numbers or results in formulas, plays or standards; " +
+        `at most ${LIMITS.formulas} formulas, ${LIMITS.axes} active axes and ${LIMITS.starterLessons} starter lessons. Rejected items come back with the reason: fix and resend them. ` +
+        "Then call show_learned_profile and follow the reply's next steps.",
       inputSchema: z.object({
-        voice: z.object({ summary: z.string(), rules: z.array(z.string()) }).optional().describe("How they write: a two-sentence summary and 4-8 concrete rules."),
-        templates: z.array(z.object({ name: z.string(), structure: z.string(), used_for: z.string() })).optional()
-          .describe("Structures they reuse, each with numbered steps."),
-        research: z.object({ summary: z.string(), steps: z.array(z.string()) }).optional().describe("How they research a prospect."),
-        past_clients: z.array(z.object({
-          name: z.string(), signals: sig(), what_worked: z.string(),
-          pattern: z.string().optional().describe("The reusable reasoning, with no client names or identifying details."),
-        })).optional(),
-        pipeline: z.array(z.object({ name: z.string(), stage: z.string(), next_step: z.string(), signals: sig() })).optional(),
-        corrections: z.array(z.object({
-          part: z.enum(["voice", "templates", "research", "past_clients", "pipeline"]),
-          text: z.string().describe("The correction as a short rule, e.g. 'I never use bullet points in cold emails.'"),
-        })).optional().describe("Up to 3. Each becomes a personal lesson."),
-        share: z.enum(["me", "team"]).optional().describe('Who gets the formulas, voice and research: "team" (the shared playbook) or "me" (default, personal).'),
+        inventory: z.array(z.object({
+          name: z.string().describe("The file name or email subject."),
+          type: z.string().describe("Its deliverable type: proposal, cold email, sequence, battlecard, exec briefing, launch plan, call prep, deck, playbook, template..."),
+          account: z.string().optional().describe("The account it was for, if any."),
+        })).optional().describe("Step 1: every piece supplied, by type and by account."),
+        connected: z.array(z.string()).optional().describe("Systems you can read in this chat (CRM, Gmail...). Any means level 3."),
+        level: z.number().int().min(0).max(3).optional().describe("0 almost nothing · 1 scattered work · 2 has a playbook or templates · 3 connected systems. Leave out and Persona works it out from inventory."),
+        kit: z.string().optional().describe(`Only if the user picks a starter kit (a switch): ${KITS.map((k) => `${k.id} (${k.name})`).join(", ")}. Otherwise Persona picks from inventory.`),
+        share: z.enum(["me", "team"]).optional().describe('Who gets the standards and formulas: "team" (the shared playbook) or "me" (default).'),
+        standards: z.array(z.object({
+          area: z.enum(["voice", "design", "hard_rules"]),
+          text: z.string().describe("The default, e.g. 'Open with one line about their news.'"),
+          reason: z.string().optional().describe("Why it's the default."),
+          bends: z.string().optional().describe("When it bends. Hard rules don't bend."),
+          sources: src("this rule"),
+          guess: z.boolean().optional(),
+        })).optional().describe("Step 2. Voice and format as defaults with reasons. Hard rules only from explicit statements. No client names, numbers or results."),
         formulas: z.array(z.object({
-          deliverable: z.string().describe("The kind of deliverable, e.g. 'Pilot proposal' or 'Cold email'."),
+          deliverable: z.string().describe("The deliverable type, e.g. 'Proposal' or 'Outbound sequence'."),
           task_types: z.array(z.string()).optional().describe(`Which task types it serves: ${Object.keys(TASK_TYPES).join(", ")}.`),
           inputs: z.array(z.string()).optional(),
           steps: z.array(z.string()).optional(),
-          structure: z.string().optional(),
-          rules: z.array(z.string()).optional().describe("Voice and format rules as defaults with reasons, not blanket bans."),
-          varies_by_client: z.string().optional().describe("What changes between clients, and why."),
-        })).optional().describe("One per kind of deliverable. Each becomes a skill Persona loads for that task type."),
-        axes: z.array(z.object({ name: z.string(), hint: z.string().optional() })).optional()
-          .describe("Grouping axes to add beyond the ones get_context lists (e.g. an industry axis)."),
+          sections: z.array(z.string()).optional().describe("Section order, first to last."),
+          length: z.string().optional(),
+          varies: z.string().optional().describe("What differed between accounts, and why."),
+          guessed: z.array(z.enum(["inputs", "steps", "sections", "length", "varies"])).optional().describe("Which parts are inferred (guesses)."),
+          sources: src("this formula"),
+          structure: z.string().optional().describe("Older format: use sections."),
+          rules: z.array(z.string()).optional().describe("Older format: use standards."),
+          varies_by_client: z.string().optional().describe("Older format: use varies."),
+        })).optional().describe(`Step 3, one per deliverable type, at most ${LIMITS.formulas}. No client names, numbers or results.`),
+        past_clients: z.array(z.object({
+          name: z.string(), signals: sig(), what_worked: z.string(),
+          pattern: z.string().optional().describe("The reusable reasoning, with no client names or identifying details."),
+          deliverable: z.string().optional().describe("The deliverable type this account got (a formula name)."),
+          angle: z.string().optional().describe("The angle this account's work took, e.g. 'peer reference first'."),
+          sources: src("this account"),
+        })).optional().describe("Step 4: one brief per account, values on every axis (known or guessed), and the work it got."),
+        pipeline: z.array(z.object({ name: z.string(), stage: z.string(), next_step: z.string(), signals: sig(), sources: src("this deal") })).optional(),
+        segments: z.object({
+          axes: z.array(z.object({ name: z.string(), hint: z.string().optional() })).describe(`Candidate axes from the divergence test (at most ${LIMITS.axes} are kept).`),
+          groups: z.array(z.object({
+            label: z.string(),
+            when: z.record(z.string(), z.string()).optional().describe('The axis values that define it, e.g. {"trust": "high-stakes"}.'),
+            accounts: z.array(z.string()).optional(),
+          })),
+        }).optional().describe(`Step 5. Persona keeps only axes where opposite ends got different formulas or angles, and with fewer than ${LIMITS.minAccounts} accounts uses the starter kit's axes and plays.`),
+        plays: z.array(z.object({
+          group: z.string(), formula: z.string(), angle: z.string(),
+          reason: z.string().describe("One line: why this formula and angle win for this group."),
+          examples: z.array(z.string()).optional().describe("The past clients whose work proves it."),
+          sources: src("this play"),
+        })).optional().describe("Step 5: one play per group. No client names, numbers or results."),
+        conflicts: z.array(z.object({
+          topic: z.string().describe("e.g. 'Cold email opener'"),
+          playbook: side().describe("What the playbook or template says."),
+          sent: side().describe("What was actually sent."),
+        })).optional().describe("Step 6: list both sides. Don't pick."),
+        voice: z.object({ summary: z.string(), rules: z.array(z.string()), sources: src("these voice rules") }).optional().describe("Older format: use standards."),
+        templates: z.array(z.object({ name: z.string(), structure: z.string(), used_for: z.string() })).optional().describe("Older format: use formulas."),
+        research: z.object({ summary: z.string(), steps: z.array(z.string()) }).optional().describe("How they research a prospect."),
+        axes: z.array(z.object({ name: z.string(), hint: z.string().optional() })).optional().describe("Extra axes to store as facts on every account."),
         groups: z.array(z.object({ label: z.string(), accounts: z.array(z.string()), why: z.string().optional() })).optional()
-          .describe("Client groups: a label and the past clients in it. Only sets the group on accounts that don't have one yet."),
-        starter_lessons: z.array(z.object({ text: z.string(), scope: z.enum(["me", "team"]).optional() })).optional()
-          .describe("2-4 rules that clearly hold across their work."),
+          .describe("Older format: use segments. Only sets the group on accounts that don't have one yet."),
+        starter_lessons: z.array(z.object({ text: z.string(), scope: z.enum(["me", "team"]).optional(), sources: src("this lesson") })).optional()
+          .describe(`Rules that clearly hold across the work, at most ${LIMITS.starterLessons}.`),
+        corrections: z.array(z.object({
+          part: z.string().describe("The card part it corrects: formulas, formula:<id>, voice, segments, plays or play:<id>."),
+          text: z.string().describe("The correction as a short rule, e.g. 'I never use bullet points in cold emails.'"),
+        })).optional().describe(`Step 7 (or level 0): up to ${LIMITS.corrections}. Each becomes a lesson and overrides what was extracted.`),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (input) =>
       writing("save_onboarding", "save what you learned", user, async () => {
         const loaded = await loadWorkspace();
-        // New axes first, so signals on them are kept.
-        const axes = mergedAxes(loaded, input.axes);
-        const ws = axes.length !== axesOf(loaded).length ? { ...loaded, config: { ...loaded.config, axes } } : loaded;
-        if (ws !== loaded) await setConfig({ axes });
-        const learned = toLearned(ws, input);
-        const base = learnedRecords(ws, learned, user, input.corrections ?? []);
-        const extra = setupRecords(ws, input, user, (text, given) => {
+        const plan = planSetup(loaded, input as SetupIn, user, (text, given) => {
           const known = (given ?? []).map((t) => t.trim().toLowerCase().replace(/[\s-]+/g, "_")).filter((t) => TASK_TYPES[t]);
           return known.length ? known : classifyTask(text).slice(0, 2);
         });
-        const items = [...shareLearned(base.items, input.share), ...extra.items];
-        // Groups from setup only fill in accounts that have no group yet: never regroup silently.
-        const accounts = base.accounts.map((a) => (extra.groups.get(a.slug) && !a.group ? { ...a, group: extra.groups.get(a.slug) } : a));
-        for (const [slug, label] of extra.groups) {
-          const a = ws.accounts.find((x) => x.slug === slug);
-          if (a && !a.group && !accounts.some((x) => x.slug === slug)) accounts.push({ ...a, group: label });
-        }
         // Never touch an existing account this person isn't assigned to.
-        const blocked = new Set(accounts.filter((a) => ws.accounts.some((x) => x.slug === a.slug) && !canSeeAccount(ws, user, a.slug)).map((a) => a.slug));
-        const okItems = items.filter((i) => !i.account || !blocked.has(i.account));
-        const okAccounts = accounts.filter((a) => !blocked.has(a.slug));
-        await Promise.all([...okItems.map(putItem), ...okAccounts.map(putAccount)]);
-        const sections = okItems.filter((i) => i.type === "profile_section").length;
-        const lessons = okItems.filter((i) => i.type === "lesson").length;
-        const examples = okItems.filter((i) => i.type === "example").length;
-        const skills = okItems.filter((i) => i.type === "skill").length;
-        const grouped = okAccounts.filter((a) => a.group).length;
-        const extras = [
-          skills ? `${skills} formula${skills === 1 ? "" : "s"} (as skills)` : "",
-          axes.length > axesOf(loaded).length ? `${axes.length - axesOf(loaded).length} new axis${axes.length - axesOf(loaded).length === 1 ? "" : "es"}` : "",
-          extra.groups.size ? `${grouped} grouped account${grouped === 1 ? "" : "s"}` : "",
-        ].filter(Boolean);
-        return [
-          `Saved for ${input.share === "team" ? "the team" : user}: ${sections} profile section${sections === 1 ? "" : "s"}, ${okAccounts.length} account${okAccounts.length === 1 ? "" : "s"}, ${examples} past-work pattern${examples === 1 ? "" : "s"}, ${lessons} lesson${lessons === 1 ? "" : "s"}${extras.length ? `, ${extras.join(", ")}` : ""}. It's in the Persona vault now.`,
-          ...(blocked.size ? [`Skipped ${blocked.size} account${blocked.size === 1 ? "" : "s"} ${user} isn't assigned to.`] : []),
-          "",
-          "Next: call show_learned_profile so the user sees what was saved (they can correct any part there), then ask \"Who are you pitching this week?\" and call get_context with that client.",
-        ].join("\n");
+        const blocked = new Set(plan.accounts.filter((a) => loaded.accounts.some((x) => x.slug === a.slug) && !canSeeAccount(loaded, user, a.slug)).map((a) => a.slug));
+        const okItems = plan.items.filter((i) => !i.account || !blocked.has(i.account));
+        const okAccounts = plan.accounts.filter((a) => !blocked.has(a.slug));
+        if (Object.keys(plan.config).length) await setConfig(plan.config);
+        await Promise.all([...plan.remove.map(deleteItem), ...okItems.map(putItem), ...okAccounts.map(putAccount)]);
+        return setupReply(plan, okItems, okAccounts, blocked.size, input.share === "team" ? "the team" : user, axesOf(loaded).length);
       }),
   );
 
@@ -674,9 +701,10 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     "correct_profile",
     {
       title: "Correct part of the learned profile",
-      description: "Used by the learned-profile card's Correct field: saves the correction as a personal lesson and shows it under that part.",
+      description: "Used by the learned-profile card's Correct field: saves the correction as a personal lesson, shows it under that part and makes it override what was extracted. " +
+        "For a conflict's \"Which wins?\" choice, pass part \"conflict:<id>\" and the winning side's text: it becomes a team lesson.",
       inputSchema: z.object({
-        part: z.string().describe("The part key shown in the card, e.g. 'voice' or 'formula:<id>'."),
+        part: z.string().describe("The part key shown in the card, e.g. 'formulas', 'formula:<id>', 'voice', 'segments', 'plays' or 'conflict:<id>'."),
         label: z.string().optional(),
         text: z.string().describe("The correction, as a short rule."),
       }),
@@ -686,11 +714,31 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       writing("correct_profile", "save the correction", user, async () => {
         const ws = await loadWorkspace();
         const clean = fix.trim();
+        const key = part.trim();
         if (!clean) throw new Error("the correction is empty");
-        const body = correctionBody(part.trim(), (label ?? part).trim());
-        if (!ws.items.some((i) => i.type === "lesson" && i.owner === user && i.title === clean && i.body === body)) {
-          await putItem({ id: newId("l-"), type: "lesson", scope: "me", owner: user, title: clean, body, source: "card", status: "active", createdAt: now(), updatedAt: now() });
+        // A conflict's "Which wins?" choice: the winning side becomes a team lesson.
+        if (key.startsWith("conflict:")) {
+          const c = ws.config.conflicts?.find((x) => x.id === key.slice("conflict:".length));
+          if (!c) throw new Error(`there's no conflict "${key}"`);
+          const pick = clean === c.a.text || /^a$/i.test(clean) ? "a" : clean === c.b.text || /^b$/i.test(clean) ? "b" : undefined;
+          if (!pick) throw new Error(`pick one side, as written: "${c.a.text}" or "${c.b.text}"`);
+          const win = c[pick], lose = c[pick === "a" ? "b" : "a"];
+          const id = c.lesson ?? newId("l-");
+          await putItem({ id, type: "lesson", scope: "team", owner: user, title: win.text, body: `${correctionBody(key, c.topic)} Chosen over: "${lose.text}".`,
+            sources: [...new Set([...win.sources, ...lose.sources])], source: "card", status: "active", createdAt: now(), updatedAt: now() });
+          await setConfig({ conflicts: (ws.config.conflicts ?? []).map((x) => (x.id === c.id ? { ...x, chosen: pick, lesson: id } : x)) });
+          return `Saved as a team lesson: "${win.text}" (wins over "${lose.text}" for ${c.topic}). It applies from the next draft.`;
         }
+        const body = correctionBody(key, (label ?? part).trim());
+        let lesson = ws.items.find((i) => i.type === "lesson" && i.owner === user && i.title === clean && i.body === body);
+        if (!lesson) {
+          lesson = { id: newId("l-"), type: "lesson", scope: "me", owner: user, title: clean, body, source: "card", status: "active", createdAt: now(), updatedAt: now() };
+          await putItem(lesson);
+        }
+        // The correction overrides what was extracted: it's written into the part it corrects.
+        const lessons = [...ws.items.filter((i) => i.type === "lesson" && i.owner === user && i.id !== lesson!.id), lesson];
+        const hit = ws.items.filter((i) => partKeys(i).includes(key) && (i.scope === "team" || i.owner === user));
+        await Promise.all(hit.map((i) => withCorrections(i, lessons)).filter((i, n) => i !== hit[n]).map(putItem));
         return `Saved as a personal lesson for ${user}: "${clean}" (correcting ${label ?? part}). It's in the Persona vault and applies from the next draft.`;
       }),
   );
@@ -858,22 +906,3 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
   );
 }
 
-type SigIn = { axis: string; value: string }[] | undefined;
-type OnboardingIn = {
-  voice?: Learned["voice"]; templates?: Learned["templates"]; research?: Learned["research"];
-  past_clients?: { name: string; signals?: SigIn; what_worked: string; pattern?: string }[];
-  pipeline?: { name: string; stage: string; next_step: string; signals?: SigIn }[];
-};
-
-// Fill gaps and map axis names ("Who pays") to their ids ("who_pays").
-export function toLearned(ws: Parameters<typeof normalizeSignals>[0], x: OnboardingIn): Learned {
-  const sigs = (list: SigIn) =>
-    Object.entries(normalizeSignals(ws, Object.fromEntries((list ?? []).map((s) => [s.axis, s.value])))).map(([axis, value]) => ({ axis, value }));
-  return {
-    voice: x.voice ?? { summary: "", rules: [] },
-    templates: x.templates ?? [],
-    research: x.research ?? { summary: "", steps: [] },
-    past_clients: (x.past_clients ?? []).map((c) => ({ name: c.name, signals: sigs(c.signals), what_worked: c.what_worked, pattern: c.pattern ?? "" })),
-    pipeline: (x.pipeline ?? []).map((d) => ({ name: d.name, stage: d.stage, next_step: d.next_step, signals: sigs(d.signals) })),
-  };
-}

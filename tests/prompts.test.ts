@@ -61,7 +61,7 @@ test("the five built-in prompts and vault-added prompts are in the connector's p
 
 test("every built-in prompt names the tools it relies on and never asks to invent facts", () => {
   const byId = Object.fromEntries(PERSONA_PROMPTS.map((p) => [p.id, p.text({})]));
-  assert.match(byId["persona-setup"], /save_onboarding[^]*show_learned_profile[^]*Who are you pitching this week\?/);
+  assert.match(byId["persona-setup"], /save_onboarding[^]*show_learned_profile[^]*Who are you working on this week\?/);
   assert.match(byId["persona-setup"], /Never invent facts\. Mark anything you inferred as \(guess\)/);
   assert.match(byId["persona-setup"], /defaults with reasons/);
   assert.match(byId["persona-process-notes"], /list_notes[^]*resolve_note[^]*review_output[^]*resolve_note/);
@@ -77,13 +77,13 @@ test("persona-setup save: formulas become routed team skills, new axes, groups o
   await writeWorkspace(ws);
   const r = await tools("xander")("save_onboarding", {
     share: "team",
-    voice: { summary: "Short and warm.", rules: ["Default: no exclamation marks, because they read as salesy"] },
+    voice: { summary: "Short and warm.", rules: ["Default: no exclamation marks, because they read as salesy"], sources: ["sent-emails.mbox"] },
     research: { summary: "Reads their last posts.", steps: ["LinkedIn", "Press"] },
-    formulas: [{ deliverable: "Pilot proposal", task_types: ["proposal"], inputs: ["call notes"], steps: ["Problem", "Pilot", "Price"], rules: ["One page for owners"], varies_by_client: "Enterprise gets a security section." }],
+    formulas: [{ deliverable: "Pilot proposal", task_types: ["proposal"], inputs: ["call notes"], steps: ["Problem", "Pilot", "Price"], rules: ["One page for owners"], varies_by_client: "Enterprise gets a security section.", sources: ["pilot-proposal.docx"] }],
     axes: [{ name: "Industry", hint: "food / health / retail" }],
     past_clients: [{ name: "Fictional Bakery Co", signals: [{ axis: "Industry", value: "food" }, { axis: "Who pays", value: "SMB owner" }], what_worked: "A pilot." }],
     groups: [{ label: "Owner-led SMB", accounts: ["Fictional Bakery Co", "Old Co"] }],
-    starter_lessons: [{ text: "Put the price before the timeline", scope: "team" }],
+    starter_lessons: [{ text: "Put the price before the timeline", scope: "team", sources: ["pilot-proposal.docx"] }],
   });
   assert.equal(r.error, false, r.text);
   assert.match(r.text, /Saved for the team/);
