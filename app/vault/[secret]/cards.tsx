@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { Workspace, Item, Account, Axis } from "@/lib/types";
 import type { CardData, Badge } from "./Card";
-import { DEFAULT_KIT } from "@/lib/kits";
+import { DEFAULT_KIT, findKit } from "@/lib/kits";
 import { displayName as who } from "@/lib/names-shared";
 import { lessonStats, lessonFlags, canPromote } from "@/lib/judging";
 import { last30 } from "@/lib/stats";
@@ -123,7 +123,7 @@ export function exampleCard(ws: Workspace, e: Item, send: Send): CardData {
 
 export function effectiveAxes(ws: Workspace): Axis[] {
   // Same rule as axesOf in lib/accounts (kept here so no server code reaches the browser).
-  return ws.config.axes.length ? ws.config.axes : ws.config.kit === "none" ? [] : DEFAULT_KIT.axes;
+  return ws.config.axes.length ? ws.config.axes : ws.config.kit === "none" ? [] : (findKit(ws.config.kit) ?? DEFAULT_KIT).axes;
 }
 
 // A fingerprint per visible thing; when it changes, the card glows.

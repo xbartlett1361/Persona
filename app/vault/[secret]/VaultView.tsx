@@ -25,6 +25,8 @@ import { lessonFlags } from "@/lib/judging";
 import { last30, delta } from "@/lib/stats";
 import { Grid, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
 import { PromptsPanel } from "./Prompts";
+import { PlaysList, PlayDetail, AccountPlay } from "./Plays";
+import { playsOf, accountLabel } from "@/lib/model";
 import { NotesInbox, NoteDrawer, CaptureDrawer, type CaptureKeyView } from "./Notes";
 import { PERSONA_PROMPTS } from "@/lib/prompt-library";
 import { placeLabel } from "@/lib/files-shared";
@@ -168,8 +170,8 @@ export default function VaultView({ secret }: { secret: string }) {
               </label>
               <p className="menu-sub">Team</p>
               <button className="btn" onClick={() => setOpen("grouping")}>Grouping</button>
-              {KITS.map((k) => (
-                <button key={k.id} className="btn" onClick={() => send({ action: "kit.apply", kit: k.id })}>Add {k.name} kit</button>
+              {KITS.filter((k) => k.id !== ws.config.kit).map((k) => (
+                <button key={k.id} className="btn" onClick={() => confirm(`Switch to the ${k.name} kit? Its starter defaults replace the current kit's. What your team learned stays.`) && send({ action: "kit.apply", kit: k.id })}>Use {k.name}</button>
               ))}
               <p className="menu-sub">Demo</p>
               <button className="btn" onClick={() => send({ action: "demoMode", on: !ws.config.demoMode })}>
@@ -324,10 +326,11 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProp
 
 // ---------- Team ----------
 
-type TeamTab = "playbook" | "lessons" | "examples" | "files" | "prompts" | "people" | "inbox";
-const TEAM_TABS: TeamTab[] = ["playbook", "lessons", "examples", "files", "prompts", "people", "inbox"];
+type TeamTab = "playbook" | "plays" | "lessons" | "examples" | "files" | "prompts" | "people" | "inbox";
+const TEAM_TABS: TeamTab[] = ["playbook", "plays", "lessons", "examples", "files", "prompts", "people", "inbox"];
 const EMPTY: Record<string, string> = {
   playbook: "No playbook yet",
+  plays: "No plays yet",
   lessons: "No team lessons yet",
   examples: "No examples yet",
   prompts: "No prompts yet",
@@ -340,6 +343,7 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
   const team = ws.items.filter((i) => i.scope === "team");
   const lists: Record<Exclude<TeamTab, "people" | "files">, Item[]> = {
     playbook: team.filter((i) => ["profile_section", "skill", "system"].includes(i.type)),
+    plays: playsOf(ws),
     lessons: ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse(),
     examples: ws.items.filter((i) => i.type === "example").reverse(),
     prompts: ws.items.filter((i) => i.type === "prompt" && (i.scope === "team" || i.owner === viewer)),
@@ -393,6 +397,8 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
               </Shelf>
             )}
           </div>
+        ) : tab === "plays" ? (
+          <PlaysList ws={ws} isFlash={isFlash} openKey={openKey} />
         ) : tab === "prompts" ? (
           <PromptsPanel ws={ws} viewer={viewer} viewerName={who(ws, viewer)} send={send} isFlash={isFlash} openKey={openKey} toast={toast} />
         ) : (
@@ -418,7 +424,7 @@ function AccountsArea({ ws, isFlash, openKey, suggestion }: AreaProps) {
   return (
     <section className="area accounts">
       <div className="area-head">
-        <h2>Accounts <span className="count">{ws.accounts.length}</span></h2>
+        <h2>{accountLabel(ws)}s <span className="count">{ws.accounts.length}</span></h2>
         {ws.accounts.length > 0 && (
           <select className="groupby" value={by} onChange={(e) => setBy(e.target.value)} aria-label="Group by">
             {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -481,6 +487,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
   if (kind === "item") {
     const i = ws.items.find((x) => x.id === id);
     if (!i) return <Gone close={close} />;
+    if (i.type === "play" && i.play) return <Drawer title="Play" onClose={close}><PlayDetail key={k} ws={ws} p={i} send={send} flash={flash} openKey={openKey} isFlash={isFlash} /></Drawer>;
     const title = i.status === "pending" ? "Inbox" : i.type === "lesson" ? "Lesson" : i.type === "example" ? "Example" : i.scope === "me" ? `${who(ws, i.owner)}'s profile` : "Team playbook";
     const c = i.status === "pending" ? null : i.type === "lesson" ? lessonCard(ws, i, send) : i.type === "example" ? exampleCard(ws, i, send) : itemCard(ws, i, send);
     return (
@@ -498,6 +505,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
     return (
       <Drawer title={a.name} onClose={close}>
         <Card key={k} c={accountCard(ws, a, effectiveAxes(ws), send)} flash={flash} />
+        <AccountPlay ws={ws} a={a} openKey={openKey} />
         {filesAt(ws, `account:${a.slug}`, { role: "research" }).length > 0 && <FileStrip title="Brief files (research)" files={filesAt(ws, `account:${a.slug}`, { role: "research" })} env={fenv} />}
         <FileStrip title="Files" files={filesAt(ws, `account:${a.slug}`, { role: "deliverable" })} env={fenv} add={`account:${a.slug}`} empty={<>Proposals, decks and notes for {a.name}. Drag a file anywhere: if its name or text mentions {a.name}, it lands here.</>} />
         {lessons.length > 0 && <h3>Lessons for this account</h3>}

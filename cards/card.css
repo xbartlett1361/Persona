@@ -58,7 +58,16 @@ button:disabled { opacity: .5; cursor: default; }
 input, select { font: inherit; font-size: 17px; min-height: 48px; padding: 0 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); width: 100%; }
 select { margin-top: 10px; }
 .actions select { width: auto; max-width: 220px; margin: 0; }
-.part > summary { font-weight: 600; }
+.part > summary { font-weight: 600; gap: 10px; min-width: 0; }
+.part-label { flex: none; }
+.part-line { flex: 1 1 auto; min-width: 0; color: var(--muted); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.part[open] .part-line { display: none; }
+.conflict { padding: 8px 0; }
+.conflict + .conflict { border-top: 1px solid var(--line); }
+.conflict .topic { margin: 0 0 6px; font-weight: 600; }
+.sides { display: flex; flex-wrap: wrap; gap: 8px; }
+.sides button { flex: 1 1 160px; border-radius: 14px; padding: 8px 14px; text-align: left; white-space: normal; }
+.sides button.chosen { background: var(--fg); border-color: var(--fg); color: var(--bg); }
 .fixes { color: var(--ok); }
 .fixes:empty { display: none; }
 .correct { display: flex; gap: 8px; margin: 6px 0; }
@@ -74,3 +83,6 @@ select { margin-top: 10px; }
 .picked li { padding: 6px 0; border-bottom: 1px solid var(--line); word-break: break-word; }
 .picked:empty { display: none; }
 .results p { margin: 8px 0 0; }
+.badge { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 999px; font-size: 15px; font-weight: 700; flex: none; }
+.badge.new { background: #ffd140; color: #0b1f4b; }
+.badge[hidden] { display: none; }

@@ -12,7 +12,8 @@ import { canSeeAccount } from "./context";
 import { receipt as receiptFor } from "./brain";
 import { checkRun, missesLine, fixPrompt } from "./check";
 import { repeatedInstructions } from "./learn";
-import { playLine, correctionBody, PART_PREFIX } from "./model";
+import { playLine, playsOf, segmentsOf, sameLabel, accountLabel, correctionBody, correctionKey } from "./model";
+import { MAX_CORRECTIONS } from "./onboard-shared";
 
 export type { ReviewData, ProfileData, ProfilePart, SaveData };
 
@@ -187,45 +188,46 @@ const lines = (body: string, max = 8) =>
 
 export { correctionBody };
 
-function correctionsFor(ws: Workspace, user: string, key: string): string[] {
-  return ws.items
-    .filter((i) => i.type === "lesson" && i.owner === user && i.body.startsWith(`${PART_PREFIX}${key} (`) && i.status !== "retired")
-    .map((i) => i.title);
-}
-
 const visibleTo = (ws: Workspace, user: string) => (i: Item) =>
   (!i.sample || ws.config.demoMode) && i.status !== "retired" && i.status !== "pending" && (i.scope === "team" || (i.scope === "me" && i.owner === user));
 
+// The teach-back card: formulas, voice, segments, plays and conflicts. Each is one line,
+// opens for details, and takes a correction; each conflict asks "Which wins?".
 export function learnedProfile(ws: Workspace, user: string, vault?: string): ProfileData {
   const see = visibleTo(ws, user);
   const items = ws.items.filter(see);
   const parts: ProfilePart[] = [];
-  const add = (key: string, label: string, ls: string[], heading?: string) => {
-    if (ls.length) parts.push({ key, label, heading, lines: ls, corrections: correctionsFor(ws, user, key) });
+  const keyed = (keys: (k: string) => boolean) => ws.items
+    .filter((i) => i.type === "lesson" && i.owner === user && i.status !== "retired" && keys(correctionKey(i.body) ?? ""))
+    .map((i) => i.title);
+  const add = (key: string, label: string, summary: string, ls: string[], corrections: string[], heading?: string) => {
+    if (ls.length) parts.push({ key, label, summary, heading, lines: ls, corrections });
   };
 
-  // Deliverable formulas: one per skill/system, personal first.
+  // Formulas: one line each (the section order), personal first, at most 5.
   const formulas = items
     .filter((i) => i.type === "skill" || i.type === "system")
-    .sort((a, b) => Number(b.scope === "me") - Number(a.scope === "me") || a.title.localeCompare(b.title));
-  for (const f of formulas.slice(0, 8)) {
-    const types = (f.tasks ?? []).map((t) => TASK_TYPES[t]?.label ?? t).join(", ");
-    add(`formula:${f.id}`, f.title, lines(f.body, 6), [f.scope === "me" ? "yours" : "team", types].filter(Boolean).join(" · "));
-  }
-  const templates = items.find((i) => i.scope === "me" && /^templates/i.test(i.title));
-  if (templates && !formulas.length) add("templates", "Templates and structures", lines(templates.body, 8));
+    .sort((a, b) => Number(b.scope === "me") - Number(a.scope === "me") || Number(!!a.starter) - Number(!!b.starter) || a.title.localeCompare(b.title))
+    .slice(0, 5);
+  const formulaLine = (f: Item) => {
+    const shape = f.formula?.sections.length ? f.formula.sections.join(" → ") : lines(f.body, 4).join(" → ");
+    return `${f.title}: ${shape}${f.starter ? " (starter)" : ""}`;
+  };
+  add("formulas", "Formulas", formulas.map((f) => f.title).join(" · "), formulas.map(formulaLine),
+    keyed((k) => k === "formulas" || k === "templates" || k.startsWith("formula:")));
 
-  const voice = items.filter((i) => i.type === "profile_section" && /\b(voice|tone|style)\b/i.test(i.title));
-  add("voice", "Voice", voice.flatMap((v) => lines(v.body, 6)).slice(0, 8), voice.map((v) => (v.scope === "me" ? "yours" : "team")).join(" + "));
+  // Voice: the voice standards (team and personal), as defaults.
+  const voice = items.filter((i) => i.type === "profile_section" && (i.area === "voice" || (!i.area && /\b(voice|tone|style)\b/i.test(i.title))));
+  const voiceLines = voice.flatMap((v) => (v.rules?.length ? v.rules.map((r) => r.text) : lines(v.body, 6))).slice(0, 8);
+  add("voice", "Voice", voiceLines[0] ?? "", voiceLines, keyed((k) => k === "voice" || k === "standards"));
 
-  const research = items.filter((i) => i.type === "profile_section" && /\bresearch\b/i.test(i.title));
-  add("research", "Research method", research.flatMap((r) => lines(r.body, 6)).slice(0, 8));
-
-  // Client groups with their defining signals.
-  const accounts = ws.accounts.filter((a) => (!a.sample || ws.config.demoMode) && !/^Open pipeline/i.test(a.brief));
+  // Segments: the active axes, why they were chosen, and the groups with their accounts.
+  const seg = segmentsOf(ws);
   const axes = axesOf(ws);
-  const groups = bucketAccounts(accounts, GROUP).filter((b) => b.label !== "Ungrouped");
-  const groupLines = groups.map((b) => {
+  const name = (id: string) => axes.find((a) => a.id === id)?.name ?? id;
+  const accounts = ws.accounts.filter((a) => (!a.sample || ws.config.demoMode) && !/^Open pipeline/i.test(a.brief));
+  const buckets = bucketAccounts(accounts, GROUP).filter((b) => b.label !== "Ungrouped");
+  const groupLines = buckets.map((b) => {
     const defining = axes
       .map((ax) => {
         const vals = b.accounts.map((a) => a.signals?.[ax.id]).filter(Boolean) as string[];
@@ -236,27 +238,47 @@ export function learnedProfile(ws: Workspace, user: string, vault?: string): Pro
       .slice(0, 3);
     return `${b.label} (${b.accounts.length}): ${defining.join(", ") || "no shared signals yet"}`;
   });
-  if (!groupLines.length && accounts.length) groupLines.push(`${accounts.length} accounts, not grouped yet. With 3 or more, the vault suggests groups.`);
-  add("groups", "Client groups", groupLines);
+  for (const g of seg?.groups ?? []) if (!buckets.some((b) => sameLabel(b.label, g.label))) groupLines.push(`${g.label} (0): ${Object.entries(g.when).map(([k, v]) => `${name(k).toLowerCase()} ${v}`).join(", ")}`);
+  const segLines = [
+    ...(seg ? [`Axes: ${seg.axes.map(name).join(", ")}${seg.from === "kit" ? " (starter kit)" : ""}`] : []),
+    ...(seg?.why ? [seg.why] : []),
+    ...(seg?.dropped ?? []).map((d) => `Dropped ${d.axis}: ${d.why}`),
+    ...groupLines,
+  ];
+  if (!groupLines.length && accounts.length) segLines.push(`${accounts.length} accounts, not grouped yet.`);
+  add("segments", "Segments", seg ? `${seg.axes.map(name).join(" · ")}${seg.from === "kit" ? " · starter" : ""}` : groupLines[0] ?? "", segLines, keyed((k) => k === "segments" || k === "groups"));
 
-  const pipeline = ws.accounts.filter((a) => (!a.sample || ws.config.demoMode) && /^Open pipeline/i.test(a.brief));
-  add("pipeline", "Open pipeline", pipeline.map((a) => `${a.name}: ${a.brief.replace(/^Open pipeline\.\s*/i, "")}`));
+  // Plays: one per group.
+  const plays = playsOf(ws).sort((a, b) => Number(!!a.starter) - Number(!!b.starter));
+  add("plays", "Plays", plays.length === 1 ? playLine(plays[0]) : `${plays.length} groups`,
+    plays.map((p) => `${playLine(p)} (${p.play!.formula})${p.starter ? " · starter" : ""}`), keyed((k) => k === "plays" || k.startsWith("play:")));
+
+  // Conflicts: playbook vs what was sent. The user picks; Persona never does.
+  const conflicts = (ws.config.conflicts ?? []).map((c) => ({ id: c.id, topic: c.topic, a: c.a.text, b: c.b.text, chosen: c.chosen }));
 
   return {
-    kind: "profile", user, vault, parts,
-    empty: parts.length ? undefined : 'Nothing learned yet. Share a few past deliverables in chat and say "learn how I work" (or run the persona-setup prompt).',
+    kind: "profile", user, vault, parts, label: accountLabel(ws),
+    ...(conflicts.length ? { conflicts } : {}),
+    max_corrections: MAX_CORRECTIONS,
+    empty: parts.length || conflicts.length ? undefined : 'Nothing learned yet. Share a few past deliverables in chat and say "learn how I work" (or run the persona-setup prompt).',
   };
 }
 
 export function profileText(p: ProfileData): string {
   const out: string[] = [`Persona card · what Persona learned about ${p.user}`, "", CARD_NOTE, "", "--- plain-text version ---"];
-  if (!p.parts.length) out.push("", p.empty ?? "Nothing learned yet.");
+  if (!p.parts.length && !p.conflicts?.length) out.push("", p.empty ?? "Nothing learned yet.");
   for (const part of p.parts) {
-    out.push("", `${part.label.toUpperCase()}${part.heading ? ` (${part.heading})` : ""}`, ...part.lines.map((l) => `- ${l}`));
+    out.push("", `${part.label.toUpperCase()}${part.summary ? `: ${part.summary}` : ""}`, ...part.lines.map((l) => `- ${l}`));
     for (const c of part.corrections) out.push(`- Correction: ${c}`);
   }
-  out.push("", "--- how to act on replies ---", 'If the user corrects a part, call correct_profile(part, label, text) with the part key, or save_lesson(scope "me").');
-  out.push(`Part keys: ${p.parts.map((x) => `${x.key} = ${x.label}`).join("; ") || "none"}`);
+  if (p.conflicts?.length) {
+    out.push("", "CONFLICTS: which wins?");
+    p.conflicts.forEach((c, i) => out.push(`${i + 1}. ${c.topic}: (a) "${c.a}" or (b) "${c.b}"${c.chosen ? ` · chosen: ${c.chosen}` : ""}`));
+  }
+  out.push("", "--- how to act on replies ---",
+    `If the user corrects a part (up to ${p.max_corrections ?? MAX_CORRECTIONS}), call correct_profile(part, label, text) with the part key: it becomes a lesson and overrides what was extracted.`);
+  if (p.conflicts?.length) out.push('For a conflict, call correct_profile(part "conflict:<id>", text = the winning side, exactly as written).');
+  out.push(`Part keys: ${[...p.parts.map((x) => `${x.key} = ${x.label}`), ...(p.conflicts ?? []).map((c) => `conflict:${c.id} = ${c.topic}`)].join("; ") || "none"}`);
   return out.join("\n");
 }
 

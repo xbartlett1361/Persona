@@ -145,7 +145,7 @@ test("create_skill items are routed on the next get_context (team and personal)"
   assert.doesNotMatch(other.text, /My cold email opener/);
 });
 
-test("show_learned_profile shows formulas, voice, research, groups and pipeline; Correct saves a lesson under that part", async () => {
+test("show_learned_profile shows formulas, voice, segments, plays and conflicts; Correct saves a lesson under that part", async () => {
   await setup();
   const ws = await loadWorkspace();
   ws.items.push(
@@ -162,9 +162,10 @@ test("show_learned_profile shows formulas, voice, research, groups and pipeline;
   const call = tools();
   const r = await call("show_learned_profile", {});
   assert.equal(r.error, false, r.text);
-  for (const s of ["PILOT PROPOSAL", "VOICE", "Open with their news", "RESEARCH METHOD", "CLIENT GROUPS", "Owner-led SMB (2): who pays SMB owner", "OPEN PIPELINE", "Example Dental: Stage: first call done"]) {
+  for (const s of ["FORMULAS", "Pilot proposal: Problem → Pilot → Price", "VOICE", "Open with their news", "SEGMENTS", "Owner-led SMB (2): who pays SMB owner"]) {
     assert.ok(r.text.includes(s), `text has "${s}"`);
   }
+  assert.deepEqual((r.data as { parts: { key: string }[] }).parts.map((p) => p.key), ["formulas", "voice", "segments"], "only the teach-back sections, in order");
   const fix = await call("correct_profile", { part: "voice", label: "Voice", text: "I never use exclamation marks" });
   assert.match(fix.text, /Saved as a personal lesson/);
   const after = await call("show_learned_profile", {});

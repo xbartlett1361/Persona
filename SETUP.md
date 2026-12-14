@@ -56,7 +56,9 @@ lib/
   grouping-shared.ts  "Group by" buckets on the vault
   exchange.ts     Exports and import
   inbox.ts        Emailed lessons → pending lessons
-  kits/           Starter kits: add a file to add a kit
+  kits/           Starter kits (agency: "Client"; founding GTM team: "Account"): add a file to add a kit
+  model.ts        The onboarding model: standards, formulas, segments, plays, corrections
+  setup.ts        save_onboarding's checks: level, kit pick, divergence test, conflicts
 cards/            The card script and styles (bundled by scripts/build-cards.mjs before build/test)
 extension/        The Chrome extension (Manifest V3); see extension/README.md. Packed by scripts/build-extension.mjs
 tests/            npm test (no test calls the real Claude API)
@@ -136,7 +138,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 5. When I correct your output or state a preference, call review_output again with the same run ID and only the new lessons.
 6. When I tell you how something went (replied, meeting, won, lost, no response), call record_outcome with the run ID from get_context.
 7. When I approve a final draft, offer to save it with save_example, including pattern notes (the reusable reasoning, no client names) and why it worked.
-8. When I share my own past work so you can learn how I work, show me "Here's what I learned about you" in five parts (voice, templates, research, past clients grouped by signal, open pipeline), let me correct up to 3 things, save it all with save_onboarding, call show_learned_profile, and ask who I'm pitching this week.
+8. When I share my own past work so you can learn how I work, follow the persona-setup prompt's 8 steps: save_onboarding with the inventory first, then everything else in one save_onboarding call, then show_learned_profile (I correct up to 3 things and pick a side on each conflict), then ask who I'm working on this week and draft for them.
 9. When I ask you to save a single section of how I or the team work (voice, proposal structure, email style), use save_profile.
 10. When get_context says I have unprocessed notes, finish the task first, then offer once to process them with persona-process-notes.
 11. When you make me a file, offer to save it to Persona (save_text_file for text, open_save_box for PDFs and images).
@@ -153,9 +155,9 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `save_client_brief` | Saves a client's brief and signals. |
 | `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
 | `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
-| `save_onboarding` | Free onboarding: after Claude reads your files in chat and you confirm the five parts, it saves your voice, templates and research to your profile, past clients and pipeline as accounts, and corrections as personal lessons. |
+| `save_onboarding` | Free onboarding (the persona-setup prompt). First call with only the inventory: Persona answers with the level (0–3), the starter kit it picked and what to ask for. Second call: standards, formulas, accounts with signals (known or guessed), segments, plays, conflicts, starter lessons. It enforces the checks itself: every rule, formula, play and lesson needs a source link; no client names, numbers or results in formulas, plays or standards; at most 5 formulas, 3 active axes, 10 starter lessons, 3 corrections. Rejected items come back with the reason. Segments need 5 accounts; with fewer, the kit's axes and plays apply. |
 | `review_output` | **Card.** Required after every draft. Starts with the receipt line ("Applied 4 team lessons · avoided 2 past corrections", hidden when nothing applied), then the lessons the draft breaks with a **Fix** button ("Breaks 1 lesson: price on page 1"), then why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Keeps the draft on the run so Persona can compare it with what's sent. Also returns the full plain text. |
-| `show_learned_profile` | **Card.** What Persona learned: a formula per deliverable, voice, research method, client groups with their signals, open pipeline. Each part has a Correct field. |
+| `show_learned_profile` | **Card.** The teach-back: formulas, voice, segments, plays and conflicts, one line each, tap to open. Each has a Correct field (up to 3 corrections; each becomes a lesson and overrides what was extracted). Each conflict shows two buttons, one per side; the choice becomes a team lesson. |
 | `create_skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
 | `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
 | `list_notes` | Your captured notes (from the extension or the Mac shortcut), newest first. Unprocessed by default. Read-only. |
@@ -171,7 +173,7 @@ Five built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick
 
 | Prompt | What it does |
 |---|---|
-| `persona-setup` | From files you attach: a formula per kind of deliverable (inputs, steps, structure, voice and format rules, what changes between clients and why), voice as defaults with reasons, research method, client groups on the signals that matter, open pipeline. Saves with `save_onboarding`, shows `show_learned_profile`, asks who you're pitching this week. Never invents facts; guesses are marked. |
+| `persona-setup` | 8 steps from the files you attach: read and sort (level and kit), standards, formulas worked backward, accounts and signals, segments and plays (the divergence test), reconcile conflicts, teach back, then a real draft for this week's account using its play. Level 0 (almost nothing to learn from) goes straight to draft-and-correct. Never invents facts; guesses are marked. |
 | `persona-research-client` | What they sell, to whom and at what price; news, hiring, launches; buyer vs user; proof points; likely bottleneck; every axis. Saves the brief, runs `diagnose_account`, names the group and the closest past account. |
 | `persona-process-notes` | Captured notes → rules or skills via the review card; drops fluff and duplicates; flags conflicts; marks each note processed. |
 | `persona-find-my-30` | Up to 3 parts of your work that aren't taste, as "Your 30%" in the card. |

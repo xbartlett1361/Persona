@@ -27,8 +27,12 @@ export type ReviewData = {
   files?: FileProposal[]; // holding-space files the AI proposes to file (Process my notes)
   places?: { id: string; label: string }[]; // where a file can go
 };
-export type ProfilePart = { key: string; label: string; heading?: string; lines: string[]; corrections: string[] };
-export type ProfileData = { kind: "profile"; user: string; vault?: string; parts: ProfilePart[]; empty?: string };
+export type ProfilePart = { key: string; label: string; summary?: string; heading?: string; lines: string[]; corrections: string[] };
+export type ProfileConflict = { id: string; topic: string; a: string; b: string; chosen?: "a" | "b" };
+export type ProfileData = {
+  kind: "profile"; user: string; vault?: string; parts: ProfilePart[]; empty?: string;
+  conflicts?: ProfileConflict[]; label?: string; max_corrections?: number;
+};
 export type SaveData = {
   kind: "save";
   user: string;
@@ -279,21 +283,23 @@ function review(d: ReviewData) {
   );
 }
 
-// ---------- learned-profile card ----------
-function partBlock(d: ProfileData, p: ProfilePart): HTMLElement {
+// ---------- learned-profile card (teach-back) ----------
+// One line per section; tap to open. Up to 3 corrections in all; each becomes a lesson.
+function partBlock(d: ProfileData, p: ProfilePart, budget: { left: number; inputs: HTMLInputElement[] }): HTMLElement {
   const list = h("ul", {}, ...p.lines.map((x) => h("li", {}, x)));
   const fixes = h("ul", { class: "fixes" }, ...p.corrections.map((c) => h("li", {}, `Correction: ${c}`)));
   const status = h("div", { class: "status" });
   const input = h("input", { placeholder: "Correct", "aria-label": `Correct ${p.label}` }) as HTMLInputElement;
+  budget.inputs.push(input);
   const saveBtn = btn("Save", () => void save());
   const block = h("details", { class: "part fold", "data-part": p.key },
-    h("summary", {}, p.label, h("span", { class: "muted" }, ` · ${p.lines.length}`)),
+    h("summary", {}, h("span", { class: "part-label" }, p.label), p.summary ? h("span", { class: "part-line" }, p.summary) : null),
     list, fixes,
     h("div", { class: "correct" }, input, saveBtn),
     status);
   async function save() {
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || budget.left <= 0) return;
     saveBtn.disabled = true; status.textContent = "…";
     try {
       await call("correct_profile", { part: p.key, label: p.label, text });
@@ -301,6 +307,8 @@ function partBlock(d: ProfileData, p: ProfilePart): HTMLElement {
       input.value = ""; status.replaceChildren(h("span", { class: "ok" }, "✓ Lesson saved"));
       flash(block);
       tell(`corrected "${p.label}": ${text}`);
+      budget.left -= 1;
+      if (budget.left <= 0) for (const x of budget.inputs) { x.disabled = true; x.placeholder = "3 of 3 saved"; }
     } catch (e) {
       status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
     } finally { saveBtn.disabled = false; }
@@ -309,14 +317,51 @@ function partBlock(d: ProfileData, p: ProfilePart): HTMLElement {
   return block;
 }
 
+// Each conflict: its topic and two buttons naming each side. The choice becomes a team lesson.
+function conflictsBlock(d: ProfileData): HTMLElement | null {
+  const list = d.conflicts ?? [];
+  if (!list.length) return null;
+  const open = () => list.filter((c) => !c.chosen).length;
+  const badge = h("span", { class: "badge new" }, String(open()));
+  const rows = list.map((c) => {
+    const status = h("div", { class: "status" });
+    const pick = (side: "a" | "b") => {
+      const b = btn(side === "a" ? c.a : c.b, async () => {
+        for (const x of [ba, bb]) x.disabled = true;
+        status.textContent = "…";
+        try {
+          await call("correct_profile", { part: `conflict:${c.id}`, label: c.topic, text: side === "a" ? c.a : c.b });
+          c.chosen = side;
+          ba.classList.toggle("chosen", side === "a"); bb.classList.toggle("chosen", side === "b");
+          status.replaceChildren(h("span", { class: "ok" }, "✓ Lesson saved"));
+          badge.textContent = String(open()); badge.hidden = !open();
+          tell(`${c.topic}: "${side === "a" ? c.a : c.b}" wins`);
+        } catch (e) {
+          status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
+        } finally { for (const x of [ba, bb]) x.disabled = false; }
+      });
+      b.classList.add("side");
+      if (c.chosen === side) b.classList.add("chosen");
+      b.setAttribute("data-side", side);
+      return b;
+    };
+    const ba = pick("a"), bb = pick("b");
+    return h("div", { class: "conflict", "data-conflict": c.id }, h("p", { class: "topic" }, `${c.topic}: which wins?`), h("div", { class: "sides" }, ba, bb), status);
+  });
+  badge.hidden = !open();
+  return h("details", { class: "part fold", "data-part": "conflicts" },
+    h("summary", {}, h("span", { class: "part-label" }, "Conflicts"), h("span", { class: "part-line" }, list[0].topic), badge),
+    ...rows);
+}
+
 function profile(d: ProfileData) {
-  const parts = d.parts.map((p) => partBlock(d, p));
-  const more = parts.slice(VISIBLE);
+  const budget = { left: d.max_corrections ?? 3, inputs: [] as HTMLInputElement[] };
+  const blocks = [...d.parts.map((p) => partBlock(d, p, budget)), ...([conflictsBlock(d)].filter(Boolean) as HTMLElement[])];
   root.replaceChildren(
     h("h2", {}, "What I learned"),
-    ...(parts.length ? parts.slice(0, VISIBLE) : [h("p", { class: "empty" }, d.empty ?? "Nothing yet.")]),
-    ...(more.length ? [h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${parts.length}`), ...more)] : []),
-    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
+    ...(blocks.length ? blocks : [h("p", { class: "empty" }, d.empty ?? "Nothing yet.")]),
+    // At most 5 controls before unfolding: the Vault link shows when there's room.
+    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), blocks.length < 5 ? vaultLink(d.vault, "Vault") : null),
   );
 }
 

@@ -636,3 +636,10 @@ details.fold.help > summary { width: 48px; justify-content: center; border-radiu
 .capture .devices { display: block; margin: 16px 0; }
 .capture .devices select { width: 100%; min-height: 48px; font: inherit; font-weight: 700; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
 .start details.fold.help[open] { display: grid; gap: 12px; }
+/* Plays: group name, then formula · angle · examples. Wraps under the name when narrow. */
+.grid[aria-label="Plays"] > .tile { flex-wrap: wrap; }
+.grid[aria-label="Plays"] > .tile > .tile-foot { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 600px) {
+  .grid[aria-label="Plays"] > .tile > .tile-title { flex-basis: 100%; }
+  .grid[aria-label="Plays"] > .tile > .tile-foot { justify-content: flex-start; }
+}

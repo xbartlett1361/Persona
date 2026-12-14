@@ -46,13 +46,14 @@ function samples(vault: string, save: SaveData) {
   };
   const profile: ProfileData = {
     kind: "profile", user: "xander", vault,
+    label: "Client", max_corrections: 3,
     parts: [
-      { key: "formula:sample-proposal", label: "Pilot proposal", heading: "yours · Proposal / plan", lines: ["Inputs: their site, last 3 posts, the call notes", "Steps: problem in their words → two-week pilot → price → one ask", "Changes by client: SMB owners get one page; enterprise gets a security section"], corrections: [] },
-      { key: "voice", label: "Voice", heading: "yours", lines: ["Short and warm; one idea per paragraph", "Default: no exclamation marks (reads as salesy to owners)"], corrections: [] },
-      { key: "research", label: "Research method", lines: ["Read their last 3 posts", "Check press and hiring for the last 90 days", "Find who pays vs who uses"], corrections: [] },
-      { key: "groups", label: "Client groups", lines: ["Owner-led SMB (3): who pays SMB owner, deal size $5-50K", "Enterprise buyers (2): who pays enterprise, deal size $50K+"], corrections: [] },
-      { key: "pipeline", label: "Open pipeline", lines: ["Example Dental (sample): first call done → send proposal"], corrections: [] },
+      { key: "formulas", label: "Formulas", summary: "Pilot proposal · Cold email", lines: ["Pilot proposal: Their words → Diagnosis → Two-week pilot → Price → One ask", "Cold email: One fact about them → The problem it implies → One ask"], corrections: [] },
+      { key: "voice", label: "Voice", summary: "Short and warm; one idea per paragraph", lines: ["Short and warm; one idea per paragraph", "Default: no exclamation marks (reads as salesy to owners)"], corrections: [] },
+      { key: "segments", label: "Segments", summary: "Demand · Trust needed · starter", lines: ["Axes: Demand, Trust needed (starter kit)", "4 accounts: fewer than 5, so Persona uses the starter kit's axes and plays until there are 5.", "high-trust buyers (2): trust needed high-stakes"], corrections: [] },
+      { key: "plays", label: "Plays", summary: "3 groups", lines: ["high-trust buyers → borrowed-trust intro (email) · starter", "not searching → work done up front (proposal) · starter", "already searching → fastest credible start (proposal) · starter"], corrections: [] },
     ],
+    conflicts: [{ id: "c-cold-email-opener", topic: "Cold email opener", a: "Lead with ROI", b: "Lead with a peer reference" }],
   };
   return [
     { id: "review", title: "1 · Review card (after a draft)", tool: "review_output", html: cardHtml("review"), data: review, text: reviewText(review) },

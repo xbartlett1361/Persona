@@ -404,7 +404,7 @@ export function planSetup(loaded: Workspace, x: SetupIn, user: string, tasksFor:
 
   // Step 5: segments and plays. The divergence test needs 5 accounts whose work Persona has seen.
   let segments: Segments | undefined;
-  const examples = [...ws.items.filter((i) => i.type === "example" && !i.sample && !i.starter && i.account), ...items.filter((i) => i.type === "example")];
+  const examples = [...ws.items, ...items].filter((i, n, all) => i.type === "example" && !i.sample && !i.starter && i.account && all.findIndex((x) => x.id === i.id) === n);
   const workOf = new Map<string, string>();
   for (const e of examples) if (e.account && e.work) workOf.set(e.account, `${e.work.formula}|${e.work.angle ?? ""}`);
   const worked: Worked[] = [...new Set(examples.map((e) => e.account!))].map((slug) => ({
