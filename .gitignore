@@ -7,3 +7,4 @@ next-env.d.ts
 *.tsbuildinfo
 lib/cards-html.generated.ts
 lib/extension-files.generated.ts
+public/pdfjs

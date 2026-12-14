@@ -67,7 +67,7 @@ export type Member = {
 
 export type Outcome = "replied" | "meeting" | "won" | "lost" | "no_response";
 
-export type RunItem = { id: string; type: ItemType | "brief"; title: string; why: string };
+export type RunItem = { id: string; type: ItemType | "brief" | "file"; title: string; why: string };
 
 // One get_context call = one run: what was asked, what Persona chose, and how it turned out.
 export type Run = {
@@ -106,6 +106,7 @@ export type Config = {
   kit?: string;
   axes: Axis[];
   dismissedGroupings?: string[]; // grouping suggestions the user rejected
+  aiFiling?: boolean; // classify files with the Anthropic API on save (off by default; costs API credits)
   createdAt: string;
 };
 
@@ -116,6 +117,46 @@ export type Workspace = {
   members: Member[];
   runs: Run[];
   notes?: Note[]; // captured from the browser extension or the Mac shortcut
+  files?: FileRecord[]; // saved files (originals in blob storage, text twins in the database)
+};
+
+// ---------- files ----------
+
+// Where a file lives. "inbox" = the Inbox holding space (waiting for a decision).
+export type Destination = "inbox" | "me" | "playbook" | "best" | "design" | `account:${string}`;
+export type FileSource =
+  | "extension-link" | "extension-page" | "extension-download" | "extension-screenshot"
+  | "chat-card" | "chat-text" | "mac-finder" | "mac-downloads" | "ios-share" | "email-in" | "vault-upload";
+
+export type FileVersion = { version: number; blob: string; size: number; mime: string; filename: string; created_at: string; note?: string };
+
+export type FileRecord = {
+  id: string;
+  workspace: string;
+  owner: string; // who saved it (a member id)
+  filename: string;
+  mime: string;
+  size: number; // bytes, latest version
+  blob: string; // storage reference of the latest version (never sent to a capture key)
+  text_chars: number; // length of the text twin (0 = none: images, or nothing readable)
+  excerpt?: string; // the twin's first ~1,500 characters (what get_context shows)
+  summary?: string; // one or two lines, from the AI when it processes the file
+  source: FileSource;
+  source_url?: string;
+  note?: string;
+  destination: Destination;
+  role?: "deliverable" | "research"; // for account files: Files carousel or the Brief
+  best_candidate?: boolean; // shows in Team → Best work as a candidate
+  status: "filed" | "holding";
+  suggestion?: { destination: Destination; reason: string; confidence: number; role?: "deliverable" | "research"; best_candidate?: boolean }; // holding: where Persona thinks it goes
+  auto?: { confidence: number; reason: string; by: "rules" | "ai" }; // filed automatically (shows "Auto-filed" + Undo)
+  pinned?: boolean; // screenshots: kept past 30 days
+  thumb?: boolean; // the vault has stored a page-1 thumbnail
+  version: number;
+  versions: FileVersion[]; // older versions, oldest first
+  key?: string; // fingerprint of the capture key that sent it
+  created_at: string;
+  updated_at: string;
 };
 
 // A raw note captured outside chat. Processed into lessons/skills with the

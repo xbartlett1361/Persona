@@ -5,6 +5,7 @@ import { Redis } from "@upstash/redis";
 
 export interface KV {
   hgetall<T>(key: string): Promise<Record<string, T>>;
+  hget<T>(key: string, field: string): Promise<T | null>;
   hset(key: string, field: string, value: unknown): Promise<void>;
   hsetMany(key: string, fields: Record<string, unknown>): Promise<void>;
   hdel(key: string, field: string): Promise<void>;
@@ -21,6 +22,9 @@ class RedisKV implements KV {
   constructor(private r: Redis) {}
   async hgetall<T>(key: string) {
     return ((await this.r.hgetall<Record<string, T>>(key)) ?? {}) as Record<string, T>;
+  }
+  async hget<T>(key: string, field: string) {
+    return ((await this.r.hget<T>(key, field)) ?? null) as T | null;
   }
   async hset(key: string, field: string, value: unknown) {
     await this.r.hset(key, { [field]: value });
@@ -71,6 +75,11 @@ export class MemoryKV implements KV {
   async hgetall<T>(key: string) {
     await this.tick();
     return this.copy((this.data.get(key) as Record<string, T>) ?? {});
+  }
+  async hget<T>(key: string, field: string) {
+    await this.tick();
+    const h = this.data.get(key) as Record<string, T> | undefined;
+    return h && field in h ? this.copy(h[field]) : null;
   }
   async hset(key: string, field: string, value: unknown) {
     await this.tick();

@@ -11,8 +11,9 @@ import type { Workspace, Item, Account, RunItem, Run } from "./types";
 import { resolveAccount, newId, now } from "./util";
 import { classifyTask, routeItem, TASK_TYPES } from "./routing";
 import { axesOf, closestAccount, similarity } from "./accounts";
+import { pickFiles, fileRunItems, filesMarkdown } from "./files-context";
 
-export type ContextRequest = { user: string; task: string; account?: string; taskType?: string };
+export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string };
 export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run };
 
 const ORDER: Record<string, number> = { profile_section: 0, system: 1, skill: 2, prompt: 3 };
@@ -98,6 +99,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const diagnosis = account ? `${sig.join(" · ") || "no signals yet"}${account.group ? ` · Group: ${account.group}` : ""}` : "no account";
   const match = account ? closestAccount(ws, account) : undefined;
 
+  const fileSet = pickFiles(ws, user, account?.slug, taskTypes, task);
   const used: RunItem[] = [
     ...profile.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "your profile" })),
     ...playbook.map(({ i, r }) => ({ id: i.id, type: i.type, title: i.title, why: r.why })),
@@ -112,6 +114,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
       id: p.i.id, type: p.i.type, title: `pattern notes from a past account${p.group ? ` in "${p.group}"` : ""}`,
       why: account ? `similar account (${Math.round(p.score * 100)}% signal match)` : "same task type",
     })),
+    ...fileRunItems(fileSet.picks),
   ];
 
   const run: Run = {
@@ -131,6 +134,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   if (account) loaded.push(`${account.name} brief`);
   if (own.length + general.length) loaded.push(`${own.length + general.length} example${own.length + general.length > 1 ? "s" : ""}`);
   if (patterns.length) loaded.push(`${patterns.length} pattern note${patterns.length > 1 ? "s" : ""} from similar accounts`);
+  if (fileSet.picks.length) loaded.push(`${fileSet.picks.length} saved file${fileSet.picks.length > 1 ? "s" : ""}`);
 
   const out: string[] = [];
   out.push(`Persona loaded ${used.length} items: ${loaded.join(", ") || "nothing yet"}`);
@@ -189,6 +193,8 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
       if (p.i.why) out.push(`Why it worked: ${scrubNames(ws, p.i.why, account?.slug)}`);
     }
   }
+
+  out.push(...filesMarkdown(fileSet.picks, fileSet.holding, (t) => scrubNames(ws, t, account?.slug), req.vault));
 
   out.push(
     "",

@@ -6,7 +6,9 @@ import type { Workspace, Item, Run, Review } from "./types";
 import { axesOf } from "./accounts";
 import { bucketAccounts, GROUP } from "./grouping-shared";
 import { TASK_TYPES } from "./routing";
-import type { ReviewData, ProfileData, ProfilePart } from "../cards/card";
+import type { ReviewData, ProfileData, ProfilePart, FileProposal } from "../cards/card";
+import { FIXED, parseDestination, destinationLabel } from "./files-shared";
+import { canSeeAccount } from "./context";
 
 export type { ReviewData, ProfileData, ProfilePart };
 
@@ -36,11 +38,32 @@ export type ReviewInput = {
   next_prompts?: string[];
   proposed_lessons?: { text: string; suggested_scope: "me" | "team" | "account"; why?: string }[];
   automation_ideas?: { title: string; what_it_saves: string; setup_questions: string[] }[];
+  file_proposals?: { file_id: string; destination: string; summary?: string; why?: string }[];
 };
 
 const vaultUrl = (vault: string | undefined, q = "") => (vault ? `${vault}${q}` : undefined);
 
-export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInput, vault?: string): ReviewData {
+// Where a file can go, for the card's picker: the fixed places and the accounts this person can see.
+export function placesFor(ws: Workspace, user: string) {
+  return [
+    ...FIXED.filter((f) => f.id !== "auto").map((f) => ({ id: f.id as string, label: f.label })),
+    ...ws.accounts.filter((a) => (!a.sample || ws.config.demoMode) && canSeeAccount(ws, user, a.slug)).map((a) => ({ id: `account:${a.slug}`, label: `${a.name} → Files` })),
+  ];
+}
+
+function fileProposals(ws: Workspace, input: ReviewInput): FileProposal[] {
+  const out: FileProposal[] = [];
+  for (const p of input.file_proposals ?? []) {
+    const f = ws.files?.find((x) => x.id === p.file_id.trim());
+    if (!f) continue;
+    const d = parseDestination(ws, p.destination);
+    const dest = !d || d === "auto" ? f.suggestion?.destination ?? "inbox" : d;
+    out.push({ file_id: f.id, filename: f.filename, destination: dest, label: destinationLabel(ws, dest), summary: p.summary?.trim() || undefined, why: p.why?.trim() || undefined });
+  }
+  return out;
+}
+
+export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInput, vault?: string, user = run?.user ?? ""): ReviewData {
   const acct = run?.account ? ws.accounts.find((a) => a.slug === run.account) : undefined;
   const name = acct?.name ?? input.account?.trim();
   const lessonsOnly = !input.rationale && !input.automation_ideas?.length && !input.taste_points?.length && !input.next_prompts?.length;
@@ -64,6 +87,7 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     lessons: (input.proposed_lessons ?? []).filter((l) => l.text.trim()),
     automations: (input.automation_ideas ?? []).slice(0, 3),
     lessons_only: lessonsOnly,
+    ...(input.file_proposals?.length ? { files: fileProposals(ws, input), places: placesFor(ws, user) } : {}),
   };
 }
 
@@ -95,8 +119,12 @@ export function reviewText(d: ReviewData): string {
     if (d.taste_points.length) out.push("Where your taste matters:", ...d.taste_points.map((t) => `- ${t}`));
     if (d.next_prompts.length) out.push("Try next:", ...d.next_prompts.map((p, i) => `${i + 1}. "${p}"`));
   }
+  if (d.files?.length) {
+    out.push("", "FILES TO FILE", 'Reply "file 1" to accept, "file 1 to <place>" to change it, or "skip file 1". Places: ' + (d.places ?? []).map((p) => p.label).join(", ") + ".");
+    d.files.forEach((f, i) => out.push(`${i + 1}. ${f.filename} → ${f.label}${f.summary ? `. ${f.summary}` : ""}${f.why ? ` Why: ${f.why}` : ""}`));
+  }
   if (d.lessons.length) {
-    out.push("", d.lessons_only ? "NEW LESSONS FROM YOUR CORRECTION" : "LESSONS", 'Reply with the number and Me, Team or Skip (e.g. "1 me, 2 team").');
+    out.push("", d.lessons_only ? (d.files?.length ? "LESSONS FROM YOUR INBOX" : "NEW LESSONS FROM YOUR CORRECTION") : "LESSONS", 'Reply with the number and Me, Team or Skip (e.g. "1 me, 2 team").');
     d.lessons.forEach((l, i) => out.push(`${i + 1}. ${l.text} (suggested: ${l.suggested_scope === "account" ? `team, ${d.account?.name ?? "this account"} only` : l.suggested_scope})${l.why ? ` Why: ${l.why}` : ""}`));
   }
   if (d.automations.length && !d.lessons_only) {
@@ -108,6 +136,7 @@ export function reviewText(d: ReviewData): string {
     "--- how to act on replies ---",
     `Me / Team → save_lesson(rule, scope "me" or "team", run_id "${d.run_id}"; for a lesson suggested for this account, add client).`,
     "Skip → nothing. Build → ask its setup questions, then create_skill(title, scope, task_types, body_markdown with the answers, run_id).",
+    ...(d.files?.length ? ["File → file_to(file_id, destination, summary). Skip a file → leave it in the Inbox."] : []),
     "Never ask about lessons or automations as separate chat questions: they live in this card.",
   );
   return out.join("\n");

@@ -12,6 +12,9 @@ import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope, Outcome, Account, Note } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
 import { createSkill } from "./skills";
+import { moveFile, fileBytes, fileText } from "./files";
+import { parseDestination, placeLabel } from "./files-shared";
+import { kindOf } from "./twin";
 import { learnedRecords, setupRecords, mergedAxes, shareLearned } from "./onboard-records";
 import type { Learned } from "./prompts";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
@@ -135,7 +138,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
             ws = { ...ws, accounts: [...ws.accounts, created] };
           }
         }
-        const r = buildContext(ws, { user, task, account: link?.name, taskType: task_type });
+        const r = buildContext(ws, { user, task, account: link?.name, taskType: task_type, vault: opts.vault });
         await putRun(r.run);
         const md = r.markdown + notesBlock(ws.notes ?? [], user);
         if (!created) return md;
@@ -476,6 +479,12 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           what_it_saves: z.string().describe("What it takes off their plate, in plain words (time or steps)."),
           setup_questions: z.array(z.string()).describe("1-3 questions to make it fit how they work."),
         })).max(3).optional().describe("Up to 2 parts of this kind of work that aren't taste and could be automated as a skill (up to 3 for the persona-find-my-30 prompt)."),
+        file_proposals: z.array(z.object({
+          file_id: z.string().describe("The id from list_notes or get_context."),
+          destination: z.string().describe('Where it belongs: "me", "playbook", "best", "design", or an account\'s name.'),
+          summary: z.string().optional().describe("One or two lines on what the file is."),
+          why: z.string().optional().describe("Why it belongs there, in one clause."),
+        })).optional().describe("Processing the Inbox (persona-process-notes): where each holding-space file should go. The card shows File it / Change / Skip."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.review } },
@@ -484,7 +493,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       card("review_output", "build the review card", async () => {
         const ws = await loadWorkspace();
         const run = ws.runs.find((r) => r.id === input.run_id.trim());
-        const data = reviewData(ws, run, input, opts.vault);
+        const data = reviewData(ws, run, input, opts.vault, user);
         // Keep it on the run so the vault's run detail shows the same sections.
         const me = ws.members.find((m) => m.id === user);
         if (run && !me?.readOnly) await putRun({ ...run, review: mergeReview(run.review, data) });
@@ -562,6 +571,74 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       }),
   );
 
+  // ---------- files ----------
+  server.registerTool(
+    "read_file",
+    {
+      title: "Read a saved file",
+      description:
+        "Returns the text of a file saved in Persona (its text twin), by the id get_context or list_notes gave. Long files come in parts: pass offset for the next part. " +
+        "For an image it returns the image itself, so you can look at it.",
+      inputSchema: z.object({ file_id: z.string(), offset: z.number().int().min(0).optional().describe("Character to start from (default 0).") }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ file_id, offset }) => {
+      try {
+        const ws = await loadWorkspace();
+        const f = ws.files?.find((x) => x.id === file_id.trim());
+        const visible = f && (f.destination.startsWith("account:") ? canSeeAccount(ws, user, f.destination.slice(8))
+          : f.destination === "me" || f.status === "holding" ? f.owner === user : true);
+        if (!f || !visible) throw new Error(`there's no file "${file_id}" you can read. get_context and list_notes list the ids`);
+        if (kindOf(f.filename, f.mime) === "image") {
+          if (f.size > 3_500_000) return text(`${f.filename} is an image too big to send (${Math.round(f.size / 1_048_576)} MB). Ask the user to describe it.`);
+          const { bytes } = await fileBytes(f.id);
+          return { content: [
+            { type: "text" as const, text: `${f.filename} (image${f.note ? `; note: ${f.note}` : ""}${f.source_url ? `; from ${f.source_url}` : ""})` },
+            { type: "image" as const, data: Buffer.from(bytes).toString("base64"), mimeType: f.mime },
+          ] };
+        }
+        const { text: twin } = await fileText(f.id);
+        if (!twin) return text(`${f.filename} has no readable text${f.note ? ` (note: ${f.note})` : ""}.`);
+        const PART = 30_000;
+        const from = Math.min(offset ?? 0, twin.length);
+        const part = twin.slice(from, from + PART);
+        const more = from + PART < twin.length ? `\n\n[… part ends at ${from + PART} of ${twin.length}: call read_file with offset ${from + PART} for more]` : "";
+        return text(`${f.filename} (id ${f.id}, version ${f.version}${f.note ? `, note: ${f.note}` : ""})\n\n${part}${more}`);
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e);
+        await logError("read_file", reason);
+        return { content: [{ type: "text" as const, text: `Persona couldn't read the file: ${reason}.` }], isError: true };
+      }
+    },
+  );
+
+  server.registerTool(
+    "file_to",
+    {
+      title: "File a saved file",
+      description:
+        "Moves a saved file (usually one waiting in the Inbox holding space) to where it belongs: \"me\", \"playbook\", \"best\", \"design\" or an account's name. " +
+        "Usually called by the Persona card's File it button; call it yourself only when the user answers in chat.",
+      inputSchema: z.object({
+        file_id: z.string(),
+        destination: z.string(),
+        summary: z.string().optional().describe("One or two lines on what it is (shown in the vault)."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ file_id, destination, summary }) =>
+      writing("file_to", "file it", user, async () => {
+        const ws = await loadWorkspace();
+        const f = ws.files?.find((x) => x.id === file_id.trim());
+        if (!f) throw new Error(`there's no file "${file_id}". list_notes lists the files waiting in the Inbox`);
+        const d = parseDestination(ws, destination);
+        if (!d || d === "auto") throw new Error(`"${destination}" isn't a place. Use me, playbook, best, design, inbox or an account's name`);
+        if (d.startsWith("account:") && !canSeeAccount(ws, user, d.slice(8))) throw new Error(notAssigned(user, d.slice(8)));
+        const next = await moveFile(f.id, d, { summary });
+        return `Filed ${next.filename} in ${placeLabel(ws, next)}. It's in the Persona vault now.`;
+      }),
+  );
+
   // ---------- captured notes ----------
   server.registerTool(
     "list_notes",
@@ -580,7 +657,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const ws = await loadWorkspace();
         const want = status ?? "unprocessed";
         const list = (ws.notes ?? []).filter((n) => n.user === user && (want === "all" || n.status === want)).reverse();
-        if (!list.length) return want === "unprocessed" ? "No unprocessed notes. Capture some with the Persona extension or Mac shortcut." : `No ${want} notes.`;
+        const holding = want === "unprocessed" || want === "all" ? (ws.files ?? []).filter((f) => f.status === "holding" && f.owner === user).reverse() : [];
+        const filesPart = holding.length ? [
+          "",
+          `${holding.length} file${holding.length === 1 ? "" : "s"} waiting in the Inbox holding space (read each with read_file; propose where it goes with review_output's file_proposals):`,
+          ...holding.map((f) => `- file ${f.id} · ${f.filename} · ${kindOf(f.filename, f.mime)}${f.text_chars ? ` · ${f.text_chars.toLocaleString()} characters` : ""} · ${f.created_at.slice(0, 10)}` +
+            `${f.note ? `\n  Note: ${f.note}` : ""}${f.source_url ? `\n  Source: ${f.source_url}` : ""}${f.suggestion ? `\n  Persona's guess: ${f.suggestion.destination} (${f.suggestion.reason})` : ""}`),
+        ] : [];
+        if (!list.length) return (want === "unprocessed" ? "No unprocessed notes." : `No ${want} notes.`) + (filesPart.length ? filesPart.join("\n") : want === "unprocessed" ? " Capture some with the Persona extension or Mac shortcut." : "");
         return [
           `${list.length} ${want === "all" ? "" : `${want} `}note${list.length === 1 ? "" : "s"} for ${user} (newest first):`,
           ...list.map((n) => [
@@ -589,6 +673,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
             ...(n.comment ? [`  Comment: ${n.comment}`] : []),
             ...(n.source_url || n.source_title ? [`  Source: ${[n.source_title, n.source_url].filter(Boolean).join(" · ")}`] : []),
           ].join("\n")),
+          ...filesPart,
         ].join("\n");
       }),
   );

@@ -47,16 +47,17 @@ export const PERSONA_PROMPTS: BuiltInPrompt[] = [
   {
     id: "persona-process-notes",
     title: "Process my notes",
-    description: "Turns captured notes into rules or skills, drops fluff and duplicates, and flags anything that conflicts.",
+    description: "Turns captured notes into rules or skills, files what's waiting in the Inbox, drops fluff and duplicates, and flags conflicts.",
     args: [],
-    text: () => `Process my Persona inbox.
+    text: () => `Process my Persona inbox: captured notes and the files waiting in the holding space.
 
 1. Call get_context (task: "Process my captured notes") and keep the run ID.
-2. Call list_notes to get my unprocessed notes.
+2. Call list_notes to get my unprocessed notes and the files waiting in the Inbox holding space.
 3. Drop fluff and duplicates: call resolve_note with status "dismissed" for each.
 4. Turn each remaining note into one rule (a lesson) or one skill. Flag any note that looks wrong or conflicts with an existing lesson, and say why.
-5. Show them to me with review_output (proposed_lessons only, with the run ID). Don't ask about them in chat.
-6. Once I've chosen in the card, call resolve_note with status "processed" for each note (with the saved item's id if there is one).`,
+5. For each waiting file, call read_file (images come back as images: look at them). Decide where it belongs (an account's name, playbook, best, design or me), write a one-line summary, and note any lesson, skill or example worth pulling out of it.
+6. Show it all in one review_output with the run ID: file_proposals for the files and proposed_lessons for the rules. Don't ask about them in chat.
+7. Once I've chosen in the card, call resolve_note with status "processed" for each note (with the saved item's id if there is one).`,
   },
   {
     id: "persona-find-my-30",

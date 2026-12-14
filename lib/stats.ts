@@ -35,6 +35,7 @@ export function last30(ws: Workspace, now = Date.now()): Stat[] {
     { id: "meetings", label: "Meetings booked", ...count(outcome("meeting"), (r) => r.outcomeAt ?? r.createdAt) },
     { id: "wins", label: "Wins", ...count(outcome("won"), (r) => r.outcomeAt ?? r.createdAt) },
     { id: "notes", label: "Notes captured", ...count(notes, (n) => n.created_at) },
+    { id: "files", label: "Files saved", ...count(ws.files ?? [], (f) => f.created_at) },
   ];
 }
 

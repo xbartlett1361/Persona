@@ -7,6 +7,7 @@ import { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } from
 
 type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string };
 type Idea = { title: string; what_it_saves: string; setup_questions: string[] };
+export type FileProposal = { file_id: string; filename: string; destination: string; label: string; summary?: string; why?: string };
 export type ReviewData = {
   kind: "review";
   run_id: string;
@@ -19,6 +20,8 @@ export type ReviewData = {
   lessons: Lesson[];
   automations: Idea[];
   lessons_only: boolean;
+  files?: FileProposal[]; // holding-space files the AI proposes to file (Process my notes)
+  places?: { id: string; label: string }[]; // where a file can go
 };
 export type ProfilePart = { key: string; label: string; heading?: string; lines: string[]; corrections: string[] };
 export type ProfileData = { kind: "profile"; user: string; vault?: string; parts: ProfilePart[]; empty?: string };
@@ -167,6 +170,40 @@ function ideaRow(d: ReviewData, idea: Idea, n: number): HTMLElement {
   return row;
 }
 
+function fileRow(d: ReviewData, p: FileProposal, n: number): HTMLElement {
+  const status = h("div", { class: "status" });
+  const select = h("select", { "aria-label": `Where ${p.filename} goes` }, ...(d.places ?? [{ id: p.destination, label: p.label }]).map((o) => {
+    const opt = h("option", { value: o.id }, o.label) as HTMLOptionElement;
+    if (o.id === p.destination) opt.selected = true;
+    return opt;
+  })) as HTMLSelectElement;
+  const actions = h("div", { class: "actions" },
+    h("button", { type: "button", class: "primary", onclick: () => fileIt() }, "File it"),
+    select,
+    h("button", { type: "button", class: "ghost", onclick: () => { row.classList.add("dim"); actions.remove(); status.textContent = "Left in the Inbox"; tell(`left ${p.filename} in the Inbox`); } }, "Skip"),
+  );
+  const row = h("div", { class: "row", "data-file": String(n) },
+    h("div", { class: "main" }, h("div", { class: "text" }, p.filename), p.summary ? h("div", { class: "why" }, p.summary) : null, p.why ? h("div", { class: "why" }, `Why there: ${p.why}`) : null),
+    actions, status);
+  async function fileIt() {
+    const dest = select.value;
+    const label = select.options[select.selectedIndex]?.text ?? dest;
+    actions.querySelectorAll("button,select").forEach((b) => ((b as HTMLButtonElement).disabled = true));
+    status.textContent = "Filing…";
+    try {
+      await call("file_to", { file_id: p.file_id, destination: dest, summary: p.summary });
+      actions.remove();
+      status.replaceChildren(h("span", { class: "ok" }, `✓ Filed in ${label}`), " ", vaultLink(d.vault) ?? "");
+      row.classList.add("done"); flash(row);
+      tell(`filed ${p.filename} in ${label}`);
+    } catch (e) {
+      actions.querySelectorAll("button,select").forEach((b) => ((b as HTMLButtonElement).disabled = false));
+      status.replaceChildren(h("span", { class: "err" }, (e as Error).message), " ", vaultLink(d.vault) ?? "");
+    }
+  }
+  return row;
+}
+
 function review(d: ReviewData) {
   const parts: HTMLElement[] = [];
   const r = d.rationale;
@@ -186,7 +223,8 @@ function review(d: ReviewData) {
         })) : null,
     ));
   }
-  if (d.lessons.length) parts.push(section(d.lessons_only ? "New lessons from your correction" : "Lessons", ...d.lessons.map((l, i) => lessonRow(d, l, i + 1))));
+  if (d.files?.length) parts.push(section("Files to file", h("div", { class: "why" }, "From your Inbox holding space. File each where it belongs, or change the place first."), ...d.files.map((f, i) => fileRow(d, f, i + 1))));
+  if (d.lessons.length) parts.push(section(d.lessons_only ? (d.files?.length ? "Lessons from your Inbox" : "New lessons from your correction") : "Lessons", ...d.lessons.map((l, i) => lessonRow(d, l, i + 1))));
   if (d.automations.length && !d.lessons_only) parts.push(section("Your 30%", h("div", { class: "why" }, "Work Persona could take off your plate. Build one and it becomes a skill."), ...d.automations.map((a, i) => ideaRow(d, a, i + 1))));
   if (!parts.length) parts.push(h("p", { class: "why" }, "Nothing to review this time."));
   root.replaceChildren(

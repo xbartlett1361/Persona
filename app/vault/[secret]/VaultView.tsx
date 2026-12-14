@@ -23,6 +23,8 @@ import { Grid, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileD
 import { PromptsPanel } from "./Prompts";
 import { NotesInbox, NoteDrawer, CaptureDrawer, type CaptureKeyView } from "./Notes";
 import { PERSONA_PROMPTS } from "@/lib/prompt-library";
+import { placeLabel } from "@/lib/files-shared";
+import { AddFileButton, useVaultDrop, DropOverlay, SaveSheet, useSaveSheet, FileStrip, HoldingList, FileDrawer, filesAt, bestWork, type FilesEnv } from "./Files";
 
 export type { Send } from "./cards";
 
@@ -36,6 +38,9 @@ export default function VaultView({ secret }: { secret: string }) {
   const [meta, setMeta] = useState<{ id: string; name: string; kind: string; deleteAt?: string } | null>(null);
   const [suggestion, setSuggestion] = useState<Suggestion>(null);
   const [captureKeys, setCaptureKeys] = useState<CaptureKeyView[]>([]);
+  const [fileCfg, setFileCfg] = useState<{ blob: "vercel" | "database"; anthropicKey: boolean }>({ blob: "database", anthropicKey: false });
+  const sheet = useSaveSheet();
+  const dropping = useVaultDrop(sheet.onFiles);
   const [online, setOnline] = useState(true);
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null); // what the drawer shows
@@ -58,13 +63,14 @@ export default function VaultView({ secret }: { secret: string }) {
   // Links from the chat cards: /vault/SECRET?account=acme or ?run=r-123 open that drawer once.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
-    const a = q.get("account"), r = q.get("run");
+    const a = q.get("account"), r = q.get("run"), f = q.get("file");
     if (a) setOpen(`account:${a}`);
     else if (r) setOpen(`run:${r}`);
+    else if (f) setOpen(`file:${f}`);
   }, []);
 
   // New data in: glow what changed, toast what's new. Never moves the view.
-  const receive = useCallback((data: { ws: Workspace; storage: string; workspace?: typeof meta; suggestion?: Suggestion; captureKeys?: CaptureKeyView[] }) => {
+  const receive = useCallback((data: { ws: Workspace; storage: string; workspace?: typeof meta; suggestion?: Suggestion; captureKeys?: CaptureKeyView[]; files?: { blob: "vercel" | "database"; anthropicKey: boolean } }) => {
     const now = fingerprints(data.ws);
     if (seen.current) {
       const prev = seen.current;
@@ -83,6 +89,7 @@ export default function VaultView({ secret }: { secret: string }) {
     setMeta(data.workspace ?? null);
     setSuggestion(data.suggestion ?? null);
     setCaptureKeys(data.captureKeys ?? []);
+    if (data.files) setFileCfg(data.files);
   }, [toast]);
 
   useEffect(() => {
@@ -131,7 +138,8 @@ export default function VaultView({ secret }: { secret: string }) {
   const active = ws.members.filter((m) => m.status === "active");
   // Default to the first real person, not the sample "teammate".
   const viewer = active.find((m) => m.id === viewerPref)?.id ?? (active.find((m) => m.id !== "teammate") ?? active[0])?.id ?? "xander";
-  const p: AreaProps = { ws, send, isFlash, openKey: setOpen, suggestion };
+  const fenv: FilesEnv = { ws, secret: safe, workspaceId: meta?.id ?? "main", blob: fileCfg.blob, anthropicKey: fileCfg.anthropicKey, viewer, send, openKey: setOpen, isFlash, toast, pick: sheet.onFiles };
+  const p: AreaProps = { ws, send, isFlash, openKey: setOpen, suggestion, fenv };
 
   return (
     <main className="vault dash">
@@ -161,6 +169,14 @@ export default function VaultView({ secret }: { secret: string }) {
               <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save as demo start</button>
               <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
               <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
+              <p className="menu-sub">Files</p>
+              <AddFileButton onFiles={(l) => sheet.onFiles(l)} label="Save a file…" />
+              <p className="hint">{fileCfg.blob === "vercel" ? "Stored in Vercel Blob (up to 25 MB each)." : "Vercel Blob isn't connected: files up to 730 KB are kept in the database. Connect Blob in Vercel → Storage for bigger files."}</p>
+              {fileCfg.anthropicKey ? (
+                <button className="btn" onClick={() => send({ action: "aiFiling", on: !ws.config.aiFiling })} title="Uses API credits: Claude reads files the rules weren't sure about">
+                  {ws.config.aiFiling ? "Stop classifying files with Claude (API)" : "Classify unsure files with Claude (API, paid)"}
+                </button>
+              ) : <p className="hint">Files the rules aren&apos;t sure about wait in the Inbox for your own AI (no API cost).</p>}
               <p className="menu-sub">Export</p>
               <a className="btn" href={`${api}?download=1`}>Everything (JSON)</a>
               <a className="btn" href={`${api}?format=zip`}>Markdown files (zip)</a>
@@ -192,15 +208,17 @@ export default function VaultView({ secret }: { secret: string }) {
         <AccountsArea {...p} />
       </div>
       <RunsArea {...p} />
+      <DropOverlay on={dropping} />
+      {sheet.files && <SaveSheet env={fenv} files={sheet.files} preset={sheet.preset} close={sheet.close} />}
 
-      {open && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} viewer={viewer} captureKeys={captureKeys} toast={toast} />}
+      {open && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} viewer={viewer} captureKeys={captureKeys} toast={toast} fenv={fenv} />}
       <Toasts toasts={toasts} dismiss={dismiss} />
     </main>
   );
 }
 
 type Suggestion = { key: string; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
-type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean; openKey: (k: string) => void; suggestion?: Suggestion };
+type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean; openKey: (k: string) => void; suggestion?: Suggestion; fenv: FilesEnv };
 
 // ---------- last 30 days ----------
 
@@ -248,7 +266,7 @@ function HowItWorks({ ws, viewer, close }: { ws: Workspace; viewer: string; clos
 
 // ---------- You ----------
 
-function YouArea({ ws, isFlash, openKey, viewer, secret, toast }: AreaProps & { viewer: string; secret: string; toast: (t: string) => void }) {
+function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProps & { viewer: string; secret: string; toast: (t: string) => void }) {
   const mine = ws.items.filter((i) => i.scope === "me" && i.owner === viewer && i.status !== "pending");
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const link = `${origin}/api/${secret}/${viewer}/mcp`;
@@ -280,6 +298,7 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast }: AreaProps & { 
         <Shelf title="My go-to prompts" count={prompts.length} empty="None yet.">
           {tiles(prompts)}
         </Shelf>
+        <FileStrip title="My files" files={filesAt(ws, "me", { owner: viewer })} env={fenv} add="me" empty={<>Drag a file anywhere and pick <b>Me</b>.</>} />
       </div>
     </section>
   );
@@ -287,15 +306,16 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast }: AreaProps & { 
 
 // ---------- Team ----------
 
-type TeamTab = "playbook" | "lessons" | "examples" | "prompts" | "people" | "inbox";
-const TEAM_TABS: TeamTab[] = ["playbook", "lessons", "examples", "prompts", "people", "inbox"];
+type TeamTab = "playbook" | "lessons" | "examples" | "files" | "prompts" | "people" | "inbox";
+const TEAM_TABS: TeamTab[] = ["playbook", "lessons", "examples", "files", "prompts", "people", "inbox"];
 const TEAM_HINT: Record<TeamTab, string> = {
   playbook: "Shared voice and skills. Persona loads the right ones for each kind of task.",
   lessons: "Rules for everyone, or for one account. Trial lessons become active after a win.",
   examples: "Approved work. Its pattern notes help similar accounts; its text stays with its client.",
+  files: "Saved files: best work to match, design references, and guides the team works from. Drag a file anywhere to add one.",
   prompts: "Ready-made prompts for your AI: Persona's own, the team's, and yours. Copy one, or pick it from the connector's prompt menu.",
   people: "Each person has their own connector link and private lessons. Click someone to edit, assign accounts or offboard.",
-  inbox: "Notes you captured from LinkedIn, Gmail, any page or your Mac, plus emailed lessons. Nothing reaches the AI until it's processed or approved.",
+  inbox: "Files waiting to be filed, notes you captured from LinkedIn, Gmail, any page or your Mac, and emailed lessons. Nothing reaches the AI as a rule until it's processed or approved.",
 };
 const EMPTY: Record<string, string> = {
   playbook: "No playbook yet. Add a starter kit, or tell your AI \"save our proposal structure for the team\".",
@@ -305,11 +325,11 @@ const EMPTY: Record<string, string> = {
   inbox: "Inbox is empty.",
 };
 
-function TeamArea({ ws, isFlash, openKey, send, viewer, toast }: AreaProps & { viewer: string; toast: (t: string) => void }) {
+function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps & { viewer: string; toast: (t: string) => void }) {
   const [tabPref, setTab] = useStored<TeamTab>("persona:teamTab", "playbook");
   const tab = TEAM_TABS.includes(tabPref) ? tabPref : "playbook";
   const team = ws.items.filter((i) => i.scope === "team");
-  const lists: Record<Exclude<TeamTab, "people">, Item[]> = {
+  const lists: Record<Exclude<TeamTab, "people" | "files">, Item[]> = {
     playbook: team.filter((i) => ["profile_section", "skill", "system"].includes(i.type)),
     lessons: ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse(),
     examples: ws.items.filter((i) => i.type === "example").reverse(),
@@ -317,8 +337,10 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast }: AreaProps & { v
     inbox: ws.items.filter((i) => i.status === "pending").reverse(),
   };
   const tabs = TEAM_TABS.map((id) => {
+    const teamFiles = (ws.files ?? []).filter((f) => f.status === "filed" && ["best", "design", "playbook"].includes(f.destination) || (f.status === "filed" && f.best_candidate));
     const keys = id === "people" ? ws.members.map((m) => `member:${m.id}`)
-      : id === "inbox" ? [...lists.inbox.map((i) => `item:${i.id}`), ...(ws.notes ?? []).filter((n) => n.status === "unprocessed").map((n) => `note:${n.id}`)]
+      : id === "inbox" ? [...lists.inbox.map((i) => `item:${i.id}`), ...(ws.notes ?? []).filter((n) => n.status === "unprocessed").map((n) => `note:${n.id}`), ...(ws.files ?? []).filter((f) => f.status === "holding").map((f) => `file:${f.id}`)]
+      : id === "files" ? teamFiles.map((f) => `file:${f.id}`)
       : lists[id].map((i) => `item:${i.id}`);
     const label = id[0].toUpperCase() + id.slice(1);
     return { id, label, count: id === "people" ? ws.members.filter((m) => m.status === "active").length : id === "prompts" ? keys.length + PERSONA_PROMPTS.length : keys.length, dot: keys.some(isFlash) };
@@ -346,8 +368,15 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast }: AreaProps & { v
           <Grid label="People" after={<AddTile label="Invite a member" onClick={() => openKey("invite")} />}>
             {ws.members.map((m) => <Tile key={m.id} t={memberTile(ws, m)} flash={isFlash(`member:${m.id}`)} onOpen={() => openKey(`member:${m.id}`)} />)}
           </Grid>
+        ) : tab === "files" ? (
+          <div className="files-panel">
+            <FileStrip title="Best work" files={bestWork(ws)} env={fenv} add="best" empty={<>Proposals and decks the team should match. Drag one in and pick <b>Team best work</b>.</>} />
+            <FileStrip title="Design" files={filesAt(ws, "design")} env={fenv} empty={<>A DESIGN.md or brand guide. It loads for PDF, deck and UI tasks.</>} />
+            <FileStrip title="Playbook" files={filesAt(ws, "playbook")} env={fenv} empty={<>Guides, SOPs, systems and prompts the team works from.</>} />
+          </div>
         ) : tab === "inbox" ? (
           <div className="inbox-panel">
+            <HoldingList env={fenv} />
             <NotesInbox ws={ws} viewer={viewer} send={send} openKey={openKey} isFlash={isFlash} toast={toast} />
             {lists.inbox.length > 0 && (
               <>
@@ -430,9 +459,9 @@ function RunsArea({ ws, isFlash, openKey }: AreaProps) {
 
 // ---------- the drawer ----------
 
-function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, viewer, captureKeys, toast }: {
+function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, viewer, captureKeys, toast, fenv }: {
   k: string; ws: Workspace; send: Send; isFlash: (k: string) => boolean; api: string; secretPath: string; openKey: (k: string) => void; close: () => void;
-  viewer: string; captureKeys: CaptureKeyView[]; toast: (t: string) => void;
+  viewer: string; captureKeys: CaptureKeyView[]; toast: (t: string) => void; fenv: FilesEnv;
 }) {
   const colon = k.indexOf(":");
   const kind = colon < 0 ? k : k.slice(0, colon);
@@ -444,6 +473,10 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
   if (kind === "note") {
     const n = ws.notes?.find((x) => x.id === id);
     return n ? <NoteDrawer ws={ws} n={n} send={send} openKey={openKey} close={close} isFlash={isFlash} /> : <Gone close={close} />;
+  }
+  if (kind === "file") {
+    const f = ws.files?.find((x) => x.id === id);
+    return f ? <FileDrawer key={k} env={fenv} f={f} close={close} /> : <Gone close={close} />;
   }
   if (k === "grouping") return <Drawer title="Grouping settings" onClose={close}><GroupingSettings ws={ws} send={send} /></Drawer>;
 
@@ -467,6 +500,8 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
     return (
       <Drawer title={a.name} onClose={close}>
         <Card key={k} c={accountCard(ws, a, effectiveAxes(ws), send)} flash={flash} />
+        {filesAt(ws, `account:${a.slug}`, { role: "research" }).length > 0 && <FileStrip title="Brief files (research)" files={filesAt(ws, `account:${a.slug}`, { role: "research" })} env={fenv} />}
+        <FileStrip title="Files" files={filesAt(ws, `account:${a.slug}`, { role: "deliverable" })} env={fenv} add={`account:${a.slug}`} empty={<>Proposals, decks and notes for {a.name}. Drag a file anywhere: if its name or text mentions {a.name}, it lands here.</>} />
         {lessons.length > 0 && <h3>Lessons for this account</h3>}
         {lessons.map((l) => <Card key={l.id} c={lessonCard(ws, l, send)} flash={isFlash(`item:${l.id}`)} />)}
         {examples.length > 0 && <h3>Examples</h3>}
@@ -613,6 +648,13 @@ function describe(ws: Workspace, k: string): string {
     return r ? `${who(ws, r.user)} asked Persona: “${r.task.slice(0, 70)}”` : "New run";
   }
   if (k.startsWith("member:")) return `New member: ${who(ws, id)}`;
+  if (k.startsWith("file:")) {
+    const f = ws.files?.find((x) => x.id === id);
+    if (!f) return "New file";
+    return f.status === "holding"
+      ? `${f.filename} is waiting in Team → Inbox${f.suggestion ? `: suggested ${placeLabel(ws, { destination: f.suggestion.destination, role: f.suggestion.role, status: "filed" })}` : ""}`
+      : `Saved ${f.filename} to ${placeLabel(ws, f)}${f.auto ? " (auto-filed)" : ""}`;
+  }
   if (k.startsWith("note:")) {
     const n = ws.notes?.find((x) => x.id === id);
     return n ? `New note from ${n.app === "mac" ? "the Mac shortcut" : n.app === "browser" ? "the browser" : n.app === "gmail" ? "Gmail" : "LinkedIn"}: “${n.text.slice(0, 60)}”` : "New note";

@@ -39,7 +39,7 @@ test("last 30 days: counts what was learned and how it went, against the 30 days
     ],
   };
   const s = Object.fromEntries(last30(ws, NOW).map((x) => [x.id, x]));
-  assert.deepEqual(Object.keys(s), ["lessons", "skills", "runs", "meetings", "wins", "notes"]);
+  assert.deepEqual(Object.keys(s), ["lessons", "skills", "runs", "meetings", "wins", "notes", "files"]);
   assert.equal(s.lessons.value, 3);
   assert.equal(s.lessons.prev, 1);
   assert.equal(s.lessons.sub, "1 personal · 2 team");

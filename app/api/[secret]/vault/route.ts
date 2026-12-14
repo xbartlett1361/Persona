@@ -5,7 +5,11 @@
 //   GET ?format=csv    -> accounts with signals and group (Clay, Sheets)
 //   GET ?format=member&id=NAME -> one member's offboarding export
 //   POST {action: ...} -> edit, delete, reset, save as demo start, clear all, demo mode
-import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, putMember, putNote, writeWorkspace, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError } from "@/lib/repo";
+import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, putMember, putNote, writeWorkspace, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError, putThumb, putFile } from "@/lib/repo";
+import { moveFile, acceptSuggestion, undoAutoFile, deleteFile, updateFile } from "@/lib/files";
+import { parseDestination } from "@/lib/files-shared";
+import { blobMode } from "@/lib/blobstore";
+import { hasKey } from "@/lib/llm";
 import { createSkill, automationBody } from "@/lib/skills";
 import { createCaptureKey, revokeCaptureKey, listCaptureKeys } from "@/lib/capture";
 import { accountsCsv, markdownZip, memberExport, parseImport } from "@/lib/exchange";
@@ -71,7 +75,13 @@ type Body =
   | { action: "member.update"; id: string; patch: Partial<Member> }
   | { action: "member.offboard" | "member.reactivate"; id: string }
   | { action: "inbox.approve"; id: string; scope: Scope; owner?: string }
-  | { action: "import"; ws: Workspace };
+  | { action: "import"; ws: Workspace }
+  | { action: "file.move"; id: string; destination: string; role?: "deliverable" | "research" }
+  | { action: "file.accept" | "file.undo" | "file.delete"; id: string }
+  | { action: "file.update"; id: string; patch: { note?: string; best_candidate?: boolean; pinned?: boolean; role?: "deliverable" | "research"; filename?: string } }
+  | { action: "file.thumb"; id: string; dataUrl: string }
+  | { action: "aiFiling"; on: boolean }
+  | { action: "refresh" };
 
 async function postImpl(req: Request, { params }: Ctx) {
   if (!isValidSecret((await params).secret)) return deny();
@@ -207,6 +217,28 @@ async function postImpl(req: Request, { params }: Ctx) {
         await putItem({ ...l, scope: body.scope, owner: owner === "inbox" ? "team" : owner, status: "active" });
         break;
       }
+      case "file.move": {
+        const ws = await loadWorkspace();
+        const d = parseDestination(ws, body.destination);
+        if (!d || d === "auto") throw new Error(`"${body.destination}" isn't a place in the vault`);
+        await moveFile(body.id, d, { role: body.role });
+        break;
+      }
+      case "file.accept": await acceptSuggestion(body.id); break;
+      case "file.undo": await undoAutoFile(body.id); break;
+      case "file.delete": await deleteFile(body.id); break;
+      case "file.update": await updateFile(body.id, body.patch ?? {}); break;
+      case "file.thumb": {
+        // The vault renders page 1 of a PDF once (pdf.js) and keeps the small image here.
+        if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.dataUrl ?? "") || body.dataUrl.length > 200_000) throw new Error("that thumbnail isn't a small image");
+        const ws = await loadWorkspace();
+        const f = ws.files?.find((x) => x.id === body.id);
+        if (!f) throw new Error("that file no longer exists");
+        await putThumb(body.id, body.dataUrl);
+        await putFile({ ...f, thumb: true });
+        return Response.json({ ok: true });
+      }
+      case "aiFiling": await setConfig({ aiFiling: !!body.on }); break;
       case "import": {
         // Replaces everything, so the caller confirms first; the JSON export is the backup.
         await writeWorkspace(parseImport(body.ws));
@@ -253,7 +285,10 @@ async function postImpl(req: Request, { params }: Ctx) {
 // What the vault page gets: the workspace, which workspace it is, and any
 // pending grouping suggestion.
 async function payload(ws: Workspace) {
-  return { ws, storage: storageMode, workspace: await activeWorkspace(), suggestion: groupSuggestion(ws), captureKeys: await listCaptureKeys() };
+  return {
+    ws, storage: storageMode, workspace: await activeWorkspace(), suggestion: groupSuggestion(ws), captureKeys: await listCaptureKeys(),
+    files: { blob: blobMode(), anthropicKey: hasKey() },
+  };
 }
 
 // Pinned to the workspace that was active when the request arrived.

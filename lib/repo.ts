@@ -2,10 +2,11 @@
 // its own key inside a Redis hash, so two saves at the same moment both land.
 // (Two edits to the SAME item at the same instant: the later one wins.)
 import { kv } from "./kv";
-import type { Workspace, Item, Account, Member, Run, Config, Note } from "./types";
+import type { Workspace, Item, Account, Member, Run, Config, Note, FileRecord } from "./types";
 import type { Vault } from "./v1";
 import { migrateV1, sampleWorkspace } from "./migrate";
 import { now } from "./util";
+import { delBlobs } from "./blobstore";
 import { currentPrefix, prefixOf, MAIN } from "./scope";
 
 // Keys for the current workspace (see scope.ts). "main" keeps the original
@@ -20,6 +21,9 @@ export async function keys() {
     members: `${p}:members`,
     runs: `${p}:runs`,
     notes: `${p}:notes`,
+    files: `${p}:files`,
+    fileText: `${p}:file-text`, // id -> text twin (kept out of the workspace payload)
+    fileThumbs: `${p}:file-thumbs`, // id -> page-1 thumbnail (data URL)
     start: `${p}:demo-start`,
     v1: p === prefixOf(MAIN) ? "persona:vault" : `${p}:no-v1`, // the old single document: main only, never deleted
     v1start: p === prefixOf(MAIN) ? "persona:demo-start" : `${p}:no-v1-start`,
@@ -65,12 +69,13 @@ const byCreated = <T extends { createdAt: string }>(a: T, b: T) =>
 export async function loadWorkspace(): Promise<Workspace> {
   const K = await keys();
   const config = await ensureConfig();
-  const [items, accounts, members, runs, notes] = await Promise.all([
+  const [items, accounts, members, runs, notes, files] = await Promise.all([
     kv().hgetall<Item>(K.items),
     kv().hgetall<Account>(K.accounts),
     kv().hgetall<Member>(K.members),
     kv().hgetall<Run>(K.runs),
     kv().hgetall<Note>(K.notes),
+    kv().hgetall<FileRecord>(K.files),
   ]);
   return {
     config,
@@ -79,19 +84,31 @@ export async function loadWorkspace(): Promise<Workspace> {
     members: Object.values(members).sort(byCreated),
     runs: Object.values(runs).sort(byCreated),
     notes: Object.values(notes).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)),
+    files: Object.values(files).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)),
   };
 }
 
-// Replace everything (reset, clear, import).
+// Replace everything (reset, clear, import). Files that don't survive lose their
+// stored originals, text twins and thumbnails too (nothing is left behind).
 export async function writeWorkspace(ws: Workspace): Promise<void> {
   const K = await keys();
-  await kv().del(K.items, K.accounts, K.members, K.runs, K.notes);
+  const before = Object.values(await kv().hgetall<FileRecord>(K.files));
+  const keep = new Map((ws.files ?? []).map((f) => [f.id, new Set([f.blob, ...f.versions.map((v) => v.blob)])]));
+  const goneBlobs = before.flatMap((f) => [f.blob, ...f.versions.map((v) => v.blob)].filter((b) => !keep.get(f.id)?.has(b)));
+  const goneIds = before.filter((f) => !keep.has(f.id)).map((f) => f.id);
+  if (goneBlobs.length) await delBlobs(goneBlobs).catch((e) => logError("files cleanup", String(e)));
+  for (const id of goneIds) {
+    await kv().hdel(K.fileText, id);
+    await kv().hdel(K.fileThumbs, id);
+  }
+  await kv().del(K.items, K.accounts, K.members, K.runs, K.notes, K.files);
   await Promise.all([
     kv().hsetMany(K.items, Object.fromEntries(ws.items.map((i) => [i.id, i]))),
     kv().hsetMany(K.accounts, Object.fromEntries(ws.accounts.map((a) => [a.slug, a]))),
     kv().hsetMany(K.members, Object.fromEntries(ws.members.map((m) => [m.id, m]))),
     kv().hsetMany(K.runs, Object.fromEntries(ws.runs.map((r) => [r.id, r]))),
     kv().hsetMany(K.notes, Object.fromEntries((ws.notes ?? []).map((n) => [n.id, n]))),
+    kv().hsetMany(K.files, Object.fromEntries((ws.files ?? []).map((f) => [f.id, f]))),
   ]);
   await kv().set(K.config, ws.config);
 }
@@ -130,6 +147,35 @@ export async function putNote(n: Note) {
   await ensureConfig(true);
   await kv().hset(K.notes, n.id, n);
 }
+export async function putFile(f: FileRecord) {
+  const K = await keys();
+  await ensureConfig(true);
+  await kv().hset(K.files, f.id, { ...f, updated_at: now() });
+}
+export async function deleteFileRecord(id: string) {
+  const K = await keys();
+  await Promise.all([kv().hdel(K.files, id), kv().hdel(K.fileText, id), kv().hdel(K.fileThumbs, id)]);
+}
+export async function getFileText(id: string): Promise<string> {
+  const K = await keys();
+  return (await kv().hget<{ t: string }>(K.fileText, id))?.t ?? "";
+}
+export async function putFileText(id: string, text: string) {
+  const K = await keys();
+  await kv().hset(K.fileText, id, { t: text }); // wrapped: the database would turn text like "123" into a number
+}
+export async function getThumb(id: string): Promise<string | undefined> {
+  const K = await keys();
+  return (await kv().hget<{ t: string }>(K.fileThumbs, id))?.t;
+}
+export async function dropThumb(id: string) {
+  const K = await keys();
+  await kv().hdel(K.fileThumbs, id);
+}
+export async function putThumb(id: string, dataUrl: string) {
+  const K = await keys();
+  await kv().hset(K.fileThumbs, id, { t: dataUrl });
+}
 export async function putRun(r: Run) {
   const K = await keys();
   await ensureConfig(true);
@@ -164,7 +210,7 @@ export async function resetToDemoStart() {
 // Empty the vault: items, accounts and runs go; members and settings stay.
 export async function clearAll() {
   const ws = await loadWorkspace();
-  const empty: Workspace = { ...ws, items: [], accounts: [], runs: [], notes: [] };
+  const empty: Workspace = { ...ws, items: [], accounts: [], runs: [], notes: [], files: [] };
   await writeWorkspace(empty);
   return empty;
 }

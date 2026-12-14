@@ -21,6 +21,9 @@ app/
   api/[secret]/admin/               Admin page's server side
   api/[secret]/extension/           The Chrome extension as a zip, with this deployment's address filled in
   api/capture/                      Where the extension and the Mac shortcut send notes (capture key, write-only)
+  api/capture/file/                 Where every save path sends files (capture key, write-only, 4.4 MB per request)
+  api/[secret]/files/               The vault's uploads (drag and drop; big files go straight to Vercel Blob)
+  api/[secret]/files/[id]/          One file for the viewer: original, older versions, text twin, thumbnail
   api/cron/purge/                   Daily: deletes prospect workspaces past their auto-delete date
   api/[secret]/google/start, api/google/callback   Optional Gmail/Drive import
 lib/
@@ -32,6 +35,11 @@ lib/
   cards.ts        The in-chat cards: what each shows and its plain-text version
   prompt-library.ts, mcp-prompts.ts   The built-in prompts and the connector's prompt menu
   capture.ts      Capture keys and captured notes
+  files.ts        Saving, versions, moving, deleting files (every save path ends here)
+  files-shared.ts Destinations and the auto-filing rules (shared with the vault page)
+  files-context.ts Which files get_context shows (text only)
+  blobstore.ts    Where originals live: Vercel Blob, or the database for small files until Blob is set up
+  twin.ts         Text twins: PDF, DOCX, PPTX, HTML, MD → text
   extension.ts    Builds the extension zip
   migrate.ts      One-time upgrade from the old single-document vault (the old copy is kept)
   context.ts      get_context: what the AI may see, routing, two-layer examples, the run record
@@ -283,6 +291,36 @@ Authorization: Bearer pcap_...
 
 Plain text bodies work too. Add `?reply=text` to get a plain "Saved to Persona" back (what the Mac shortcut shows). A bad key answers 401 *"Not saved. This capture key isn't valid (it may have been revoked)…"*.
 
+### Files (save once, Persona files it)
+
+Every file gets a **text twin** (PDF and DOCX text, MD/TXT as is, PPTX slide text, HTML readable text; images have none). `get_context` shows only twins (the first lines, plus an id and a vault link); the AI reads the rest with `read_file`. Binaries never go to the AI, except an image the AI asks for with `read_file` while processing the Inbox, so it can look at it.
+
+**Where files go.** Every save has an optional note and an optional place: **Auto** (default), **Inbox**, **Me**, **Team playbook**, **Team best work**, **Design**, or an account. On Auto, rules decide (free, instant):
+
+| Rule | Goes to |
+|---|---|
+| `DESIGN.md`, design system, style or brand guide | Team → Files → Design (loads for proposal, one-pager, deck, ad and UI/PDF tasks) |
+| Name, note or text (2+ mentions) matches one account | That account's **Files** (deliverables) or **Brief** (research, notes) |
+| Proposal / plan / deck / one-pager | The matching account, and it's marked **Best work** (shows in Team → Files → Best work) |
+| Guide / playbook / SOP / system / prompt / process | Team → Files → Playbook |
+| Anything else, or a rule that isn't sure (below 70%) | **Team → Inbox → Files waiting**, with a suggestion: **Accept** or **Change** |
+
+Auto-filed files show **Auto-filed · Undo** (Undo puts it back in the Inbox with the same suggestion). Nothing is regrouped silently.
+
+**Your AI files the rest, at no API cost:** the **Process my notes** prompt now also reads the waiting files (`read_file`; images come back as images), and the Persona card shows **Files to file** with **File it** / a place picker / **Skip**, next to the lessons it proposes. Optional: with `ANTHROPIC_API_KEY` set, vault **⋯ → Classify unsure files with Claude (API, paid)** asks Claude when the rules aren't sure. Off by default.
+
+**Versions.** Saving the same source URL again, or the same file name to the same place, makes version 2 (older versions stay downloadable in the viewer). The viewer has the note, the place, **Move to…**, versions, Download and Delete.
+
+**Storage.** Originals go to **Vercel Blob** (private), one folder per workspace, up to 25 MB each. Until Blob is connected, files up to 730 KB are kept in the database so everything works; bigger ones are refused with the fix. Deleting a workspace deletes its blobs; **Reset demo** deletes files saved after the demo start.
+
+```
+POST https://YOUR-PROJECT.vercel.app/api/capture/file
+Authorization: Bearer pcap_...
+multipart/form-data: file, note?, destination? ("Sparcle", "playbook", "best", "design", "me", "inbox"), source?, source_url?
+```
+
+`?reply=text` returns one line (for Shortcuts). JSON `{"filename", "content"}` saves a text file; JSON `{"id", "note"}` adds a note to a file this key just saved. `GET` always answers 403: a capture key can add files, never read them.
+
 **Slack:** `/api/YOUR_SECRET/slack` exists as a placeholder (it answers Slack's URL check and nothing else). The Slack app isn't built yet.
 
 ---
@@ -296,7 +334,13 @@ Plain text bodies work too. Add `?reply=text` to get a plain "Saved to Persona" 
 - **Lesson judging:** a flag appears when a lesson lost in 3+ runs that make up 75%+ of its judged runs within one group. "Keep" hides it until a newer loss.
 - **No credits by default:** onboarding runs in the user's own Claude chat and saves through `save_onboarding`. The server-side upload path stays as an option for people who'd rather not use chat, and is off unless a key is set.
 - **Vault layout:** one screen, no page scroll on a laptop (1440×900): each column scrolls inside itself instead. Lists are grids of at most 6 tiles with **Show all** (it says when something new is hidden there, and glows). A tile shows a 2-line preview; click it to read everything in place, **Open** for the full card (edit, delete, judging). Runs open straight into the run detail: the Persona card's three sections (why it looks like this, lessons with Me / Team / Skip, Your 30% with Build for me / Build for team / Skip) and the outcome buttons. Viewing as, Demo and Export sit behind **⋯**.
-- **Last 30 days** counts lessons (personal and team), skills, runs, meetings booked, wins and notes captured, each against the 30 days before. Starter-kit and sample items don't count, since nobody learned them. Outcomes count when they were recorded, not when the run started. Each number glows when it changes, whether the change came from a chat card, the vault, the extension or the Mac shortcut. Polls that bring no change don't re-render, records with equal timestamps sort by id, and the vault never switches tabs or people on its own; new things show as toasts and green dots. Choices (viewing as, tab, group by) are remembered per browser.
+- **Last 30 days** counts lessons (personal and team), skills, runs, meetings booked, wins, notes captured and files saved, each against the 30 days before. Starter-kit and sample items don't count, since nobody learned them. Outcomes count when they were recorded, not when the run started. Each number glows when it changes, whether the change came from a chat card, the vault, the extension or the Mac shortcut. Polls that bring no change don't re-render, records with equal timestamps sort by id, and the vault never switches tabs or people on its own; new things show as toasts and green dots. Choices (viewing as, tab, group by) are remembered per browser.
+- **Files: 4.4 MB per request, 25 MB in the vault.** A Vercel function takes at most 4.5 MB per request, so uploads through `/api/capture/file` (extension, Mac, iPhone, chat box) stop at 4.4 MB with a clear message. The vault sends bigger files (up to 25 MB) straight from the browser to Vercel Blob, then Persona reads and files them.
+- **Private blobs.** Originals are private Vercel Blob objects; the vault serves them through its own secret-protected route. If a Blob store only allows public blobs, Persona falls back to unguessable public URLs that are never shown outside the vault.
+- **Database fallback for files.** Without Vercel Blob, files up to 730 KB live in the database (Upstash refuses requests over 1 MB), so saving works on day one.
+- **Unmatched files are never auto-filed.** They wait in the Inbox with a suggestion ("your own files" when nothing matched), and the AI or a click files them. An account name in a file's text counts only when it appears twice; two accounts in one file always ask.
+- **Thumbnails** are drawn once in the browser with pdf.js (served from `/pdfjs`, copied there at build) and stored as a small JPEG; other types get an icon card with their first lines. A new version is drawn again.
+- **"Remember the last choice per source"**: the save sheet preselects the last place you used for that way of saving; Enter saves to whatever is selected (Auto the first time). **+ Add** on an account or shelf preselects that place.
 - **Model:** the optional upload path uses `claude-opus-5-5` with structured outputs and Anthropic's server-side fallback (if a safety check declines, the API retries on its recommended fallback model).
 - **Email-in uses Postmark,** not Resend (see section 6).
 - **Assignment:** members marked "all accounts" (xander, teammate, anyone migrated) see everything; new members see their assigned accounts plus ones they create. Pattern notes from other accounts still reach them, with names removed.

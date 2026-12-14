@@ -6,6 +6,7 @@ import { loadWorkspace, writeWorkspace, saveAsDemoStart, resetToDemoStart } from
 import { kitItems } from "./accounts";
 import { findKit } from "./kits";
 import { newId, now, slugify } from "./util";
+import { delBlobs, delWorkspaceBlobs } from "./blobstore";
 import type { Workspace, Member, Item } from "./types";
 
 export type WorkspaceMeta = {
@@ -107,15 +108,22 @@ export async function createWorkspace(input: CreateInput): Promise<WorkspaceMeta
   return meta;
 }
 
-// Delete permanently: every key under the workspace (items, accounts, members,
-// runs, notes, demo start, uploaded-file text) and its registry entry.
-export async function deleteWorkspace(id: string): Promise<{ removedKeys: number }> {
+// Delete permanently: every stored file (originals in Vercel Blob, every
+// version), then every key under the workspace (items, accounts, members, runs,
+// notes, files, text twins, thumbnails, demo start, uploaded-file text) and its
+// registry entry.
+export async function deleteWorkspace(id: string): Promise<{ removedKeys: number; removedBlobs: number }> {
   if (id === MAIN) throw new Error("your own workspace can't be deleted here");
+  const files = (await inWorkspace(id, loadWorkspace)).files ?? [];
+  const start = (await kv().get<Workspace>(`${prefixOf(id)}:demo-start`))?.files ?? [];
+  const refs = [...files, ...start].flatMap((f) => [f.blob, ...f.versions.map((v) => v.blob)]);
+  if (refs.length) await delBlobs([...new Set(refs)]);
+  const removedBlobs = await delWorkspaceBlobs(id); // anything the records missed
   const keys = await kv().keys(`${prefixOf(id)}:`);
   if (keys.length) await kv().del(...keys);
   await kv().hdel(REGISTRY, id);
   if ((await activeId()) === id) await setActiveId(MAIN);
-  return { removedKeys: keys.length };
+  return { removedKeys: keys.length, removedBlobs: Math.max(removedBlobs, refs.length) };
 }
 
 export async function resetWorkspace(id: string) {
