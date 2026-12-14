@@ -6,15 +6,16 @@ import type { Workspace, Item, Run, Review } from "./types";
 import { axesOf } from "./accounts";
 import { bucketAccounts, GROUP } from "./grouping-shared";
 import { TASK_TYPES } from "./routing";
-import type { ReviewData, ProfileData, ProfilePart, FileProposal } from "../cards/card";
+import type { ReviewData, ProfileData, ProfilePart, FileProposal, SaveData } from "../cards/card";
 import { FIXED, parseDestination, destinationLabel } from "./files-shared";
 import { canSeeAccount } from "./context";
 
-export type { ReviewData, ProfileData, ProfilePart };
+export type { ReviewData, ProfileData, ProfilePart, SaveData };
 
 export const CARD = {
   review: "ui://persona/review.html",
   profile: "ui://persona/profile.html",
+  save: "ui://persona/save.html",
 } as const;
 export type CardKind = keyof typeof CARD;
 

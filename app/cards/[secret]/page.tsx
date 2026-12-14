@@ -1,14 +1,19 @@
-// Card preview: /cards/YOUR_SECRET. The three in-chat cards with sample data,
+// Card preview: /cards/YOUR_SECRET. The in-chat cards with sample data,
 // rendered through the real MCP Apps bridge (this page plays the chat app).
 // Buttons don't save here: the log shows the exact tool call each one makes.
 import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
-import { cardHtml, reviewText, profileText, type ReviewData, type ProfileData } from "@/lib/cards";
+import { headers } from "next/headers";
+import { cardHtml, reviewText, profileText, placesFor, type ReviewData, type ProfileData, type SaveData } from "@/lib/cards";
+import { makeUploadToken, UPLOAD_TTL_MS } from "@/lib/capture";
+import { loadWorkspace } from "@/lib/repo";
+import { pinned, currentId } from "@/lib/scope";
+import { MAX_DIRECT_BYTES } from "@/lib/files-shared";
 import CardsPreview from "./CardsPreview";
 
 export const dynamic = "force-dynamic";
 
 // Fictional sample data (the repo is public).
-function samples(vault: string) {
+function samples(vault: string, save: SaveData) {
   const review: ReviewData = {
     kind: "review", run_id: "r-sample1", vault, lessons_only: false, task_types: ["proposal"],
     account: { name: "Client A (sample)", url: vault },
@@ -49,6 +54,7 @@ function samples(vault: string) {
     { id: "review", title: "1 · Review card (after a draft)", tool: "review_output", html: cardHtml("review"), data: review, text: reviewText(review) },
     { id: "lessons", title: "2 · Review card, lessons only (after a correction)", tool: "review_output", html: cardHtml("review"), data: correction, text: reviewText(correction) },
     { id: "profile", title: "3 · What Persona learned about you", tool: "show_learned_profile", html: cardHtml("profile"), data: profile, text: profileText(profile) },
+    { id: "save", title: "4 · Save box (this one really saves, as the first member)", tool: "open_save_box", html: cardHtml("save"), data: save, text: "The Persona save box is open in the chat." },
   ];
 }
 
@@ -58,5 +64,18 @@ export default async function CardsPage({ params }: { params: Promise<{ secret: 
     return <main className="home"><h1>Wrong secret</h1><p className="muted">Open /cards/ followed by the same secret you use for the vault.</p></main>;
   }
   const clean = cleanSecret(decodeSegment(secret));
-  return <CardsPreview secret={clean} cards={samples(`/vault/${encodeURIComponent(clean)}`)} />;
+  const vault = `/vault/${encodeURIComponent(clean)}`;
+  const h = await headers();
+  const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host")}`;
+  const save = await pinned(async () => {
+    const ws = await loadWorkspace();
+    const user = ws.members[0]?.id ?? "me";
+    const data: SaveData = {
+      kind: "save", user, vault, endpoint: `${origin}/api/capture/file`, token: makeUploadToken(user, await currentId()),
+      expires: new Date(Date.now() + UPLOAD_TTL_MS).toISOString(), places: [{ id: "auto", label: "Auto (Persona files it)" }, ...placesFor(ws, user)],
+      suggested: "auto", max: MAX_DIRECT_BYTES,
+    };
+    return data;
+  });
+  return <CardsPreview secret={clean} cards={samples(vault, save)} />;
 }

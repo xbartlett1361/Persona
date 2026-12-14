@@ -138,6 +138,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 8. When I share my own past work so you can learn how I work, show me "Here's what I learned about you" in five parts (voice, templates, research, past clients grouped by signal, open pipeline), let me correct up to 3 things, save it all with save_onboarding, call show_learned_profile, and ask who I'm pitching this week.
 9. When I ask you to save a single section of how I or the team work (voice, proposal structure, email style), use save_profile.
 10. When get_context says I have unprocessed notes, finish the task first, then offer once to process them with persona-process-notes.
+11. When you make me a file, offer to save it to Persona (save_text_file for text, open_save_box for PDFs and images).
 ```
 
 ### The tools
@@ -158,6 +159,10 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
 | `list_notes` | Your captured notes (from the extension or the Mac shortcut), newest first. Unprocessed by default. Read-only. |
 | `resolve_note` | Marks a note processed (with the lesson or skill it became) or dismissed. |
+| `read_file` | A saved file's text twin, in parts (an image comes back as the image, a page screenshot with the page's text). Read-only. |
+| `file_to` | Files a saved file (usually one waiting in the Inbox) in a place: me, playbook, best, design or an account. |
+| `open_save_box` | Card: a save box in the chat. Drop or pick a file (up to 4.2 MB), note, place, Save. It uploads straight to Persona with a 30-minute, write-only token. |
+| `save_text_file` | Saves a text file the AI made (Markdown, a plan, CSV, HTML) as a Persona file, no upload. Auto-filed like any other save. |
 
 ### Prompts (in the connector's menu and the vault)
 
@@ -310,6 +315,8 @@ Auto-filed files show **Auto-filed · Undo** (Undo puts it back in the Inbox wit
 
 **Your AI files the rest, at no API cost:** the **Process my notes** prompt now also reads the waiting files (`read_file`; images come back as images), and the Persona card shows **Files to file** with **File it** / a place picker / **Skip**, next to the lessons it proposes. Optional: with `ANTHROPIC_API_KEY` set, vault **⋯ → Classify unsure files with Claude (API, paid)** asks Claude when the rules aren't sure. Off by default.
 
+**From chat.** Say "save this to Persona": for a text file the AI made, it calls `save_text_file` (no upload). For a PDF, image or deck, it opens the **save box** (`open_save_box`), a card in the chat: drop a file or **choose files**, an optional note, a place (Auto by default, or the one the AI suggests), **Save** or Enter. The card uploads straight to Persona (its only allowed connect domain is this deployment) with a token that can only add files, for this person and workspace, for 30 minutes. If a chat app blocks that, the card sends the file through the chat app instead. Try it without a chat: `/cards/YOUR_SECRET` → card 4 really saves.
+
 **Versions.** Saving the same source URL again, or the same file name to the same place, makes version 2 (older versions stay downloadable in the viewer). The viewer has the note, the place, **Move to…**, versions, Download and Delete.
 
 **Storage.** Originals go to **Vercel Blob** (private), one folder per workspace, up to 25 MB each. Until Blob is connected, files up to 730 KB are kept in the database so everything works; bigger ones are refused with the fix. Deleting a workspace deletes its blobs; **Reset demo** deletes files saved after the demo start.
@@ -336,6 +343,8 @@ multipart/form-data: file, note?, destination? ("Sparcle", "playbook", "best", "
 - **No credits by default:** onboarding runs in the user's own Claude chat and saves through `save_onboarding`. The server-side upload path stays as an option for people who'd rather not use chat, and is off unless a key is set.
 - **Vault layout:** one screen, no page scroll on a laptop (1440×900): each column scrolls inside itself instead. Lists are grids of at most 6 tiles with **Show all** (it says when something new is hidden there, and glows). A tile shows a 2-line preview; click it to read everything in place, **Open** for the full card (edit, delete, judging). Runs open straight into the run detail: the Persona card's three sections (why it looks like this, lessons with Me / Team / Skip, Your 30% with Build for me / Build for team / Skip) and the outcome buttons. Viewing as, Demo and Export sit behind **⋯**.
 - **Last 30 days** counts lessons (personal and team), skills, runs, meetings booked, wins, notes captured and files saved, each against the 30 days before. Starter-kit and sample items don't count, since nobody learned them. Outcomes count when they were recorded, not when the run started. Each number glows when it changes, whether the change came from a chat card, the vault, the extension or the Mac shortcut. Polls that bring no change don't re-render, records with equal timestamps sort by id, and the vault never switches tabs or people on its own; new things show as toasts and green dots. Choices (viewing as, tab, group by) are remembered per browser.
+- **The save box uses short-lived upload tokens, not capture keys.** A card in a chat has no capture key, and the master secret must never reach it. `open_save_box` mints a signed token (`pup_…`, HMAC with this deployment's secret): write-only like a capture key, one person, the workspace it was opened in, 30 minutes. Nothing is stored and nothing appears under Capture keys. The token isn't in the text the AI reads, but some chat apps pass card data to the AI too; at worst it lets someone add files for 30 minutes.
+- **The save box takes up to 4.2 MB per file** (the same per-request limit as every other save path). Bigger files: drag them into the vault (25 MB). The card says so per file.
 - **Links Chrome can't fetch are fetched by Persona.** Fetching a file from another site needs that site's permission in Chrome. Instead of asking for every site at install, the extension tries itself first; if Chrome refuses, Persona's server fetches public files (public addresses only, no localhost or private networks, checked on each redirect). Only a file that needs you signed in asks for permission for that one site, with an **Allow** button in the save window. Google Docs ask once for docs.google.com.
 - **The extension's default install has the same 4 permissions as before.** `downloads` and `notifications` are optional, asked when you turn on download prompts; site permissions are optional, asked on first use.
 - **Download prompts refetch the file.** Chrome doesn't let an extension read a downloaded file from disk, so **Save** fetches the download's address again (signed in if you allowed that site). Files the page made in the browser (`blob:`/`data:`) can't be fetched again: the notification says *Drag it into the vault or the chat save box*, and has no Save button that could fail.

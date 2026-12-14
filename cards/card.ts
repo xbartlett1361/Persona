@@ -25,7 +25,19 @@ export type ReviewData = {
 };
 export type ProfilePart = { key: string; label: string; heading?: string; lines: string[]; corrections: string[] };
 export type ProfileData = { kind: "profile"; user: string; vault?: string; parts: ProfilePart[]; empty?: string };
-type Data = ReviewData | ProfileData;
+export type SaveData = {
+  kind: "save";
+  user: string;
+  vault?: string;
+  endpoint?: string; // Persona's /api/capture/file
+  token: string; // write-only upload token, 30 minutes
+  expires: string;
+  places: { id: string; label: string }[];
+  suggested: string;
+  note?: string;
+  max: number; // bytes per file from here
+};
+type Data = ReviewData | ProfileData | SaveData;
 
 const READ_ONLY = "Saving isn't available in this app. Open the vault to save.";
 const root = document.getElementById("root")!;
@@ -271,6 +283,127 @@ function profile(d: ProfileData) {
   );
 }
 
+// ---------- save box (open_save_box) ----------
+const mb = (n: number) => (n >= 1_000_000 ? `${(n / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+function toBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+// Upload one file: straight to Persona (the card may connect to it), or, if the
+// chat app blocks that, through the chat app with Persona's save_upload tool.
+async function uploadOne(d: SaveData, file: File, note: string, destination: string): Promise<string> {
+  const dest = destination === "auto" ? "" : destination;
+  if (d.endpoint && Date.parse(d.expires) > Date.now()) {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    if (note) form.append("note", note);
+    if (dest) form.append("destination", dest);
+    form.append("source", "chat-card");
+    let res: Response | undefined;
+    try {
+      res = await fetch(d.endpoint, { method: "POST", headers: { Authorization: `Bearer ${d.token}` }, body: form });
+    } catch {
+      res = undefined; // blocked by the chat app, or offline: try the other way
+    }
+    if (res) {
+      const body = await res.json().catch(() => null) as { ok?: boolean; message?: string } | null;
+      if (res.ok && body?.ok) return body.message ?? "Saved.";
+      throw new Error(body?.message ?? `Not saved: Persona answered ${res.status}.`);
+    }
+  }
+  const text = await call("save_upload", { filename: file.name, mime: file.type || undefined, content_base64: toBase64(await file.arrayBuffer()), note: note || undefined, destination: dest || undefined });
+  return text;
+}
+
+function saveBox(d: SaveData) {
+  let picked: File[] = [];
+  const list = h("ul", { class: "picked" });
+  const results = h("div", { class: "results", role: "status" });
+  const input = h("input", { type: "file", multiple: "", class: "hidden-input", "aria-label": "Choose files" }) as HTMLInputElement;
+  const note = h("input", { type: "text", placeholder: "Note (optional): why it matters, or who it's for", maxlength: "500", "aria-label": "Note" }) as HTMLInputElement;
+  note.value = d.note ?? "";
+  const select = h("select", { "aria-label": "Where it goes" }, ...d.places.map((o) => {
+    const opt = h("option", { value: o.id }, o.label) as HTMLOptionElement;
+    if (o.id === d.suggested) opt.selected = true;
+    return opt;
+  })) as HTMLSelectElement;
+  const saveBtn = h("button", { type: "button", class: "primary", onclick: () => void save() }, "Save") as HTMLButtonElement;
+  saveBtn.disabled = true;
+
+  const showPicked = () => {
+    list.replaceChildren(...picked.map((f) => h("li", {}, h("b", {}, f.name), h("span", { class: "muted" }, ` · ${mb(f.size)}`),
+      f.size > d.max ? h("span", { class: "err" }, ` · too big for the chat (${mb(d.max)} max)`) : null)));
+    saveBtn.disabled = !picked.some((f) => f.size <= d.max);
+    drop.classList.toggle("has", picked.length > 0);
+  };
+  const add = (files: FileList | null | undefined) => {
+    if (!files?.length) return;
+    picked = [...picked, ...Array.from(files)].slice(0, 10);
+    results.replaceChildren();
+    showPicked();
+    note.focus();
+  };
+  input.addEventListener("change", () => { add(input.files); input.value = ""; });
+
+  const drop = h("div", { class: "drop", tabindex: "0", role: "button", "aria-label": "Drop files here or choose files",
+    onclick: () => input.click(),
+    onkeydown: (e: Event) => { if ((e as KeyboardEvent).key === "Enter" || (e as KeyboardEvent).key === " ") { e.preventDefault(); input.click(); } },
+  }, h("b", {}, "Drop a file here"), h("span", { class: "muted" }, ` or `), h("span", { class: "linkish" }, "choose files"),
+  h("div", { class: "why" }, `PDF, image, DOCX, deck… up to ${mb(d.max)} each. Bigger files: drag them into the vault (25 MB).`));
+  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); add((e as DragEvent).dataTransfer?.files); });
+  // Dropping anywhere on the card works too.
+  root.addEventListener("dragover", (e) => e.preventDefault());
+  root.addEventListener("drop", (e) => { if (!drop.contains(e.target as Node)) { e.preventDefault(); add((e as DragEvent).dataTransfer?.files); } });
+  note.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter" && !saveBtn.disabled) { e.preventDefault(); void save(); } });
+
+  async function save() {
+    const files = picked.filter((f) => f.size <= d.max);
+    if (!files.length) return;
+    if (Date.parse(d.expires) < Date.now() && !canCall) {
+      results.replaceChildren(h("p", { class: "err" }, "This save box has expired (they last 30 minutes). Ask your AI to open a new one."));
+      return;
+    }
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving…";
+    const label = select.options[select.selectedIndex]?.text ?? "Auto";
+    const lines: HTMLElement[] = [];
+    let saved = 0;
+    for (const f of files) {
+      const line = h("p", { class: "why" }, `Saving ${f.name}…`);
+      lines.push(line);
+      results.replaceChildren(...lines);
+      try {
+        const msg = await uploadOne(d, f, note.value.trim(), select.value);
+        line.replaceChildren(h("span", { class: "ok" }, "✓ "), msg);
+        saved++;
+        tell(`saved ${f.name} to Persona (${label}): ${msg}`);
+      } catch (e) {
+        line.replaceChildren(h("span", { class: "err" }, (e as Error).message));
+      }
+    }
+    for (const f of picked.filter((x) => x.size > d.max)) {
+      lines.push(h("p", { class: "err" }, `${f.name} is ${mb(f.size)}: too big for the chat box. Drag it into the vault (25 MB).`));
+    }
+    results.replaceChildren(...lines);
+    if (saved) { picked = []; showPicked(); flash(results); }
+    saveBtn.textContent = "Save";
+    saveBtn.disabled = !picked.length;
+  }
+
+  root.replaceChildren(
+    h("header", {}, h("b", {}, "Save to Persona"), h("span", { class: "spacer" }), vaultLink(d.vault)),
+    drop, input, list, note,
+    h("div", { class: "save-row" }, h("label", { class: "where" }, h("span", { class: "muted" }, "Where"), select), saveBtn),
+    results,
+  );
+}
+
 // ---------- wiring ----------
 function render(data: unknown) {
   const d = data as Data | undefined;
@@ -278,6 +411,7 @@ function render(data: unknown) {
   rendered = true;
   if (d.kind === "review") review(d);
   else if (d.kind === "profile") profile(d);
+  else if (d.kind === "save") saveBox(d);
 }
 
 app.ontoolresult = (r) => {

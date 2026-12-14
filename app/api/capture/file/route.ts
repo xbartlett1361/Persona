@@ -1,6 +1,7 @@
 // POST /api/capture/file: save a file to Persona from the Chrome extension, the
 // Mac Quick Action, the iPhone share sheet or the chat save box.
 //   Authorization: Bearer <capture key>  (write-only, per person)
+//     or a save box's upload token (pup_…: write-only, 30 minutes, one person and workspace)
 //   multipart/form-data: file, note?, destination?, source?, source_url?, text? (a text twin, e.g. the page behind a screenshot)
 //   or JSON: {filename, content (text) | content_base64, mime?, note?, destination?, source?, source_url?}
 //   or JSON {url, filename?, note?, destination?, source?}: Persona fetches a public file itself (up to 25 MB)
@@ -8,12 +9,12 @@
 //   JSON {check: true}: test the key, save nothing
 //   ?reply=text: a one-line plain-text answer (Shortcuts shows it)
 // The key can add files and nothing else: it never reads a file or the vault.
-import { findCaptureKey, bearer, keyPrint, INVALID_KEY } from "@/lib/capture";
+import { findCaptureKey, bearer, keyPrint, INVALID_KEY, readUploadToken, EXPIRED_TOKEN } from "@/lib/capture";
 import { saveFile, sourceOf, moveFile, updateFile, message } from "@/lib/files";
 import { parseDestination } from "@/lib/files-shared";
 import { MAX_DIRECT_BYTES, MAX_FILE_BYTES, mb } from "@/lib/blobstore";
 import { loadWorkspace, logError } from "@/lib/repo";
-import { pinned } from "@/lib/scope";
+import { pinned, inWorkspace } from "@/lib/scope";
 import { urlFetcher } from "@/lib/fetch-url";
 import type { Destination, FileSource } from "@/lib/types";
 
@@ -74,13 +75,18 @@ async function parse(req: Request): Promise<Parsed> {
 }
 
 export async function POST(req: Request) {
-  const key = await findCaptureKey(bearer(req)).catch(() => undefined);
+  const token = bearer(req);
+  const upload = token?.startsWith("pup_") ? readUploadToken(token) : undefined;
+  if (upload === "expired") return reply(req, 401, { ok: false, message: `Not saved. ${EXPIRED_TOKEN}` });
+  const key = upload ? { key: token!, user: upload.user } : await findCaptureKey(token).catch(() => undefined);
   if (!key) return reply(req, 401, { ok: false, message: `Not saved. ${INVALID_KEY}` });
+  // A save box's token is tied to the workspace it was opened in; a capture key follows the active one.
+  const scoped = <T,>(fn: () => Promise<T>) => (upload ? inWorkspace(upload.ws, fn) : pinned(fn));
   const len = Number(req.headers.get("content-length") ?? 0);
   if (len > MAX_DIRECT_BYTES + 200_000) {
     return reply(req, 413, { ok: false, message: `Not saved: this file is ${mb(len)}. Uploads from here are limited to ${mb(MAX_DIRECT_BYTES)}; drag bigger files (up to ${mb(MAX_FILE_BYTES)}) into the vault.` });
   }
-  return pinned(async () => {
+  return scoped(async () => {
     try {
       const p = await parse(req);
       if (p.check) return reply(req, 200, { ok: true, message: `Connected: files go to ${key.user}'s Persona.`, user: key.user });
@@ -117,7 +123,7 @@ export async function POST(req: Request) {
       if (!p.bytes?.byteLength) return reply(req, 400, { ok: false, message: "Not saved: no file came through (the \"file\" field is empty)." });
       if (!p.filename?.trim()) return reply(req, 400, { ok: false, message: "Not saved: the file has no name." });
       const r = await saveFile({
-        filename: p.filename, mime: p.mime, bytes: p.bytes, owner: key.user, source: sourceOf(p.source, "extension-link" as FileSource),
+        filename: p.filename, mime: p.mime, bytes: p.bytes, owner: key.user, source: upload ? "chat-card" : sourceOf(p.source, "extension-link" as FileSource),
         source_url: p.source_url, note: p.note, destination: dest, key: keyPrint(key.key), text: p.text,
       });
       return reply(req, 201, {

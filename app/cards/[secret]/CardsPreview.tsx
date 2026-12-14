@@ -62,7 +62,7 @@ export default function CardsPreview({ secret, cards }: { secret: string; cards:
         <div className="brand">Persona <span className="muted">cards</span></div>
         <a className="btn" href={`/vault/${encodeURIComponent(secret)}`}>Open the vault</a>
       </header>
-      <p className="lead">The cards Claude and ChatGPT show after a draft, with sample data, through the same MCP Apps bridge the chat apps use. Buttons don&apos;t save here: the log shows the exact tool call each button makes.</p>
+      <p className="lead">The cards Claude and ChatGPT show after a draft, with sample data, through the same MCP Apps bridge the chat apps use. Buttons don&apos;t save here (except the save box, which really saves): the log shows the exact tool call each button makes.</p>
       <div className="cards-grid">
         {cards.map((c) => <Frame key={c.id} c={c} onCall={onCall} />)}
       </div>

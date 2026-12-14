@@ -2,11 +2,11 @@
 // Capture keys are per person and write-only: they can add notes (and add a
 // comment or hint to a note they sent), never read anything. The master
 // secret never goes into the extension or the shortcut.
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { kv } from "./kv";
 import { putNote, loadWorkspace } from "./repo";
 import { currentId } from "./scope";
-import { newId, now, normalizeUser } from "./util";
+import { newId, now, normalizeUser, expectedSecret as demoSecret } from "./util";
 import type { Note, NoteApp } from "./types";
 
 const KEYS = "persona:capture-keys"; // one hash for every workspace: key -> CaptureKey
@@ -99,4 +99,35 @@ export async function annotateNote(k: CaptureKey, id: string, patch: { comment?:
   };
   await putNote(next);
   return next;
+}
+
+// Upload tokens: what the in-chat save box (open_save_box) uploads with.
+// Short-lived (30 minutes), one person, one workspace, and like capture keys
+// they can only add files. Signed with the deployment's secret, so nothing is
+// stored and nothing shows up under Capture keys.
+export const UPLOAD_TTL_MS = 30 * 60_000;
+export type UploadToken = { user: string; ws: string; exp: number };
+export const EXPIRED_TOKEN = "This save box has expired (they last 30 minutes). Ask your AI to open a new one.";
+
+const sign = (body: string) => createHmac("sha256", `persona-upload:${demoSecret()}`).update(body).digest("base64url");
+
+export function makeUploadToken(user: string, ws: string, ttlMs = UPLOAD_TTL_MS, at = Date.now()): string {
+  const body = Buffer.from(JSON.stringify({ u: user, w: ws, e: at + ttlMs })).toString("base64url");
+  return `pup_${body}.${sign(body)}`;
+}
+
+// undefined: not a valid token. "expired": signed by us but too old.
+export function readUploadToken(token: string | undefined | null, at = Date.now()): UploadToken | "expired" | undefined {
+  const m = token?.match(/^pup_([A-Za-z0-9_-]{10,400})\.([A-Za-z0-9_-]{43})$/);
+  if (!m || !demoSecret()) return undefined;
+  const want = Buffer.from(sign(m[1]));
+  const got = Buffer.from(m[2]);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return undefined;
+  try {
+    const v = JSON.parse(Buffer.from(m[1], "base64url").toString("utf8"));
+    if (typeof v.u !== "string" || typeof v.w !== "string" || typeof v.e !== "number") return undefined;
+    return v.e < at ? "expired" : { user: v.u, ws: v.w, exp: v.e };
+  } catch {
+    return undefined;
+  }
 }

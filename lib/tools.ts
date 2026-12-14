@@ -12,13 +12,16 @@ import { DEFAULT_KIT } from "./kits";
 import type { Item, Scope, Outcome, Account, Note } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
 import { createSkill } from "./skills";
-import { moveFile, fileBytes, fileText } from "./files";
-import { parseDestination, placeLabel } from "./files-shared";
+import { moveFile, fileBytes, fileText, saveFile } from "./files";
+import { parseDestination, placeLabel, destinationLabel, MAX_DIRECT_BYTES } from "./files-shared";
+import { makeUploadToken, UPLOAD_TTL_MS } from "./capture";
+import { currentId } from "./scope";
+import { placesFor } from "./cards";
 import { kindOf } from "./twin";
 import { learnedRecords, setupRecords, mergedAxes, shareLearned } from "./onboard-records";
 import type { Learned } from "./prompts";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
-import { CARD, cardHtml, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
+import { CARD, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
 
 // What the user sees when a save can't happen from this app (ChatGPT plans that
 // only allow read tools, or a member set to read-only in the vault).
@@ -33,6 +36,7 @@ export const SERVER_INSTRUCTIONS =
   "Lessons and suggestions go in that card, never as plain questions in chat. " +
   "3) When the user later corrects you or states a preference, call review_output again with the new lessons only (same run ID). " +
   "When the user shares their own past work so you can learn how they work, follow the save_onboarding steps, then call show_learned_profile. " +
+  "When you make the user a file, offer to save it to Persona (save_text_file for text, open_save_box for PDFs and images). " +
   `If this app won't let you call a save tool, or a save is refused, tell the user exactly: "${READ_ONLY}"`;
 
 const scope = z.enum(["me", "team"]).describe('"me" = only this user. "team" = everyone on the team.');
@@ -96,10 +100,13 @@ export function notesBlock(notes: Note[], user: string): string {
 
 export function registerTools(server: McpServer, user: string, opts: ToolOptions = {}) {
   // The two card resources (ui://persona/...), served as MCP Apps HTML.
+  // The save box uploads straight to Persona, so its card may connect to this deployment.
+  const origin = opts.vault ? new URL(opts.vault).origin : undefined;
   if (typeof (server as Partial<McpServer>).registerResource === "function") {
     for (const kind of Object.keys(CARD) as CardKind[]) {
-      registerAppResource(server, `Persona ${kind} card`, CARD[kind], { description: `The Persona ${kind} card` }, async () => ({
-        contents: [{ uri: CARD[kind], mimeType: RESOURCE_MIME_TYPE, text: cardHtml(kind) }],
+      const meta = kind === "save" && origin ? { ui: { csp: { connectDomains: [origin] }, prefersBorder: true } } : undefined;
+      registerAppResource(server, `Persona ${kind} card`, CARD[kind], { description: `The Persona ${kind} card`, ...(meta ? { _meta: meta } : {}) }, async () => ({
+        contents: [{ uri: CARD[kind], mimeType: RESOURCE_MIME_TYPE, text: cardHtml(kind), ...(meta ? { _meta: meta } : {}) }],
       }));
     }
   }
@@ -518,6 +525,101 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       card("show_learned_profile", "show what it learned", async () => {
         const data = learnedProfile(await loadWorkspace(), user, opts.vault);
         return { text: profileText(data), data };
+      }),
+  );
+
+  // ---------- saving files from chat ----------
+  registerAppTool(
+    server,
+    "open_save_box",
+    {
+      title: "Persona save box",
+      description:
+        "Shows a save box in the chat: the user drops a file (PDF, image, DOCX, anything up to 4 MB) or picks one, adds an optional note, picks where it goes (Auto by default) and saves it to Persona. " +
+        "Use it when the user wants to save a file they have (a PDF, an image, a deck), or one you made that isn't plain text. For text you wrote, use save_text_file instead. " +
+        "After calling it, say one short line pointing to the box; the card tells you what was saved.",
+      inputSchema: z.object({
+        suggested_destination: z.string().optional().describe('Where it probably goes: "auto" (default), "inbox", "me", "playbook", "best", "design", or an account\'s name.'),
+        note: z.string().optional().describe("A note to prefill, e.g. what the file is."),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      _meta: { ui: { resourceUri: CARD.save } },
+    },
+    async ({ suggested_destination, note }) => {
+      const ws = await loadWorkspace().catch(() => undefined);
+      if (ws?.members.find((m) => m.id === user)?.readOnly) return text(READ_ONLY);
+      return card("open_save_box", "open the save box", async () => {
+        const w = ws ?? (await loadWorkspace());
+        const dest = suggested_destination?.trim() ? parseDestination(w, suggested_destination) ?? "auto" : "auto";
+        const data: SaveData = {
+          kind: "save", user, vault: opts.vault,
+          endpoint: origin ? `${origin}/api/capture/file` : undefined,
+          token: makeUploadToken(user, await currentId()),
+          expires: new Date(Date.now() + UPLOAD_TTL_MS).toISOString(),
+          places: [{ id: "auto", label: "Auto (Persona files it)" }, ...placesFor(w, user)],
+          suggested: dest, note: note?.trim() || undefined, max: MAX_DIRECT_BYTES,
+        };
+        return {
+          text: `The Persona save box is open in the chat${dest !== "auto" ? ` (suggested place: ${destinationLabel(w, dest)})` : ""}. ` +
+            "The user drops or picks a file there and clicks Save; the card reports where it went. " +
+            'If the user says they can\'t see the box, tell them: "Drag the file into the Persona vault instead (or attach it here and I\'ll describe it)." Text files you made can be saved with save_text_file.',
+          data,
+        };
+      });
+    },
+  );
+
+  // The save box's fallback when the chat app won't let a card connect to Persona: the card sends the file through the chat app.
+  registerAppTool(
+    server,
+    "save_upload",
+    {
+      title: "Save a file from the save box",
+      description: "Used only by the Persona save box card.",
+      inputSchema: z.object({
+        filename: z.string(), content_base64: z.string(), mime: z.string().optional(),
+        note: z.string().optional(), destination: z.string().optional(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      _meta: { ui: { resourceUri: CARD.save, visibility: ["app"] } },
+    },
+    async ({ filename, content_base64, mime, note, destination }) =>
+      writing("save_upload", "save the file", user, async () => {
+        const ws = await loadWorkspace();
+        const dest = destination?.trim() ? parseDestination(ws, destination) : undefined;
+        if (destination?.trim() && !dest) throw new Error(`"${destination}" isn't a place in Persona`);
+        const bytes = new Uint8Array(Buffer.from(content_base64, "base64"));
+        if (bytes.byteLength > MAX_DIRECT_BYTES) throw new Error(`the file is over ${Math.round(MAX_DIRECT_BYTES / 1_048_576 * 10) / 10} MB; drag it into the vault instead`);
+        return (await saveFile({ filename, mime, bytes, owner: user, source: "chat-card", note, destination: dest })).message;
+      }),
+  );
+
+  server.registerTool(
+    "save_text_file",
+    {
+      title: "Save a text file to Persona",
+      description:
+        "Saves a text file you made for the user (Markdown, a plan, a guide, a script, CSV, HTML) to Persona, as a file they can find and reuse. No upload needed. " +
+        "Offer it when you make the user a file; save when they say yes. Leave destination out (Auto) unless they said where: Persona files it by its name and content, or holds it in the Inbox with a suggestion.",
+      inputSchema: z.object({
+        filename: z.string().describe("With its extension, e.g. 'sparcle-pilot-plan.md'."),
+        content: z.string().describe("The whole file."),
+        destination: z.string().optional().describe('"auto" (default), "inbox", "me", "playbook", "best", "design", or an account\'s name.'),
+        note: z.string().optional().describe("One line: what it is or why it matters."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ filename, content, destination, note }) =>
+      writing("save_text_file", "save the file", user, async () => {
+        const ws = await loadWorkspace();
+        const dest = destination?.trim() ? parseDestination(ws, destination) : undefined;
+        if (destination?.trim() && !dest) {
+          throw new Error(`"${destination}" isn't a place in Persona. Use auto, inbox, me, playbook, best, design, or one of: ${ws.accounts.filter((a) => canSeeAccount(ws, user, a.slug)).map((a) => a.name).join(", ")}`);
+        }
+        if (!content.trim()) throw new Error("the file is empty");
+        const name = /\.[a-z0-9]{1,5}$/i.test(filename.trim()) ? filename.trim() : `${filename.trim() || "untitled"}.md`;
+        const r = await saveFile({ filename: name, bytes: new TextEncoder().encode(content), owner: user, source: "chat-text", note, destination: dest });
+        return `${r.message}${opts.vault ? ` Open it: ${opts.vault}?file=${r.file.id}` : ""}`;
       }),
   );
 
