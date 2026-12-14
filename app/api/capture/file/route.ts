@@ -11,7 +11,7 @@
 // The key can add files and nothing else: it never reads a file or the vault.
 import { findCaptureKey, bearer, keyPrint, INVALID_KEY, readUploadToken, EXPIRED_TOKEN } from "@/lib/capture";
 import { saveFile, sourceOf, moveFile, updateFile, message } from "@/lib/files";
-import { parseDestination } from "@/lib/files-shared";
+import { parseDestination, destinationLine } from "@/lib/files-shared";
 import { MAX_DIRECT_BYTES, MAX_FILE_BYTES, mb } from "@/lib/blobstore";
 import { loadWorkspace, logError } from "@/lib/repo";
 import { pinned, inWorkspace } from "@/lib/scope";
@@ -58,6 +58,7 @@ async function parse(req: Request): Promise<Parsed> {
     return {
       filename: s(form.get("filename")) || file?.name, mime: file?.type, bytes: file ? new Uint8Array(await file.arrayBuffer()) : undefined,
       note: s(form.get("note")), destination: s(form.get("destination")), source: s(form.get("source")), source_url: s(form.get("source_url")), text: s(form.get("text")) || undefined,
+      url: s(form.get("url"))?.trim() || undefined,
     };
   }
   let v: Record<string, unknown>;
@@ -91,6 +92,14 @@ export async function POST(req: Request) {
       const p = await parse(req);
       if (p.check) return reply(req, 200, { ok: true, message: `Connected: files go to ${key.user}'s Persona.`, user: key.user });
       const ws = await loadWorkspace();
+      // No place given: a "to: Sparcle" line in the note picks it (Mac and iPhone shortcuts, email).
+      if (!p.destination?.trim() && p.note) {
+        const line = destinationLine(p.note);
+        if (line && parseDestination(ws, line)) {
+          p.destination = line;
+          p.note = p.note.split(/\r?\n/).filter((l) => !/^\s*to\s*:/i.test(l)).join("\n").trim() || undefined;
+        }
+      }
       const dest = p.destination?.trim() ? parseDestination(ws, p.destination) : undefined;
       if (p.destination?.trim() && !dest) {
         return reply(req, 400, { ok: false, message: `Not saved: "${p.destination}" isn't a place in Persona. Use Auto, Inbox, Me, Team playbook, Team best work, Design, or an account's name.` });

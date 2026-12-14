@@ -4,7 +4,8 @@
 import type { Workspace, Item } from "./types";
 import { newId, now } from "./util";
 
-export type InboundEmail = { from: string; subject: string; text: string };
+export type InboundAttachment = { name: string; mime: string; base64: string };
+export type InboundEmail = { from: string; subject: string; text: string; attachments?: InboundAttachment[] };
 
 // Postmark inbound (recommended), Resend-style {data: {...}}, or plain {from, subject, text}.
 export function normalizeInbound(body: Record<string, unknown>): InboundEmail {
@@ -19,11 +20,34 @@ export function normalizeInbound(body: Record<string, unknown>): InboundEmail {
   };
   const fromRaw = str("FromFull", "From", "from", "sender");
   const email = (fromRaw.match(/[\w.+-]+@[\w.-]+\.\w+/) ?? [""])[0].toLowerCase();
+  // Postmark: Attachments [{Name, Content (base64), ContentType}]; others: attachments [{filename, content, content_type}].
+  const raw = Array.isArray(b.Attachments) ? b.Attachments : Array.isArray(b.attachments) ? b.attachments : [];
+  const attachments: InboundAttachment[] = [];
+  for (const a of raw as Record<string, unknown>[]) {
+    const name = String(a?.Name ?? a?.filename ?? a?.name ?? "").trim();
+    const base64 = String(a?.Content ?? a?.content ?? "").replace(/\s+/g, "");
+    if (!name || !base64) continue;
+    // Skip inline images like signature logos (Postmark marks them with a ContentID).
+    if (a?.ContentID && /^image\//i.test(String(a?.ContentType ?? ""))) continue;
+    attachments.push({ name, base64, mime: String(a?.ContentType ?? a?.content_type ?? a?.contentType ?? "") });
+  }
   return {
     from: email,
     subject: str("Subject", "subject"),
     text: str("StrippedTextReply", "TextBody", "text", "plain", "body") || str("HtmlBody", "html").replace(/<[^>]+>/g, " "),
+    ...(attachments.length ? { attachments } : {}),
   };
+}
+
+// An email with attachments saves each one as a file. The email's text is the
+// note; a line "to: Sparcle" (in the text or as the subject) says where they go.
+export function emailFileNote(e: InboundEmail): { note?: string; to?: string } {
+  const body = e.text.split(/\r?\n-- ?\r?\n|\r?\nSent from |\r?\nOn .{5,120} wrote:/)[0].replace(/\r/g, "");
+  const toLine = body.match(/^\s*to\s*:\s*(.+?)\s*$/im)?.[1] ?? e.subject.match(/^\s*to\s*:\s*(.+?)\s*$/i)?.[1];
+  const note = body.split("\n").filter((l) => !/^\s*to\s*:/i.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const subject = e.subject.replace(/^(fwd?|re):\s*/i, "").trim();
+  const fallback = subject && !/^\s*to\s*:/i.test(subject) && !GENERIC_SUBJECT.test(subject) ? subject : "";
+  return { note: (note || fallback).slice(0, 2000) || undefined, to: toLine };
 }
 
 const GENERIC_SUBJECT = /^(fwd?|re|lesson|lessons|note|notes|persona)?:?\s*$/i;

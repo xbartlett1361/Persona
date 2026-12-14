@@ -335,11 +335,11 @@ export function HoldingList({ env }: { env: FilesEnv }) {
               </p>
               {changing === f.id && (
                 <DestinationPicker ws={ws} value={(f.suggestion?.destination ?? "inbox") as Choice} viewerName={who(ws, env.viewer)}
-                  onChange={(d) => { if (d !== "auto" && d !== "inbox") { send({ action: "file.move", id: f.id, destination: d }); setChanging(null); } }} />
+                  onChange={(d) => { if (d !== "auto" && d !== "inbox") { send({ action: "file.move", id: f.id, destination: d, by: env.viewer }); setChanging(null); } }} />
               )}
             </div>
             <div className="note-actions">
-              {f.suggestion && <button className="btn small primary" onClick={() => send({ action: "file.accept", id: f.id })}>Accept</button>}
+              {f.suggestion && <button className="btn small primary" onClick={() => send({ action: "file.accept", id: f.id, by: env.viewer })}>Accept</button>}
               <button className="btn small" aria-expanded={changing === f.id} onClick={() => setChanging(changing === f.id ? null : f.id)}>{changing === f.id ? "Cancel" : "Change"}</button>
             </div>
           </li>
@@ -387,7 +387,7 @@ export function FileDrawer({ env, f, close }: { env: FilesEnv; f: FileRecord; cl
         </p>
         {f.status === "holding" && f.suggestion && (
           <p className="suggest-line">Suggested: <b>{placeLabel(ws, { destination: f.suggestion.destination, role: f.suggestion.role, status: "filed" })}</b> <span className="muted">({f.suggestion.reason})</span>{" "}
-            <button className="btn small primary" onClick={() => send({ action: "file.accept", id: f.id })}>Accept</button></p>
+            <button className="btn small primary" onClick={() => send({ action: "file.accept", id: f.id, by: env.viewer })}>Accept</button></p>
         )}
         <div className="row tight">
           <button className="btn small" aria-expanded={moving} onClick={() => setMoving(!moving)}>{moving ? "Cancel" : "Move to…"}</button>
@@ -400,7 +400,7 @@ export function FileDrawer({ env, f, close }: { env: FilesEnv; f: FileRecord; cl
         </div>
         {moving && (
           <DestinationPicker ws={ws} value={(f.status === "holding" ? "inbox" : f.destination) as Choice} viewerName={who(ws, env.viewer)}
-            onChange={(d) => { if (d !== "auto") { send({ action: "file.move", id: f.id, destination: d }); setMoving(false); } }} />
+            onChange={(d) => { if (d !== "auto") { send({ action: "file.move", id: f.id, destination: d, by: env.viewer }); setMoving(false); } }} />
         )}
         <label className="file-note">
           <span>Note</span>

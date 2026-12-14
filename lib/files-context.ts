@@ -7,6 +7,7 @@
 // never, and team files with other clients' names scrubbed.
 import type { FileRecord, RunItem, Workspace } from "./types";
 import { classifyTask } from "./routing";
+import { canHandle } from "./files-shared";
 
 const DESIGN_TASKS = ["proposal", "one_pager", "deck", "ad_plan"];
 const DESIGN_WORDS = /\b(pdf|ui|ux|design|layout|slides?|deck|landing page|website|web page|mockup|brand|one[- ]?pager|format)\b/i;
@@ -36,7 +37,7 @@ export function pickFiles(ws: Workspace, user: string, accountSlug: string | und
   for (const f of best.filter((x) => taskTypes.length && tasksOf(x).some((t) => taskTypes.includes(t))).slice(0, 2)) picks.push({ f, why: "team best work of this kind", excerpt: true });
   for (const f of files.filter((x) => x.destination === "me" && x.owner === user && hitsTask(x)).sort(newest).slice(0, 3)) picks.push({ f, why: "your own file", excerpt: false });
 
-  const holding = (ws.files ?? []).filter((f) => f.status === "holding" && f.owner === user);
+  const holding = (ws.files ?? []).filter((f) => f.status === "holding" && canHandle(f, user));
   return { picks, holding };
 }
 

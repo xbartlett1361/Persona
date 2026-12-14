@@ -466,7 +466,9 @@ mark.you { background: #dce6ff; color: var(--ink); border-radius: 6px; padding: 
 .capture .steps { display: grid; gap: 10px; padding-left: 20px; font-size: 14px; }
 .capture .steps ul { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
 .capture label.inline { display: flex; gap: 8px; align-items: center; font-weight: 700; font-size: 13px; }
-.capture pre.code { white-space: pre-wrap; font-size: 12px; background: #f4f5f8; padding: 10px; border-radius: 8px; }
+.capture pre.code { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; font-size: 12px; background: #f4f5f8; padding: 10px; border-radius: 8px; }
+.capture section.ws { min-width: 0; }
+.capture code { overflow-wrap: anywhere; }
 
 /* ---------- files: drop anywhere, the save sheet, carousels, the viewer ---------- */
 .add-file { cursor: pointer; }

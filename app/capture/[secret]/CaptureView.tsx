@@ -1,7 +1,9 @@
 "use client";
-// Set up capture: the Persona Chrome extension and a macOS Shortcuts Quick
-// Action. Both use a write-only capture key (never the vault secret).
+// Set up capture: the Persona Chrome extension, Mac Quick Actions (text and
+// files), the Downloads-folder prompt, the iPhone share sheet and email. All
+// use a write-only capture key (never the vault secret).
 import { useEffect, useState } from "react";
+import { downloadsScript } from "@/lib/mac-scripts";
 
 type Key = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number };
 type Member = { id: string; name: string; status: string };
@@ -11,6 +13,8 @@ export default function CaptureView({ secret, initialUser, version }: { secret: 
   const [user, setUser] = useState(initialUser);
   const [keys, setKeys] = useState<Key[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [links, setLinks] = useState<{ mac?: string; ios?: string }>({});
+  const [linkDraft, setLinkDraft] = useState<{ mac?: string; ios?: string }>({});
   const [origin, setOrigin] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -20,12 +24,26 @@ export default function CaptureView({ secret, initialUser, version }: { secret: 
     const d = await r.json();
     setKeys(d.captureKeys ?? []);
     setMembers((d.ws?.members ?? []).filter((m: Member) => m.status === "active"));
+    setLinks(d.ws?.config?.shortcutLinks ?? {});
+  };
+  const saveLinks = async () => {
+    const r = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "shortcuts", ...links, ...linkDraft }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return setMsg(d.error ?? "Couldn't save the link.");
+    setLinks(d.ws?.config?.shortcutLinks ?? {});
+    setLinkDraft({});
+    setMsg("Install link saved. Teammates see an Install button here.");
   };
   useEffect(() => { setOrigin(window.location.origin); void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mine = keys.filter((k) => k.user === user);
   const key = mine.at(-1)?.key ?? "";
   const endpoint = `${origin}/api/capture`;
+  const fileEndpoint = `${origin}/api/capture/file`;
+  const header = key ? `Bearer ${key}` : "Bearer (make a capture key above first)";
+  const Header = () => <div className="kv"><code>{header}</code>{key && <Copy text={`Bearer ${key}`} what="the header value" />}</div>;
+  const FileUrl = () => <div className="kv"><code>{fileEndpoint}?reply=text</code><Copy text={`${fileEndpoint}?reply=text`} what="the address" /></div>;
+  const script = downloadsScript(fileEndpoint, key || "YOUR_CAPTURE_KEY");
 
   const make = async (label: string) => {
     const r = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "capture.create", user, label }) });
@@ -45,12 +63,12 @@ export default function CaptureView({ secret, initialUser, version }: { secret: 
         <div className="brand">Persona <span className="muted">capture</span></div>
         <a className="btn" href={`/vault/${encodeURIComponent(secret)}`}>Open the vault</a>
       </header>
-      <p className="lead">Save text from LinkedIn, Gmail, any web page or any Mac app straight into Persona&apos;s Inbox. Later, ask your AI to process it with the <b>persona-process-notes</b> prompt.</p>
+      <p className="lead">Save text and files from LinkedIn, Gmail, any web page, Finder, your Downloads folder, your iPhone or email straight into Persona. Files are filed for you (or wait in the Inbox with a suggestion); ask your AI to process the rest with the <b>persona-process-notes</b> prompt.</p>
       {msg && <div className="notice-ok" role="status">{msg}</div>}
 
       <section className="ws">
         <h2>1. Your capture key</h2>
-        <p className="hint">Write-only: it can add notes for this person and nothing else. It can&apos;t read your vault. Your vault secret never goes into the extension or the shortcut. Revoke it any time in the vault (You → Capture keys).</p>
+        <p className="hint">Write-only: it can add notes and files for this person and nothing else. It can&apos;t read your vault or any file. Your vault secret never goes into the extension or the shortcuts. Revoke it any time in the vault (You → Capture keys).</p>
         <div className="row tight">
           <label className="inline">Notes are saved for
             <select value={user} onChange={(e) => setUser(e.target.value)}>
@@ -105,7 +123,7 @@ export default function CaptureView({ secret, initialUser, version }: { secret: 
       </section>
 
       <section className="ws" id="mac">
-        <h2>3. Mac shortcut (any app)</h2>
+        <h2>3. Mac: save selected text (any app)</h2>
         <p className="hint">Select text anywhere on your Mac → right-click → <b>Services → Save to Persona</b> (or press your keyboard shortcut). About 5 minutes, once.</p>
         <ol className="steps">
           <li>Open the <b>Shortcuts</b> app → <b>File → New Shortcut</b>. Click the title at the top and name it <b>Save to Persona</b>.</li>
@@ -132,6 +150,88 @@ export default function CaptureView({ secret, initialUser, version }: { secret: 
           <summary>Test from Terminal instead (optional)</summary>
           <pre className="code">{`curl -X POST '${endpoint}' \\\n  -H 'Authorization: Bearer ${key || "YOUR_CAPTURE_KEY"}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"text":"Testing Persona capture","app":"mac"}'`}</pre>
         </details>
+      </section>
+
+      <section className="ws" id="mac-files">
+        <h2>4. Mac: save files from Finder</h2>
+        <p className="hint">Right-click any file in Finder → <b>Quick Actions → Save file to Persona</b>. Add a note if you like (a line <b>to: Sparcle</b> picks where it goes); otherwise Persona files it. About 4 minutes, once. Files up to 4.2 MB; drag bigger ones into the vault.</p>
+        {links.mac && <p><a className="btn primary" href={links.mac} target="_blank" rel="noreferrer">Install “Save file to Persona”</a> <span className="muted">It asks for your capture key when you add it (copy it from section 1).</span></p>}
+        <ol className="steps">
+          <li>Open <b>Shortcuts</b> → <b>File → New Shortcut</b>. Name it <b>Save file to Persona</b>.</li>
+          <li><b>ⓘ</b> (Shortcut Details) → <b>Details</b> → tick <b>Use as Quick Action</b> → tick <b>Finder</b>.</li>
+          <li>At the top it says <i>Receive <b>Any</b> input from <b>Quick Actions</b></i>. Click <b>Any</b> → <b>Clear</b> → tick <b>Files</b>, <b>Images</b> and <b>PDFs</b>.</li>
+          <li>Search <b>Ask for Input</b>, drag it in. Set the prompt to <code>Note (optional). A line “to: Sparcle” picks the place.</code></li>
+          <li>Search <b>Repeat with Each</b>, drag it in, and set it to repeat with <b>Shortcut Input</b> (right-click the input box → Insert Variable → Shortcut Input).</li>
+          <li>Inside the repeat, add <b>Get Contents of URL</b>. URL: <FileUrl /></li>
+          <li>Click <b>›</b> (Show More) on it:
+            <ul>
+              <li><b>Method</b>: POST</li>
+              <li><b>Headers</b> → <b>Add new header</b>: Key <code>Authorization</code>, Value: <Header /></li>
+              <li><b>Request Body</b>: <b>Form</b>. Add three fields:
+                <ul>
+                  <li><b>File</b>: Key <code>file</code>, Value: Insert Variable → <b>Repeat Item</b>.</li>
+                  <li><b>Text</b>: Key <code>note</code>, Value: Insert Variable → <b>Provided Input</b>.</li>
+                  <li><b>Text</b>: Key <code>source</code>, Value <code>mac-finder</code>.</li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li>Still inside the repeat, add <b>Show Notification</b> with the <b>Contents of URL</b> variable. It says where the file went (e.g. <i>Saved Sparcle SOW.pdf to Sparcle → Files</i>), or exactly what went wrong.</li>
+          <li>Try it: right-click a PDF in Finder → <b>Quick Actions → Save file to Persona</b> → type a note or just press <b>Done</b>.</li>
+        </ol>
+      </section>
+
+      <section className="ws" id="mac-downloads">
+        <h2>5. Mac: ask when a PDF, DOCX or MD lands in Downloads</h2>
+        <p className="hint">A small dialog: <b>Save NAME to Persona?</b> with <b>Save</b>, <b>Add note</b> and <b>Skip</b>. Uses Automator, which is already on your Mac. About 3 minutes, once. (Using Chrome&apos;s download prompt from the extension? Turn one of them off so you&apos;re not asked twice.)</p>
+        <ol className="steps">
+          <li>Open <b>Automator</b> (Applications) → <b>New Document</b> → <b>Folder Action</b> → <b>Choose</b>.</li>
+          <li>At the top: <i>Folder Action receives files and folders added to</i> → <b>Other…</b> → pick your <b>Downloads</b> folder.</li>
+          <li>In the search box on the left, type <b>Run Shell Script</b> and drag it to the right. Set <b>Shell</b> to <code>/bin/zsh</code> and <b>Pass input</b> to <b>as arguments</b>.</li>
+          <li>Replace everything in the box with this script (your key is already in it):
+            <pre className="code">{script}</pre>
+            <Copy text={script} what="the script" />
+          </li>
+          <li><b>File → Save</b> → name it <b>Save downloads to Persona</b>.</li>
+          <li>Try it: download any PDF. A dialog asks <b>Save NAME to Persona?</b>; click <b>Save</b>. A notification says where it went. The first time, macOS asks to let Automator show dialogs and notifications: click <b>OK</b>/<b>Allow</b>.</li>
+          <li>To stop it: right-click the Downloads folder in Finder → <b>Services → Folder Actions Setup…</b> → untick it.</li>
+        </ol>
+      </section>
+
+      <section className="ws" id="iphone">
+        <h2>6. iPhone: the share sheet</h2>
+        <p className="hint">In any app: <b>Share → Save to Persona</b>, for files, PDFs, images and links (Persona fetches a link&apos;s file). Optional note; a line <b>to: Sparcle</b> picks the place. About 4 minutes, once.</p>
+        {links.ios && <p><a className="btn primary" href={links.ios} target="_blank" rel="noreferrer">Install “Save to Persona” on iPhone</a> <span className="muted">Open this page on your iPhone. It asks for your capture key when you add it.</span></p>}
+        <ol className="steps">
+          <li>On your iPhone, open <b>Shortcuts</b> → <b>+</b>. Tap the name at the top → <b>Rename</b> → <b>Save to Persona</b>.</li>
+          <li>Tap the name again → <b>Details</b> → turn on <b>Show in Share Sheet</b> → <b>Done</b>. At the top it now says <i>Receive <b>Images and 18 more</b> from Share Sheet</i>: tap it → <b>Deselect All</b> → select <b>Files</b>, <b>Images</b>, <b>PDFs</b> and <b>URLs</b> → <b>Done</b>.</li>
+          <li>Tap <b>Search Actions</b> → add <b>Ask for Input</b>. Prompt: <code>Note (optional)</code>.</li>
+          <li>Add <b>Repeat with Each</b> → tap <b>Items</b> → <b>Shortcut Input</b>.</li>
+          <li>Inside the repeat, add <b>Get Type</b> (of <b>Repeat Item</b>), then <b>If</b>: <b>Type</b> <b>is</b> <code>URL</code>.</li>
+          <li>Inside <b>If</b>: add <b>Get Contents of URL</b>. Tap the URL and paste: <FileUrl /> Tap <b>›</b>: <b>Method</b> POST; <b>Headers</b> → <code>Authorization</code> = <Header /> <b>Request Body</b> <b>JSON</b> with three Text fields: <code>url</code> = <b>Repeat Item</b>, <code>note</code> = <b>Provided Input</b>, <code>source</code> = <code>ios-share</code>.</li>
+          <li>Under <b>Otherwise</b>: the same <b>Get Contents of URL</b> (long-press the first one → <b>Duplicate</b> → drag it under Otherwise), but <b>Request Body</b> <b>Form</b>: <b>File</b> <code>file</code> = <b>Repeat Item</b>, <b>Text</b> <code>note</code> = <b>Provided Input</b>, <b>Text</b> <code>source</code> = <code>ios-share</code>.</li>
+          <li>After <b>End If</b>, add <b>Show Notification</b> with the <b>If Result</b> variable.</li>
+          <li>Try it: in Files or Mail, open a PDF → <b>Share</b> → <b>Save to Persona</b> → <b>Done</b>. A notification says where it went.</li>
+        </ol>
+        <details>
+          <summary>Give the team an Install link (optional)</summary>
+          <p className="hint">Build it once, then share it so teammates install it in one tap. Before sharing, make the key a question so nobody gets yours: in the shortcut, replace the key in both <b>Authorization</b> headers with a <b>Text</b> action at the top (value: your key) and use its variable; then <b>ⓘ → Setup</b> (on a Mac: Shortcut Details → <b>Setup</b>) → <b>Add Question</b> for that Text. Then <b>Share → Copy iCloud Link</b> and paste it here.</p>
+          <div className="row tight">
+            <input type="url" placeholder="https://www.icloud.com/shortcuts/… (iPhone)" value={linkDraft.ios ?? links.ios ?? ""} onChange={(e) => setLinkDraft({ ...linkDraft, ios: e.target.value })} />
+            <input type="url" placeholder="https://www.icloud.com/shortcuts/… (Mac Finder)" value={linkDraft.mac ?? links.mac ?? ""} onChange={(e) => setLinkDraft({ ...linkDraft, mac: e.target.value })} />
+            <button className="btn" onClick={saveLinks}>Save links</button>
+          </div>
+        </details>
+      </section>
+
+      <section className="ws" id="email-files">
+        <h2>7. Email files to Persona</h2>
+        <p className="hint">Forward or send an email with attachments to your Persona inbound address (set up in SETUP.md, section 6: the same address that takes lessons by email). Each attachment is saved as a file. The email&apos;s text becomes the note; a line <b>to: Sparcle</b> (or the subject <b>to: Sparcle</b>) says where they go, otherwise Persona files them. Emails without attachments still become pending lessons. Keep each email under about 3 MB of attachments.</p>
+      </section>
+
+      <section className="ws" id="files-api">
+        <h2>Test the file address (optional)</h2>
+        <pre className="code">{`curl -F 'file=@report.pdf' -F 'note=to: Sparcle' \\\n  -H 'Authorization: Bearer ${key || "YOUR_CAPTURE_KEY"}' \\\n  '${fileEndpoint}?reply=text'`}</pre>
       </section>
     </main>
   );

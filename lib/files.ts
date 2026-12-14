@@ -5,7 +5,7 @@ import type { Destination, FileRecord, FileSource, Workspace } from "./types";
 import { loadWorkspace, putFile, deleteFileRecord, putFileText, getFileText, logError, dropThumb } from "./repo";
 import { putBlob, getBlob, delBlobs, MAX_FILE_BYTES, TOO_BIG } from "./blobstore";
 import { textTwin, kindOf, mimeOf, EXCERPT } from "./twin";
-import { classifyFile, placeLabel, AUTO_THRESHOLD, type Choice, type Verdict } from "./files-shared";
+import { classifyFile, placeLabel, AUTO_THRESHOLD, type Choice, type Verdict, TEAM_INBOX } from "./files-shared";
 import { currentId, inWorkspace } from "./scope";
 import { newId, now } from "./util";
 import { hasKey, llm } from "./llm";
@@ -157,7 +157,7 @@ function validDestination(ws: Workspace, d: Destination) {
 }
 
 // "Move to…" (and Change). Moving to the Inbox puts it back in the holding space.
-export async function moveFile(id: string, destination: Destination, opts: { role?: "deliverable" | "research"; summary?: string } = {}): Promise<FileRecord> {
+export async function moveFile(id: string, destination: Destination, opts: { role?: "deliverable" | "research"; summary?: string; by?: string } = {}): Promise<FileRecord> {
   const { ws, f } = await find(id);
   validDestination(ws, destination);
   const text = destination === "inbox" ? await getFileText(id) : "";
@@ -170,14 +170,16 @@ export async function moveFile(id: string, destination: Destination, opts: { rol
       best_candidate: destination.startsWith("account:") ? f.best_candidate ?? f.suggestion?.best_candidate : undefined,
     };
   if (opts.summary?.trim()) next.summary = opts.summary.trim().slice(0, 600);
+  // A team-inbox file filed under "Me" becomes the mover's.
+  if (destination === "me" && f.owner === TEAM_INBOX && opts.by) next.owner = opts.by;
   await putFile(next);
   return next;
 }
 
-export async function acceptSuggestion(id: string): Promise<FileRecord> {
+export async function acceptSuggestion(id: string, by?: string): Promise<FileRecord> {
   const { f } = await find(id);
   if (!f.suggestion) throw new Error("this file has no suggestion: pick a place with Change");
-  return moveFile(id, f.suggestion.destination, { role: f.suggestion.role });
+  return moveFile(id, f.suggestion.destination, { role: f.suggestion.role, by });
 }
 
 // "Auto-filed · Undo": back to the holding space, with where it was as the suggestion.

@@ -41,6 +41,7 @@ lib/
   fetch-url.ts    Fetches a public file by URL for a save (public addresses only)
   blobstore.ts    Where originals live: Vercel Blob, or the database for small files until Blob is set up
   twin.ts         Text twins: PDF, DOCX, PPTX, HTML, MD → text
+  mac-scripts.ts  The Mac Downloads-folder prompt (shown on the capture page with the key filled in)
   extension.ts    Builds the extension zip
   migrate.ts      One-time upgrade from the old single-document vault (the old copy is kept)
   context.ts      get_context: what the AI may see, routing, two-layer examples, the run record
@@ -275,10 +276,11 @@ I used **Postmark** rather than Resend. Postmark's inbound webhook sends the who
 4. Copy the **inbound address** shown there (something like `abc123@inbound.postmarkapp.com`). Save it as a contact called "Persona".
 5. Email it lessons. Each bullet line (`- …`) becomes one lesson; with no bullets, the subject does. They land as **Pending** in the vault's Lesson inbox. Approve each as Team, Only one person, or one account. Nothing pending ever reaches the AI.
 6. Add members' work emails in the vault so their emailed lessons are credited to them.
+7. **Files by email:** an email with attachments saves each attachment as a file instead (no lessons). The email's text becomes the note; a line `to: Sparcle` (or the subject `to: Sparcle`) says where they go, otherwise Persona files them as usual. Signature logos (inline images) are skipped. Files from someone who isn't a member wait in the Team → Inbox for anyone to file. Keep attachments under about 3 MB per email (a Vercel function takes 4.5 MB per request, and email encoding adds a third).
 
-Any other service that POSTs JSON with `from`, `subject` and `text` to the same URL works too.
+Any other service that POSTs JSON with `from`, `subject` and `text` (and `attachments` with `filename`, `content` in base64) to the same URL works too.
 
-### Capture notes from anywhere (Mac shortcut, Chrome extension)
+### Capture notes and files from anywhere (Chrome extension, Mac, iPhone, email)
 
 Notes land in the vault's **Team → Inbox** as raw text with a link to where they came from. Nothing reaches the AI as a rule until it's processed: `get_context` only says *"N unprocessed notes"* (and shows the 5 newest, shortened) and offers `persona-process-notes` after the task.
 
@@ -286,6 +288,14 @@ Notes land in the vault's **Team → Inbox** as raw text with a link to where th
 2. Open the setup page it links to: `https://YOUR-PROJECT.vercel.app/capture/YOUR_SECRET?user=xander`. The key is filled in, with Copy buttons.
 3. **Chrome extension** (LinkedIn, Gmail, any page): **Download the extension** on that page, unzip, `chrome://extensions` → **Developer mode** → **Load unpacked** → pick the folder → pin it → click it → paste the key → **Save and test**. Then select text → right-click → **Save to Persona**, or **Alt+Shift+S** (**Option+Shift+S** on a Mac). **Files:** right-click a link → **Save link to Persona** (PDFs, GitHub files as the raw file, Google Docs as PDF plus text); right-click the page or **Alt+Shift+P** → **Save this page to Persona** (a PDF/GitHub/Doc as the file, anything else as its text plus a full-page screenshot); **Alt+Shift+X** → drag a box for a region screenshot (default: the Inbox). Each opens a small save window: note, place (Auto by default, last choice remembered), Save. Download prompts (a notification "Save [name] to Persona?" with Save / Add note) are in the popup: Only PDF, DOCX, MD (default) / every download / Off; Chrome asks for the `downloads` and `notifications` permissions when you turn them on. A notice confirms it on the page and the icon counts today's saves. The popup adds a note or **Me / Team / An account** to the last capture and lists the last 5. On Gmail it sends only the open email's subject and sender, never the email. Details: `extension/README.md`.
 4. **Mac shortcut** (any app): follow the Shortcuts steps on the same page (about 5 minutes).
+
+**Files from your Mac, iPhone and email** (no app to install; steps on the capture page, key pre-filled):
+
+- **Finder:** a Shortcuts Quick Action, **Save file to Persona**: right-click files → Quick Actions → it asks for an optional note and uploads each file to `/api/capture/file`, then shows where it went.
+- **Downloads folder:** an Automator Folder Action on Downloads runs a short script (on the capture page, with your key): for each new PDF, DOCX or MD it asks **Save NAME to Persona?** (**Save** / **Add note** / **Skip**) and shows the answer as a notification.
+- **iPhone share sheet:** a Shortcut, **Save to Persona**, for files, PDFs, images and links (Persona fetches a link's file).
+- In any note, a line `to: Sparcle` (or `to: playbook`, `to: me`…) picks the place.
+- **Install links:** after building a shortcut once, share its iCloud link (with the key as a Setup question) and paste it on the capture page; teammates then get an **Install** button.
 
 Capture keys are **write-only**: they can add a note and add a comment to a note they added. They can't read the vault, the context or any other note. The extension and the shortcut never hold the master secret.
 
@@ -348,6 +358,11 @@ multipart/form-data: file, note?, destination? ("Sparcle", "playbook", "best", "
 - **Links Chrome can't fetch are fetched by Persona.** Fetching a file from another site needs that site's permission in Chrome. Instead of asking for every site at install, the extension tries itself first; if Chrome refuses, Persona's server fetches public files (public addresses only, no localhost or private networks, checked on each redirect). Only a file that needs you signed in asks for permission for that one site, with an **Allow** button in the save window. Google Docs ask once for docs.google.com.
 - **The extension's default install has the same 4 permissions as before.** `downloads` and `notifications` are optional, asked when you turn on download prompts; site permissions are optional, asked on first use.
 - **Download prompts refetch the file.** Chrome doesn't let an extension read a downloaded file from disk, so **Save** fetches the download's address again (signed in if you allowed that site). Files the page made in the browser (`blob:`/`data:`) can't be fetched again: the notification says *Drag it into the vault or the chat save box*, and has no Save button that could fail.
+- **No ready-made install link for the Mac and iPhone shortcuts.** An iCloud shortcut link can only be made on an Apple device, and the key must not be baked into a shared one. So the capture page has click-by-click steps with your key filled in, plus a place to paste your own iCloud link (with the key as a Setup question) so teammates get an Install button.
+- **The Mac Downloads prompt is an Automator Folder Action with a shell script,** because Shortcuts can't watch a folder without a third-party app. It only asks for PDF, DOCX and MD. Browsers write a temporary file and then rename it; if a download doesn't trigger the prompt on your Mac, the Chrome extension's download prompt covers Chrome. Use one or the other so you aren't asked twice.
+- **"to: NAME" in a note picks the place** (Mac, iPhone, email), so the shortcuts need no menu. An unknown name is left in the note and Persona files the file as usual.
+- **Email attachments replace lessons for that email.** With attachments, the email's text is the files' note, not lessons. Without attachments, it works as before.
+- **Unknown senders' files belong to the team inbox,** like their lessons: anyone can read and file them (`list_notes`, `read_file`, `file_to`). Filing one under **Me** makes it yours. Someone else's own or waiting files stay invisible to you.
 - **Accounts in the extension are typed, not picked from a list.** A capture key can't read the vault, so it can't list your accounts. You type the name (Persona matches it, or says "isn't a place in Persona"), and the save window remembers names you used.
 - **Full-page screenshots** scroll and stitch up to 10 screens into one JPEG (1280 px wide, fits one upload) and hide sticky headers after the first screen. The page's readable text goes with it as its text twin, so `get_context` and `read_file` get the text and your AI can still look at the picture.
 - **Alt+Shift+P and Alt+Shift+X are suggestions.** Chrome on some systems keeps those keys and leaves them unset (Chromium on Linux does). The popup then shows **Set keys** (opens `chrome://extensions/shortcuts`). Alt+Shift+S is unchanged.

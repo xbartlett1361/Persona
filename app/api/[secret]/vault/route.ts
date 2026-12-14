@@ -76,11 +76,12 @@ type Body =
   | { action: "member.offboard" | "member.reactivate"; id: string }
   | { action: "inbox.approve"; id: string; scope: Scope; owner?: string }
   | { action: "import"; ws: Workspace }
-  | { action: "file.move"; id: string; destination: string; role?: "deliverable" | "research" }
-  | { action: "file.accept" | "file.undo" | "file.delete"; id: string }
+  | { action: "file.move"; id: string; destination: string; role?: "deliverable" | "research"; by?: string }
+  | { action: "file.accept" | "file.undo" | "file.delete"; id: string; by?: string }
   | { action: "file.update"; id: string; patch: { note?: string; best_candidate?: boolean; pinned?: boolean; role?: "deliverable" | "research"; filename?: string } }
   | { action: "file.thumb"; id: string; dataUrl: string }
   | { action: "aiFiling"; on: boolean }
+  | { action: "shortcuts"; mac?: string; ios?: string }
   | { action: "refresh" };
 
 async function postImpl(req: Request, { params }: Ctx) {
@@ -221,10 +222,10 @@ async function postImpl(req: Request, { params }: Ctx) {
         const ws = await loadWorkspace();
         const d = parseDestination(ws, body.destination);
         if (!d || d === "auto") throw new Error(`"${body.destination}" isn't a place in the vault`);
-        await moveFile(body.id, d, { role: body.role });
+        await moveFile(body.id, d, { role: body.role, by: body.by });
         break;
       }
-      case "file.accept": await acceptSuggestion(body.id); break;
+      case "file.accept": await acceptSuggestion(body.id, body.by); break;
       case "file.undo": await undoAutoFile(body.id); break;
       case "file.delete": await deleteFile(body.id); break;
       case "file.update": await updateFile(body.id, body.patch ?? {}); break;
@@ -239,6 +240,17 @@ async function postImpl(req: Request, { params }: Ctx) {
         return Response.json({ ok: true });
       }
       case "aiFiling": await setConfig({ aiFiling: !!body.on }); break;
+      case "shortcuts": {
+        // Only iCloud links to shortcuts: the capture page shows them as Install buttons.
+        const link = (v: unknown) => {
+          const t = typeof v === "string" ? v.trim() : "";
+          if (!t) return undefined;
+          if (!/^https:\/\/www\.icloud\.com\/shortcuts\/[A-Za-z0-9]{16,64}(#.*)?$/.test(t)) throw new Error("That isn't an iCloud shortcut link (it starts with https://www.icloud.com/shortcuts/). In Shortcuts: right-click the shortcut → Share → Copy iCloud Link.");
+          return t;
+        };
+        await setConfig({ shortcutLinks: { mac: link(body.mac), ios: link(body.ios) } });
+        break;
+      }
       case "import": {
         // Replaces everything, so the caller confirms first; the JSON export is the backup.
         await writeWorkspace(parseImport(body.ws));

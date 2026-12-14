@@ -107,6 +107,7 @@ export type Config = {
   axes: Axis[];
   dismissedGroupings?: string[]; // grouping suggestions the user rejected
   aiFiling?: boolean; // classify files with the Anthropic API on save (off by default; costs API credits)
+  shortcutLinks?: { mac?: string; ios?: string }; // iCloud links to the team's Persona file shortcuts (capture page "Install")
   createdAt: string;
 };
 

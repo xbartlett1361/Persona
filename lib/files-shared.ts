@@ -28,6 +28,11 @@ export function kindOf(filename: string, mime = ""): Kind {
 
 export type Choice = Destination | "auto";
 
+// Files from someone Persona doesn't know (an email from an unknown sender)
+// belong to the team inbox: everyone can see and file them while they wait.
+export const TEAM_INBOX = "inbox";
+export const canHandle = (f: { owner: string }, user: string) => f.owner === user || f.owner === TEAM_INBOX;
+
 export const FIXED: { id: Exclude<Destination, `account:${string}`> | "auto"; label: string; hint: string }[] = [
   { id: "auto", label: "Auto", hint: "Persona files it when it's sure; otherwise it waits in the Inbox with a suggestion" },
   { id: "inbox", label: "Inbox", hint: "Hold it for later: your AI processes it with Process my notes" },

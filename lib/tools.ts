@@ -13,7 +13,7 @@ import type { Item, Scope, Outcome, Account, Note } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags } from "./judging";
 import { createSkill } from "./skills";
 import { moveFile, fileBytes, fileText, saveFile } from "./files";
-import { parseDestination, placeLabel, destinationLabel, MAX_DIRECT_BYTES } from "./files-shared";
+import { parseDestination, placeLabel, destinationLabel, MAX_DIRECT_BYTES, canHandle } from "./files-shared";
 import { makeUploadToken, UPLOAD_TTL_MS } from "./capture";
 import { currentId } from "./scope";
 import { placesFor } from "./cards";
@@ -689,7 +689,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const ws = await loadWorkspace();
         const f = ws.files?.find((x) => x.id === file_id.trim());
         const visible = f && (f.destination.startsWith("account:") ? canSeeAccount(ws, user, f.destination.slice(8))
-          : f.destination === "me" || f.status === "holding" ? f.owner === user : true);
+          : f.destination === "me" ? f.owner === user : f.status === "holding" ? canHandle(f, user) : true);
         if (!f || !visible) throw new Error(`there's no file "${file_id}" you can read. get_context and list_notes list the ids`);
         const PART = 30_000;
         // A page screenshot also has the page's text: the first part comes with the image.
@@ -735,11 +735,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       writing("file_to", "file it", user, async () => {
         const ws = await loadWorkspace();
         const f = ws.files?.find((x) => x.id === file_id.trim());
-        if (!f) throw new Error(`there's no file "${file_id}". list_notes lists the files waiting in the Inbox`);
+        // Someone else's own or waiting file reads as missing, like read_file.
+        const mine = f && (f.destination === "me" ? f.owner === user : f.status === "holding" ? canHandle(f, user)
+          : f.destination.startsWith("account:") ? canSeeAccount(ws, user, f.destination.slice(8)) : true);
+        if (!f || !mine) throw new Error(`there's no file "${file_id}". list_notes lists the files waiting in the Inbox`);
         const d = parseDestination(ws, destination);
         if (!d || d === "auto") throw new Error(`"${destination}" isn't a place. Use me, playbook, best, design, inbox or an account's name`);
         if (d.startsWith("account:") && !canSeeAccount(ws, user, d.slice(8))) throw new Error(notAssigned(user, d.slice(8)));
-        const next = await moveFile(f.id, d, { summary });
+        const next = await moveFile(f.id, d, { summary, by: user });
         return `Filed ${next.filename} in ${placeLabel(ws, next)}. It's in the Persona vault now.`;
       }),
   );
@@ -762,7 +765,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const ws = await loadWorkspace();
         const want = status ?? "unprocessed";
         const list = (ws.notes ?? []).filter((n) => n.user === user && (want === "all" || n.status === want)).reverse();
-        const holding = want === "unprocessed" || want === "all" ? (ws.files ?? []).filter((f) => f.status === "holding" && f.owner === user).reverse() : [];
+        const holding = want === "unprocessed" || want === "all" ? (ws.files ?? []).filter((f) => f.status === "holding" && canHandle(f, user)).reverse() : [];
         const filesPart = holding.length ? [
           "",
           `${holding.length} file${holding.length === 1 ? "" : "s"} waiting in the Inbox holding space (read each with read_file; propose where it goes with review_output's file_proposals):`,
