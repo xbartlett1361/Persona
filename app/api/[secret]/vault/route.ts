@@ -17,7 +17,8 @@ import { storageMode } from "@/lib/kv";
 import { isValidSecret, WRONG_SECRET, newId, now, normalizeUser } from "@/lib/util";
 import { initialLessonStatus, promotedByWin } from "@/lib/judging";
 import type { Item, Account, Axis, Outcome, Scope, Member, Workspace, Run } from "@/lib/types";
-import { kitItems, proposeGroupings, groupSuggestion } from "@/lib/accounts";
+import { proposeGroupings, groupSuggestion } from "@/lib/accounts";
+import { switchKit } from "@/lib/setup";
 import { activeWorkspace } from "@/lib/workspaces";
 import { pinned } from "@/lib/scope";
 import { findKit } from "@/lib/kits";
@@ -143,9 +144,11 @@ async function postImpl(req: Request, { params }: Ctx) {
       case "kit.apply": {
         const kit = findKit(body.kit);
         if (!kit) throw new Error(`no starter kit called "${body.kit}"`);
+        // Switching kits swaps the starter items and axes; anything the team learned stays.
         const ws = await loadWorkspace();
-        await Promise.all(kitItems(ws, kit.id, "team").map(putItem));
-        await setConfig({ kit: kit.id, axes: ws.config.axes.length ? ws.config.axes : kit.axes });
+        const sw = switchKit(ws, kit, "team");
+        await Promise.all([...sw.remove.map(deleteItem), ...sw.add.map(putItem)]);
+        await setConfig({ kit: kit.id, axes: sw.axes, ...(ws.config.segments?.from === "learned" ? {} : { segments: undefined }) });
         break;
       }
       case "groups.propose": {

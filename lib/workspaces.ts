@@ -21,7 +21,7 @@ export type WorkspaceMeta = {
 
 const REGISTRY = "persona:workspaces";
 export const PROSPECT_DAYS = 14;
-const PLAYBOOK_TYPES = new Set(["profile_section", "skill", "system", "prompt"]);
+const PLAYBOOK_TYPES = new Set(["profile_section", "skill", "system", "prompt", "play"]);
 
 const mainMeta = (): WorkspaceMeta => ({ id: MAIN, name: "My workspace", kind: "mine", owner: "xander", createdAt: "2026-01-01T00:00:00.000Z" });
 

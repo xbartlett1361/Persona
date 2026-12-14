@@ -12,6 +12,9 @@ export const TASK_TYPES: Record<string, { label: string; keywords: RegExp }> = {
   ad_plan: { label: "Ad plan", keywords: /\b(ads?|meta|facebook|instagram ads|paid social|ad plan|creatives?|campaign)\b/ },
   one_pager: { label: "One-pager", keywords: /\b(one[- ]?pager|leave[- ]?behind|onepager|case study)\b/ },
   deck: { label: "Deck / slides", keywords: /\b(deck|slides?|presentation)\b/ },
+  battlecard: { label: "Battlecard", keywords: /\b(battle ?cards?|competitive (card|comparison|positioning)|competitor comparison)\b/ },
+  exec_briefing: { label: "Exec briefing", keywords: /\b(exec(utive)? (briefing|brief|summary)|briefing|board (memo|update))\b/ },
+  launch_plan: { label: "Launch plan", keywords: /\b(launch plan|launch|go[- ]to[- ]market plan|gtm plan|release plan)\b/ },
   post: { label: "Social post", keywords: /\b(linkedin post|post|tweet|thread|caption|content calendar)\b/ },
 };
 
