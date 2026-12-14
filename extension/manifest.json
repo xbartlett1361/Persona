@@ -2,22 +2,67 @@
   "manifest_version": 3,
   "name": "Persona capture",
   "short_name": "Persona",
-  "version": "1.0.0",
-  "description": "Save what you select on LinkedIn, Gmail or any page to your Persona inbox.",
+  "version": "1.1.0",
+  "description": "Save selections, links, pages, downloads and screenshots to Persona.",
   "minimum_chrome_version": "116",
-  "permissions": ["contextMenus", "storage", "activeTab", "scripting"],
-  "host_permissions": ["https://YOUR-PROJECT.vercel.app/*"],
-  "background": { "service_worker": "background.js", "type": "module" },
-  "action": {
-    "default_title": "Persona: save to your inbox",
-    "default_popup": "popup.html",
-    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" }
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://YOUR-PROJECT.vercel.app/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
   },
-  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "action": {
+    "default_title": "Persona: save to your Persona",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "commands": {
     "save-to-persona": {
-      "suggested_key": { "default": "Alt+Shift+S", "mac": "Alt+Shift+S" },
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
       "description": "Save the selection to Persona"
+    },
+    "save-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+P",
+        "mac": "Alt+Shift+P"
+      },
+      "description": "Save this page to Persona"
+    },
+    "region-shot": {
+      "suggested_key": {
+        "default": "Alt+Shift+X",
+        "mac": "Alt+Shift+X"
+      },
+      "description": "Screenshot a region to Persona"
     }
-  }
+  },
+  "optional_permissions": [
+    "downloads",
+    "notifications"
+  ],
+  "optional_host_permissions": [
+    "https://docs.google.com/*",
+    "https://raw.githubusercontent.com/*",
+    "https://*/*"
+  ]
 }

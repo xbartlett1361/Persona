@@ -3,6 +3,7 @@
 //   Authorization: Bearer <capture key>  (write-only, per person)
 //   multipart/form-data: file, note?, destination?, source?, source_url?, text? (a text twin, e.g. the page behind a screenshot)
 //   or JSON: {filename, content (text) | content_base64, mime?, note?, destination?, source?, source_url?}
+//   or JSON {url, filename?, note?, destination?, source?}: Persona fetches a public file itself (up to 25 MB)
 //   JSON {id, note?, destination?}: change the note or place of a file THIS key just saved ("Add note")
 //   JSON {check: true}: test the key, save nothing
 //   ?reply=text: a one-line plain-text answer (Shortcuts shows it)
@@ -13,6 +14,7 @@ import { parseDestination } from "@/lib/files-shared";
 import { MAX_DIRECT_BYTES, MAX_FILE_BYTES, mb } from "@/lib/blobstore";
 import { loadWorkspace, logError } from "@/lib/repo";
 import { pinned } from "@/lib/scope";
+import { urlFetcher } from "@/lib/fetch-url";
 import type { Destination, FileSource } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +42,7 @@ export async function GET(req: Request) {
   return reply(req, 403, { ok: false, message: READ_REFUSED });
 }
 
-type Parsed = { filename?: string; mime?: string; bytes?: Uint8Array; note?: string; destination?: string; source?: string; source_url?: string; text?: string; id?: string; check?: boolean };
+type Parsed = { filename?: string; mime?: string; bytes?: Uint8Array; note?: string; destination?: string; source?: string; source_url?: string; text?: string; id?: string; check?: boolean; url?: string };
 
 const s = (v: unknown) => (typeof v === "string" ? v : undefined);
 
@@ -67,7 +69,7 @@ async function parse(req: Request): Promise<Parsed> {
   return {
     filename: s(v.filename), mime: s(v.mime), note: s(v.note), destination: s(v.destination), source: s(v.source), source_url: s(v.source_url), text: s(v.text),
     bytes: b64 ? new Uint8Array(Buffer.from(b64, "base64")) : content !== undefined ? new TextEncoder().encode(content) : undefined,
-    id: s(v.id), check: v.check === true,
+    id: s(v.id), check: v.check === true, url: s(v.url),
   };
 }
 
@@ -98,6 +100,20 @@ export async function POST(req: Request) {
         return reply(req, 200, { ok: true, message: `Updated: ${message(ws, next, false).replace(/^Saved /, "")}`, id: next.id, status: next.status });
       }
 
+      // A link: Persona fetches it (public files; GitHub pages become the raw file).
+      if (p.url && !p.bytes) {
+        let got;
+        try {
+          got = await urlFetcher()(p.url);
+        } catch (e) {
+          return reply(req, 400, { ok: false, message: `Not saved: Persona couldn't fetch ${p.url.slice(0, 200)}: ${e instanceof Error ? e.message : String(e)}.` });
+        }
+        p.bytes = got.bytes;
+        p.mime = got.mime;
+        p.filename = p.filename?.trim() || got.filename;
+        p.text = p.text ?? got.text;
+        p.source_url = p.source_url || p.url;
+      }
       if (!p.bytes?.byteLength) return reply(req, 400, { ok: false, message: "Not saved: no file came through (the \"file\" field is empty)." });
       if (!p.filename?.trim()) return reply(req, 400, { ok: false, message: "Not saved: the file has no name." });
       const r = await saveFile({

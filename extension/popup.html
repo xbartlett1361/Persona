@@ -34,6 +34,11 @@
 
     <button class="btn primary wide" id="capture" type="button">Save from this tab</button>
     <p class="hint center" id="shortcut"></p>
+    <div class="row2">
+      <button class="btn" id="save-page" type="button">Save this page</button>
+      <button class="btn" id="region" type="button">Screenshot a region</button>
+    </div>
+    <p class="hint center" id="file-shortcuts"></p>
 
     <section id="last" hidden>
       <h2>Last capture</h2>
@@ -50,13 +55,26 @@
       <p class="status" id="last-status" role="status"></p>
     </section>
 
+    <section id="downloads">
+      <h2>Downloads</h2>
+      <label class="inline">Ask to save a download
+        <select id="download-mode">
+          <option value="docs">Only PDF, DOCX, MD</option>
+          <option value="all">Ask on every download</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <p class="hint" id="download-status"></p>
+      <button class="btn" id="allow-downloads" type="button" hidden>Allow download prompts</button>
+    </section>
+
     <section id="recent" hidden>
       <h2>Recent</h2>
       <ul id="history"></ul>
     </section>
   </main>
 
-  <footer class="hint">Sends only what you select, plus the page's address and title, and only when you ask. On Gmail: only the subject and sender, never the email.</footer>
+  <footer class="hint">Sends only what you save, and only when you ask: a selection with the page's address and title, a file, a page's text and screenshot, or a region you drag. On Gmail: only the subject and sender, never the email.</footer>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

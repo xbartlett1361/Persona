@@ -28,7 +28,7 @@ async function render() {
   $("error-text").textContent = s.lastError ? `Last capture failed. ${s.lastError}` : "";
 
   const history = Array.isArray(s.history) ? s.history : [];
-  const last = history.find((h) => h.ok && h.id);
+  const last = history.find((h) => h.ok && h.id && h.kind !== "file");
   $("last").hidden = !last;
   if (last) {
     $("last-text").textContent = preview(last.preview, 220);
@@ -42,7 +42,7 @@ async function render() {
     const li = document.createElement("li");
     const t = document.createElement("span");
     t.className = "t";
-    t.textContent = h.preview || "(nothing saved)";
+    t.textContent = (h.preview || "(nothing saved)");
     const m = document.createElement("span");
     m.className = "m";
     const st = document.createElement("span");
@@ -63,7 +63,7 @@ async function render() {
 async function updateLast(patch) {
   const s = await store.get(["address", "key", "history"]);
   const history = Array.isArray(s.history) ? s.history : [];
-  const i = history.findIndex((h) => h.ok && h.id);
+  const i = history.findIndex((h) => h.ok && h.id && h.kind !== "file");
   if (i < 0) return;
   const r = await sendCapture(s, { id: history[i].id, ...patch });
   setStatus($("last-status"), r.ok ? (patch.comment !== undefined ? "Note added in Persona." : "Updated in Persona.") : r.message, r.ok);
@@ -139,13 +139,64 @@ $("add-note").addEventListener("click", () => {
   return updateLast({ comment });
 });
 
-// The shortcut as Chrome actually assigned it (it can be taken by another extension).
+// The shortcuts as Chrome actually assigned them (one can be taken by another extension).
 chrome.commands.getAll((cmds) => {
-  const c = cmds.find((x) => x.name === "save-to-persona");
-  $("shortcut").textContent = c?.shortcut
-    ? `Or select text and press ${c.shortcut}, or right-click → Save to Persona.`
+  const key = (name) => cmds.find((x) => x.name === name)?.shortcut;
+  const c = key("save-to-persona");
+  $("shortcut").textContent = c
+    ? `Or select text and press ${c}, or right-click → Save to Persona.`
     : "Right-click → Save to Persona. (No keyboard shortcut set: open chrome://extensions/shortcuts to add one.)";
+  const p = key("save-page"), x = key("region-shot");
+  $("file-shortcuts").textContent = `Links: right-click → Save link to Persona.${p ? ` Page: ${p}.` : ""}${x ? ` Region: ${x}.` : ""}`;
+  if (!p || !x) {
+    // Chrome skips a suggested key it keeps for itself; one click to set your own.
+    const a = document.createElement("button");
+    a.type = "button";
+    a.className = "link";
+    a.id = "set-keys";
+    a.textContent = `Set keys for ${[!p && "page", !x && "region"].filter(Boolean).join(" and ")}`;
+    a.addEventListener("click", () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" }));
+    $("file-shortcuts").append(" ", a, " (Chrome didn't give them Alt+Shift+P / Alt+Shift+X here).");
+  }
 });
+
+// Save this page / Screenshot a region (the popup closes so the page is visible).
+for (const [id, type] of [["save-page", "save-page"], ["region", "region-shot"]]) {
+  $(id).addEventListener("click", async () => {
+    const pending = chrome.runtime.sendMessage({ type });
+    if (type === "region-shot") return setTimeout(() => window.close(), 50);
+    const r = await pending.catch((e) => ({ ok: false, message: e.message }));
+    if (r?.ok) window.close();
+    else {
+      $("error").hidden = false;
+      $("error-text").textContent = r?.message ?? "Not saved.";
+    }
+  });
+}
+
+// Download prompts need two optional permissions, asked for only when you turn them on.
+const DL = { permissions: ["downloads", "notifications"] };
+async function renderDownloads() {
+  const { downloadMode = "docs" } = await store.get("downloadMode");
+  const granted = await chrome.permissions.contains(DL);
+  $("download-mode").value = downloadMode;
+  $("allow-downloads").hidden = downloadMode === "off" || granted;
+  $("download-status").textContent = downloadMode === "off" ? "Off: Persona never asks."
+    : granted ? `On: when ${downloadMode === "all" ? "any download" : "a PDF, DOCX or MD download"} finishes, a notification asks “Save it to Persona?”`
+    : "Chrome needs your OK to see finished downloads and show the notification.";
+}
+async function allowDownloads() {
+  const ok = await chrome.permissions.request(DL).catch(() => false);
+  if (ok) await chrome.runtime.sendMessage({ type: "downloads-on" }).catch(() => {});
+  await renderDownloads();
+}
+$("download-mode").addEventListener("change", async () => {
+  await store.set({ downloadMode: $("download-mode").value });
+  if ($("download-mode").value !== "off" && !(await chrome.permissions.contains(DL))) return allowDownloads();
+  await renderDownloads();
+});
+$("allow-downloads").addEventListener("click", allowDownloads);
+void renderDownloads();
 
 chrome.storage.onChanged.addListener(() => void render());
 void render();

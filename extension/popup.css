@@ -37,3 +37,7 @@ li .m .ok { color: #0a7a52; font-weight: 700; }
 li .m .err { color: var(--red); font-weight: 700; }
 li .why { display: block; font-size: 12px; color: var(--red); }
 footer { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+.row2 .btn { padding: 7px 6px; }
+label.inline { font-weight: 600; display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: inherit; }

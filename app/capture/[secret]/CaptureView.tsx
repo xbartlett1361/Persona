@@ -68,7 +68,7 @@ export default function CaptureView({ secret, initialUser, version }: { secret: 
       </section>
 
       <section className="ws" id="chrome">
-        <h2>2. Chrome extension (LinkedIn, Gmail, any page)</h2>
+        <h2>2. Chrome extension (LinkedIn, Gmail, any page, files)</h2>
         <p className="hint">Select text → right-click → <b>Save to Persona</b>, or press <b>Alt+Shift+S</b> (<b>Option+Shift+S</b> on a Mac). About 3 minutes, once. It sends only what you select, plus the page&apos;s address and title, and only when you ask. On Gmail it sends only the open email&apos;s subject and sender, never the email itself.</p>
         <ol className="steps">
           <li><a className="btn primary" href={`/api/${encodeURIComponent(secret)}/extension`} download>Download the extension (v{version})</a> <span className="muted">Your Persona address is already inside. No key, no secret.</span></li>
@@ -81,15 +81,25 @@ export default function CaptureView({ secret, initialUser, version }: { secret: 
           <li>Try it on LinkedIn: select a line on a profile or post → right-click → <b>Save to Persona</b>. A notice in the corner says <b>Saved to Persona ✓</b>, the icon counts today&apos;s saves, and the note glows in the vault&apos;s <b>Team → Inbox</b> within a few seconds.</li>
           <li>Optional: click the Persona icon to add a note to the last capture, or mark it for <b>Me</b>, the <b>Team</b> or <b>An account</b>.</li>
         </ol>
+        <h3>Save files from Chrome</h3>
+        <p className="hint">Each opens a small <b>Save to Persona</b> window: a note (optional), where it goes (<b>Auto</b> unless you pick; your last choice is remembered), then <b>Save</b> or Enter.</p>
+        <ul className="steps">
+          <li><b>A link:</b> right-click it → <b>Save link to Persona</b>. PDFs, GitHub files (saved as the file itself) and Google Docs (as a PDF plus its text). The first Google Doc asks you to <b>Allow</b> reading docs.google.com, once.</li>
+          <li><b>This page:</b> right-click the page → <b>Save this page to Persona</b>, or <b>Alt+Shift+P</b>. A PDF, GitHub file or Google Doc is saved as the file; anything else (a Claude artifact, an article) as its text plus a screenshot of the whole page.</li>
+          <li><b>A region:</b> <b>Alt+Shift+X</b> (or the Persona icon → <b>Screenshot a region</b>) → drag a box. It waits in the Inbox for your AI to look at when you process it, and is deleted after 30 days unless you pin it. Screenshots can include private info; drag a box instead of capturing the whole screen.</li>
+          <li><b>Downloads:</b> Persona icon → <b>Downloads</b> → <b>Allow download prompts</b> (Chrome asks once). When a PDF, DOCX or MD download finishes, a notification asks <b>Save [name] to Persona?</b> with <b>Save</b> and <b>Add note</b>. Change it to every download, or Off, in the same place.</li>
+          <li>Files up to 4.2 MB go from Chrome; Persona fetches bigger public files itself (up to 25 MB). Anything else: drag it into the vault.</li>
+        </ul>
         <details>
           <summary>If something goes wrong</summary>
           <ul className="steps">
             <li><b>Every error is shown</b> in the corner of the page and in the extension (the icon turns red with a <b>!</b>). It says what to fix, e.g. <i>&quot;That capture key isn&apos;t valid (it may have been revoked)…&quot;</i>.</li>
-            <li><b>The shortcut does nothing:</b> another extension may use it. Open <code>chrome://extensions/shortcuts</code> and set one for Persona capture.</li>
+            <li><b>A shortcut does nothing:</b> another extension may use it, or Chrome kept it for itself. Open <code>chrome://extensions/shortcuts</code> and set one for Persona capture (the Persona icon has a <b>Set keys</b> link when Chrome skipped one).</li>
+            <li><b>A download says &quot;Drag it into the vault or the chat save box&quot;:</b> the page made that file inside the browser, so it can&apos;t be fetched again. Drag it from your Downloads folder into the vault.</li>
             <li><b>Gmail says &quot;open an email first&quot;:</b> open the email itself (not the inbox list), then save.</li>
             <li><b>Chrome&apos;s own pages and the Web Store</b> can&apos;t be read by any extension; copy the text into the vault instead.</li>
             <li><b>Update to a newer version:</b> download again, replace the folder&apos;s contents, then click ↻ on the extension in <code>chrome://extensions</code>.</li>
-            <li><b>What it&apos;s allowed to do:</b> add a right-click item, keep your address and key in Chrome, read the current tab only when you save, and talk to {origin || "your Persona address"} only.</li>
+            <li><b>What it&apos;s allowed to do:</b> add right-click items, keep your address and key in Chrome, read and capture the current tab only when you save, and talk to {origin || "your Persona address"}. Only if you allow them: see finished downloads and show notifications; fetch files from docs.google.com, raw.githubusercontent.com, or a site you&apos;re signed in to when you save a link from it.</li>
           </ul>
         </details>
       </section>

@@ -589,17 +589,20 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const visible = f && (f.destination.startsWith("account:") ? canSeeAccount(ws, user, f.destination.slice(8))
           : f.destination === "me" || f.status === "holding" ? f.owner === user : true);
         if (!f || !visible) throw new Error(`there's no file "${file_id}" you can read. get_context and list_notes list the ids`);
-        if (kindOf(f.filename, f.mime) === "image") {
+        const PART = 30_000;
+        // A page screenshot also has the page's text: the first part comes with the image.
+        if (kindOf(f.filename, f.mime) === "image" && !offset) {
           if (f.size > 3_500_000) return text(`${f.filename} is an image too big to send (${Math.round(f.size / 1_048_576)} MB). Ask the user to describe it.`);
           const { bytes } = await fileBytes(f.id);
+          const pageText = f.text_chars ? (await fileText(f.id)).text : "";
+          const more = pageText.length > PART ? `\n\n[… call read_file with offset ${PART} for more of the page's text]` : "";
           return { content: [
-            { type: "text" as const, text: `${f.filename} (image${f.note ? `; note: ${f.note}` : ""}${f.source_url ? `; from ${f.source_url}` : ""})` },
+            { type: "text" as const, text: `${f.filename} (image${f.note ? `; note: ${f.note}` : ""}${f.source_url ? `; from ${f.source_url}` : ""})${pageText ? `\n\nThe page's text:\n${pageText.slice(0, PART)}${more}` : ""}` },
             { type: "image" as const, data: Buffer.from(bytes).toString("base64"), mimeType: f.mime },
           ] };
         }
         const { text: twin } = await fileText(f.id);
         if (!twin) return text(`${f.filename} has no readable text${f.note ? ` (note: ${f.note})` : ""}.`);
-        const PART = 30_000;
         const from = Math.min(offset ?? 0, twin.length);
         const part = twin.slice(from, from + PART);
         const more = from + PART < twin.length ? `\n\n[… part ends at ${from + PART} of ${twin.length}: call read_file with offset ${from + PART} for more]` : "";

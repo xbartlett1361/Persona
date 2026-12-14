@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Save to Persona</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="save.css">
+</head>
+<body class="sheet">
+  <header>
+    <img src="icons/icon32.png" alt="" width="20" height="20">
+    <b>Save to Persona</b>
+  </header>
+
+  <section id="file">
+    <div class="file-row">
+      <img id="thumb" alt="" hidden>
+      <span class="ext" id="ext" aria-hidden="true"></span>
+      <div class="file-meta">
+        <b id="name">…</b>
+        <span class="muted" id="detail">Getting the file…</span>
+      </div>
+    </div>
+    <div class="banner" id="permission" hidden>
+      <span id="permission-text"></span>
+      <button class="btn" id="allow" type="button">Allow</button>
+    </div>
+  </section>
+
+  <form id="form" autocomplete="off">
+    <label>Note <span class="muted">(optional)</span>
+      <input id="note" type="text" maxlength="500" placeholder="Why it matters, or who it's for">
+    </label>
+    <div class="label">Where <span class="muted">(Auto lets Persona file it)</span></div>
+    <div class="places" id="places" role="radiogroup" aria-label="Where it goes"></div>
+    <div id="account-box" hidden>
+      <input id="account" type="text" list="accounts" placeholder="Account name, e.g. Acme Robotics" spellcheck="false">
+      <datalist id="accounts"></datalist>
+    </div>
+    <button class="btn primary wide" id="save" type="submit">Save</button>
+    <p class="hint center">Enter saves.</p>
+  </form>
+  <p class="status" id="status" role="status"></p>
+  <script type="module" src="save.js"></script>
+</body>
+</html>
