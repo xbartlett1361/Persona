@@ -6,6 +6,8 @@ import { listWorkspaces, createWorkspace, deleteWorkspace, setActive, renameWork
 import { activeId } from "@/lib/scope";
 import { KITS } from "@/lib/kits";
 import { logError } from "@/lib/repo";
+import { blobMode, OWNER_STORAGE_LINE } from "@/lib/blobstore";
+import { kv } from "@/lib/kv";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +18,11 @@ async function state(purged: string[] = []) {
   const active = await activeId();
   const list = await listWorkspaces();
   const workspaces = await Promise.all(list.map(async (w) => ({ ...w, active: w.id === active, stats: await workspaceStats(w.id) })));
-  return { workspaces, kits: KITS.map((k) => ({ id: k.id, name: k.name })), purged };
+  // Owner-only: file storage isn't connected, or it refused uploads lately (they went to the database instead).
+  const failing = blobMode() === "vercel" ? (await kv().lrange<{ at: string }>("persona:storage-errors", 1))[0] : undefined;
+  const storage = blobMode() !== "vercel" ? OWNER_STORAGE_LINE
+    : failing && Date.parse(failing.at) > Date.now() - 86_400_000 ? `File storage refused an upload ${failing.at.slice(0, 16).replace("T", " ")} UTC: Vercel → Storage → Blob → check the store` : undefined;
+  return { workspaces, kits: KITS.map((k) => ({ id: k.id, name: k.name })), purged, storage };
 }
 
 export async function GET(_req: Request, { params }: Ctx) {

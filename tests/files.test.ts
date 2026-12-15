@@ -231,9 +231,12 @@ test("a capture key can upload files but can't read files or the vault", async (
   const bad = await multipart(k.key, { destination: "Atlantis" }, { name: "a.md", type: "text/plain", bytes: strToU8("x") }, "?reply=text");
   assert.equal(bad.status, 400);
   assert.match(await bad.text(), /"Atlantis" isn't a place in Persona/);
-  const big = await multipart(k.key, {}, { name: "big.pdf", type: "application/pdf", bytes: new Uint8Array(800_000) });
-  assert.equal(big.status, 413);
-  assert.match((await big.json()).message, /need Vercel Blob/);
+  // Over 1 MB with no file storage: stored in the database in chunks, never refused on size.
+  const big = await multipart(k.key, {}, { name: "big.pdf", type: "application/pdf", bytes: new Uint8Array(1_300_000).fill(7) });
+  assert.equal(big.status, 201);
+  const bigId = (await big.json()).id;
+  const back = await rawGET(new Request(`http://localhost/x/${bigId}`), { params: Promise.resolve({ secret: SECRET, id: bigId }) });
+  assert.equal((await back.arrayBuffer()).byteLength, 1_300_000);
   const empty = await multipart(k.key, {}, { name: "a.md", type: "text/plain", bytes: new Uint8Array(0) });
   assert.equal(empty.status, 400);
 });

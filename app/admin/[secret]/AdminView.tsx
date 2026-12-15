@@ -7,7 +7,7 @@ type W = {
   id: string; name: string; kind: "mine" | "prospect"; kit?: string; owner: string; createdAt: string; deleteAt?: string;
   active: boolean; stats: { accounts: number; lessons: number; runs: number };
 };
-type State = { workspaces: W[]; kits: { id: string; name: string }[]; purged: string[] };
+type State = { workspaces: W[]; kits: { id: string; name: string }[]; purged: string[]; storage?: string };
 
 const date = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 
@@ -50,6 +50,7 @@ export default function AdminView({ secret }: { secret: string }) {
         <a className="btn" href={`/vault/${s}`}>Vault</a>
       </header>
       {msg && <div className="notice-ok" role="status">{msg}</div>}
+      {st.storage && <div className="warn" data-testid="owner-storage">{st.storage}</div>}
 
       <div className="ws-list">
         {st.workspaces.map((w) => (

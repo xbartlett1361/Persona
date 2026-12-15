@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Persona capture",
   "short_name": "Persona",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Save selections, links, pages, downloads and screenshots to Persona.",
   "minimum_chrome_version": "116",
   "permissions": [

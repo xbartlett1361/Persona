@@ -12,7 +12,7 @@
 import { findCaptureKey, bearer, keyPrint, INVALID_KEY, readUploadToken, EXPIRED_TOKEN } from "@/lib/capture";
 import { saveFile, sourceOf, moveFile, updateFile, message } from "@/lib/files";
 import { parseDestination, destinationLine } from "@/lib/files-shared";
-import { MAX_DIRECT_BYTES, MAX_FILE_BYTES, mb } from "@/lib/blobstore";
+import { MAX_DIRECT_BYTES, MAX_FILE_BYTES, mb, StorageError, STORAGE_RETRY } from "@/lib/blobstore";
 import { loadWorkspace, logError } from "@/lib/repo";
 import { pinned, inWorkspace } from "@/lib/scope";
 import { urlFetcher } from "@/lib/fetch-url";
@@ -141,7 +141,12 @@ export async function POST(req: Request) {
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      const big = /limit is|need Vercel Blob/.test(msg);
+      // Storage trouble is the owner's to fix (shown in /admin); the user sees one plain line.
+      if (e instanceof StorageError) {
+        await logError("file storage", msg);
+        return reply(req, 503, { ok: false, message: STORAGE_RETRY, retry: true });
+      }
+      const big = /limit is/.test(msg);
       const bad = big || /empty|multipart|JSON|no name|isn't a place/.test(msg);
       if (!bad) await logError("capture file", msg);
       return reply(req, big ? 413 : bad ? 400 : 500, { ok: false, message: `Not saved: ${msg}` });

@@ -184,6 +184,9 @@ async function stash(payload) {
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// The image-shrinking rule every save path shares (see lib/shrink-shared.ts).
+const SHRINK_EDGE = 2000;
+const SHRINK_OVER = 600_000;
 const blobToDataUrl = async (blob) => {
   const buf = new Uint8Array(await blob.arrayBuffer());
   let bin = "";
@@ -315,18 +318,21 @@ export async function regionShot(tab) {
   }
   if (!box) return { ok: false, message: "Cancelled." };
   const full = await captureTab(tab.windowId, { format: "png" });
-  let dataUrl = full;
-  if (box !== "full") {
-    const bmp = await bitmapOf(full);
-    const k = box.dpr || 1;
-    const sx = Math.max(0, Math.round(box.x * k)), sy = Math.max(0, Math.round(box.y * k));
-    const sw = Math.min(bmp.width - sx, Math.round(box.w * k)), sh = Math.min(bmp.height - sy, Math.round(box.h * k));
-    const c = new OffscreenCanvas(sw, sh);
-    c.getContext("2d").drawImage(bmp, sx, sy, sw, sh, 0, 0, sw, sh);
-    let blob = await c.convertToBlob({ type: "image/png" });
-    if (blob.size > MAX_UPLOAD - 200_000) blob = await c.convertToBlob({ type: "image/jpeg", quality: 0.8 });
-    dataUrl = await blobToDataUrl(blob);
-  }
+  const bmp = await bitmapOf(full);
+  const k = box === "full" ? 1 : box.dpr || 1;
+  const sx = box === "full" ? 0 : Math.max(0, Math.round(box.x * k)), sy = box === "full" ? 0 : Math.max(0, Math.round(box.y * k));
+  const sw = box === "full" ? bmp.width : Math.min(bmp.width - sx, Math.round(box.w * k)), sh = box === "full" ? bmp.height : Math.min(bmp.height - sy, Math.round(box.h * k));
+  // Shrink before upload, like every other path: small crops stay PNG; anything
+  // over 600 KB becomes a JPEG (0.8) with its long edge at most 2000 px.
+  const fit = Math.min(1, SHRINK_EDGE / Math.max(sw, sh));
+  const c = new OffscreenCanvas(Math.max(1, Math.round(sw * fit)), Math.max(1, Math.round(sh * fit)));
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  let blob = fit === 1 ? await c.convertToBlob({ type: "image/png" }) : null;
+  if (!blob || blob.size > SHRINK_OVER) blob = await c.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+  const dataUrl = await blobToDataUrl(blob);
   const jpeg = dataUrl.startsWith("data:image/jpeg");
   const name = screenshotName(tab.title);
   await openSheet({ p: await stash({ filename: jpeg ? name.replace(/\.png$/, ".jpg") : name, mime: jpeg ? "image/jpeg" : "image/png", dataUrl, title: tab.title, source_url: tab.url, src: "extension-screenshot", what: "screenshot" }), src: "extension-screenshot" }, tab);

@@ -209,7 +209,7 @@ export default function VaultView({ secret }: { secret: string }) {
         </div>
       </header>
 
-      {storage !== "redis" && <div className="warn" title="Add Upstash Redis in Vercel → Storage, then redeploy.">No database · memory only</div>}
+      {storage !== "redis" && <div className="warn">No database · memory only</div>}
       {help === "open" && <HowItWorks ws={ws} viewer={viewer} close={() => setHelp("closed")} />}
       <Last30 ws={ws} isFlash={isFlash} openKey={setOpen} />
 

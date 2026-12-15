@@ -1,12 +1,12 @@
 // The vault's file uploads (drag and drop anywhere, or the save sheet).
 //   multipart/form-data: file, owner, note?, destination?  (up to 4.4 MB: one request to a Vercel function)
-//   Bigger files (up to 25 MB) go from the browser straight to Vercel Blob:
+//   Bigger files (up to 25 MB) go from the browser straight to Vercel Blob (private):
 //     1. the browser's upload() asks this route for a one-time token (JSON {type: "blob.generate-client-token"})
 //     2. then posts JSON {finish: {url, filename, mime, size, owner, note?, destination?}} so Persona reads and files it.
 import { isValidSecret, WRONG_SECRET, normalizeUser } from "@/lib/util";
 import { saveFile } from "@/lib/files";
 import { parseDestination } from "@/lib/files-shared";
-import { blobFolder, blobMode, getBlob, isOwnBlobUrl, MAX_FILE_BYTES, delBlobs } from "@/lib/blobstore";
+import { blobFolder, blobMode, getBlob, isOwnBlobUrl, MAX_FILE_BYTES, delBlobs, StorageError, STORAGE_RETRY } from "@/lib/blobstore";
 import { loadWorkspace, logError } from "@/lib/repo";
 import { pinned, currentId } from "@/lib/scope";
 import type { Choice } from "@/lib/files-shared";
@@ -44,7 +44,7 @@ async function postImpl(req: Request, { params }: Ctx) {
     const body = await req.json();
     // Step 1 of a big upload: Vercel Blob's browser upload asks for a token.
     if (body?.type === "blob.generate-client-token" || body?.type === "blob.upload-completed") {
-      if (blobMode() !== "vercel") throw new Error("big files need Vercel Blob. In Vercel: Storage → Create → Blob → connect it to this project, then redeploy.");
+      if (blobMode() !== "vercel") throw new StorageError("big files need file storage");
       const { handleUpload } = await import("@vercel/blob/client");
       const out = await handleUpload({
         body, request: req,
@@ -76,8 +76,12 @@ async function postImpl(req: Request, { params }: Ctx) {
     throw new Error("send a file (multipart/form-data)");
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (!/isn't a place|no file|limit is|need Vercel Blob|empty/.test(msg)) await logError("vault upload", msg);
-    return Response.json({ ok: false, error: `Not saved: ${msg}` }, { status: /limit is|need Vercel Blob/.test(msg) ? 413 : 400 });
+    if (e instanceof StorageError) {
+      await logError("file storage", msg);
+      return Response.json({ ok: false, error: STORAGE_RETRY, retry: true }, { status: 503 });
+    }
+    if (!/isn't a place|no file|limit is|empty/.test(msg)) await logError("vault upload", msg);
+    return Response.json({ ok: false, error: `Not saved: ${msg}` }, { status: /limit is/.test(msg) ? 413 : 400 });
   }
 }
 

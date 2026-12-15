@@ -4,6 +4,7 @@
 import type { Destination, FileRecord, FileSource, Workspace } from "./types";
 import { loadWorkspace, putFile, deleteFileRecord, putFileText, getFileText, logError, dropThumb } from "./repo";
 import { putBlob, getBlob, delBlobs, MAX_FILE_BYTES, TOO_BIG } from "./blobstore";
+import { shrinkImage } from "./shrink";
 import { textTwin, kindOf, mimeOf, EXCERPT } from "./twin";
 import { classifyFile, placeLabel, AUTO_THRESHOLD, type Choice, type Verdict, TEAM_INBOX } from "./files-shared";
 import { currentId, inWorkspace } from "./scope";
@@ -81,9 +82,12 @@ export function message(ws: Pick<Workspace, "accounts">, f: FileRecord, newVersi
 }
 
 export async function saveFile(input: SaveInput): Promise<SaveResult> {
+  if (!input.bytes.byteLength) throw new Error("the file is empty");
+  if (input.bytes.byteLength > MAX_FILE_BYTES) throw new Error(TOO_BIG(input.bytes.byteLength));
+  // Big images are shrunk before they're stored (unless the browser already stored them).
+  const small = input.stored ? undefined : await shrinkImage(input.bytes, mimeOf(cleanName(input.filename), input.mime), cleanName(input.filename));
+  if (small?.shrunk) input = { ...input, bytes: small.bytes, mime: small.mime, filename: small.filename };
   const size = input.bytes.byteLength;
-  if (!size) throw new Error("the file is empty");
-  if (size > MAX_FILE_BYTES) throw new Error(TOO_BIG(size));
   const filename = cleanName(input.filename);
   const mime = mimeOf(filename, input.mime);
   const source_url = cleanUrl(input.source_url);

@@ -12,6 +12,10 @@ import type { Send } from "./cards";
 import { ago } from "./cards";
 import { Drawer } from "./ui";
 import { displayName as who } from "@/lib/names-shared";
+import { shrinkForUpload } from "@/lib/shrink-browser";
+
+// Storage isn't set up (or is failing): the user sees this, never the cause.
+export const STORAGE_RETRY = "Couldn't save. Persona will retry.";
 
 export type FilesEnv = {
   ws: Workspace; secret: string; workspaceId: string; blob: "vercel" | "database"; anthropicKey: boolean;
@@ -34,7 +38,8 @@ const rawUrl = (secret: string, id: string, q = "") => `/api/${secret}/files/${e
 
 // ---------- upload ----------
 
-export async function uploadFile(env: Pick<FilesEnv, "secret" | "workspaceId" | "blob">, f: File, o: { owner: string; note?: string; destination?: Choice }): Promise<{ message: string; file: FileRecord }> {
+export async function uploadFile(env: Pick<FilesEnv, "secret" | "workspaceId" | "blob">, original: File, o: { owner: string; note?: string; destination?: Choice }): Promise<{ message: string; file: FileRecord }> {
+  const f = await shrinkForUpload(original); // big images: JPEG, long edge 2000 px
   if (f.size > MAX_FILE_BYTES) throw new Error(`${f.name} is ${mb(f.size)}. The limit is ${mb(MAX_FILE_BYTES)}.`);
   const dest = o.destination && o.destination !== "auto" ? o.destination : "";
   let r: Response;
@@ -46,8 +51,8 @@ export async function uploadFile(env: Pick<FilesEnv, "secret" | "workspaceId" | 
     if (dest) form.append("destination", dest);
     r = await fetch(`/api/${env.secret}/files`, { method: "POST", body: form });
   } else {
-    if (env.blob !== "vercel") throw new Error(`${f.name} is ${mb(f.size)}. Files over ${mb(MAX_DIRECT_BYTES)} need Vercel Blob: in Vercel, Storage → Create → Blob → connect it to this project, then redeploy.`);
-    // Straight from the browser to Vercel Blob (a function can't take more than 4.5 MB), then Persona files it.
+    if (env.blob !== "vercel") throw new RetryLater(STORAGE_RETRY);
+    // Straight from the browser to file storage (a function can't take more than 4.5 MB), then Persona files it.
     const { upload } = await import("@vercel/blob/client");
     const safe = f.name.replace(/[^\w.\-]+/g, "_").slice(-80) || "file";
     const b = await upload(`persona/${env.workspaceId}/uploads/${Date.now().toString(36)}/${safe}`, f, {
@@ -59,9 +64,13 @@ export async function uploadFile(env: Pick<FilesEnv, "secret" | "workspaceId" | 
     });
   }
   const data = await r.json().catch(() => ({ error: `Persona answered ${r.status}` }));
+  if (data.retry) throw new RetryLater(STORAGE_RETRY);
   if (!r.ok || !data.ok) throw new Error(data.error ?? `Not saved (${r.status})`);
   return data;
 }
+
+// A save that storage refused: the sheet keeps the file and tries again.
+export class RetryLater extends Error {}
 
 // ---------- drop anywhere ----------
 
@@ -143,7 +152,7 @@ export function SaveSheet({ env, files, preset, close }: { env: FilesEnv; files:
   const [note, setNote] = useState("");
   const [dest, setDest] = useState<Choice>("auto");
   const [busy, setBusy] = useState(false);
-  const [lines, setLines] = useState<{ name: string; text: string; ok: boolean; id?: string }[]>([]);
+  const [lines, setLines] = useState<{ name: string; text: string; ok: boolean; id?: string; retry?: boolean }[]>([]);
   const noteRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const last = preset ?? (localStorage.getItem(REMEMBER("vault-upload")) as Choice | null);
@@ -152,17 +161,18 @@ export function SaveSheet({ env, files, preset, close }: { env: FilesEnv; files:
     noteRef.current?.focus();
   }, [ws.accounts, preset]);
 
-  const save = async () => {
+  const save = async (only?: string[]) => {
     if (busy) return;
     setBusy(true);
     try { localStorage.setItem(REMEMBER("vault-upload"), dest); } catch { /* private mode */ }
-    const out: typeof lines = [];
-    for (const f of files) {
+    const out: typeof lines = only ? lines.filter((l) => !only.includes(l.name)) : [];
+    for (const f of files.filter((x) => !only || only.includes(x.name))) {
       try {
         const r = await uploadFile(env, f, { owner: viewer, note: note.trim() || undefined, destination: dest });
         out.push({ name: f.name, text: r.message, ok: true, id: r.file.id });
       } catch (e) {
-        out.push({ name: f.name, text: (e as Error).message, ok: false });
+        const retry = e instanceof RetryLater || (e as Error).message === STORAGE_RETRY;
+        out.push({ name: f.name, text: retry ? STORAGE_RETRY : (e as Error).message, ok: false, retry });
       }
       setLines([...out]);
     }
@@ -170,10 +180,17 @@ export function SaveSheet({ env, files, preset, close }: { env: FilesEnv; files:
     await env.send({ action: "refresh" }).catch(() => null);
     if (out.every((l) => l.ok)) close();
   };
+  // Saves storage refused wait here and try again every 30 seconds while the sheet is open.
+  const waiting = lines.filter((l) => l.retry).map((l) => l.name);
+  useEffect(() => {
+    if (!waiting.length || busy) return;
+    const t = setTimeout(() => save(waiting), 30_000);
+    return () => clearTimeout(t);
+  }, [waiting.join("|"), busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="sheet-wrap" onMouseDown={(e) => e.target === e.currentTarget && !busy && close()}>
-      <form className="sheet" role="dialog" aria-label="Save to Persona" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <form className="sheet" role="dialog" aria-label="Save to Persona" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div className="sheet-head">
           <h2>Save to Persona</h2>
           <button type="button" className="btn small" onClick={close} disabled={busy}>Cancel</button>
