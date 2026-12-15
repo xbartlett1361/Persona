@@ -6,7 +6,10 @@
 import { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } from "@modelcontextprotocol/ext-apps";
 
 import type { RuleSpec } from "../lib/types";
-type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: RuleSpec }; // spec: the hidden rule spec, passed back to save_lesson
+type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: RuleSpec; fold?: string }; // spec: the hidden rule spec, passed back to save_lesson; fold: the one-line System diff when it can update the run's System
+// v7: a System suggestion and its 5-row preview.
+export type SystemPreview = { job: string; research: string[]; decisions: string[]; structure: string[]; needs: string[] };
+export type SystemSuggestion = { task_type: string; label: string; line: string; preview: SystemPreview };
 type Idea = { title: string; what_it_saves: string; setup_questions: string[]; body?: string };
 export type FileProposal = { file_id: string; filename: string; destination: string; label: string; summary?: string; why?: string };
 export type ReviewData = {
@@ -29,7 +32,20 @@ export type ReviewData = {
   fix?: string; // what Fix asks the AI to do
   files?: FileProposal[]; // holding-space files the AI proposes to file (Process my notes)
   places?: { id: string; label: string }[]; // where a file can go
+  system?: { id: string; name: string; version: number }; // the System this run used: lessons can update it
+  suggestions?: SystemSuggestion[]; // "Make this a system?" (every candidate, one card)
+  process_nudge?: string; // for the AI: send the process trace (not shown)
+  note?: string; // shown when there's nothing else to review
 };
+// dry_run_system / migrate_playbook: the preview, the dry run and one Save.
+export type SystemCardData = {
+  kind: "system"; vault?: string;
+  drafts: { draft_id: string; name: string; version: number; scope: string; preview: SystemPreview; dry: { account: string; lines: string[]; needs: string[]; counts: string } }[];
+  migration?: { sections: number; rules: number; lost: number };
+  saved?: boolean;
+};
+// system_interview: one question at a time, at most 5.
+export type InterviewData = { kind: "interview"; name: string; questions: { q: string; why?: string }[] };
 export type ProfilePart = { key: string; label: string; summary?: string; heading?: string; lines: string[]; corrections: string[] };
 export type ProfileConflict = { id: string; topic: string; a: string; b: string; chosen?: "a" | "b" };
 export type ProfileData = {
@@ -54,7 +70,7 @@ export type RulesData = {
   changed: { rule: string; before: string; after: string }[];
   rejected: { rule: string; why: string }[]; // for the AI; not shown
 };
-type Data = ReviewData | ProfileData | SaveData | RulesData;
+type Data = ReviewData | ProfileData | SaveData | RulesData | SystemCardData | InterviewData;
 
 const READ_ONLY = "Saving isn't available in this app. Open the vault to save.";
 const root = document.getElementById("root")!;
@@ -130,12 +146,29 @@ function skipped(row: HTMLElement, actions: HTMLElement, status: HTMLElement, wh
 function lessonRow(d: ReviewData, l: Lesson, n: number): HTMLElement {
   const status = h("div", { class: "status" });
   const forAccount = l.suggested_scope === "account" && d.account ? d.account.name : undefined;
+  const sys = l.fold && d.system ? d.system : undefined;
   const actions = h("div", { class: "actions" },
-    btn("Me", () => save("me"), l.suggested_scope === "me" ? "suggested" : ""),
-    btn(forAccount ?? "Team", () => save("team"), l.suggested_scope !== "me" ? "suggested" : ""),
+    ...(sys ? [btn("Update", () => void fold(), "suggested")] : []),
+    btn("Me", () => save("me"), l.suggested_scope === "me" && !sys ? "suggested" : ""),
+    ...(sys ? [] : [btn(forAccount ?? "Team", () => save("team"), l.suggested_scope !== "me" ? "suggested" : "")]),
     btn("Skip", () => skipped(row, actions, status, `skipped lesson ${n}: "${l.text}"`), "ghost"),
   );
-  const row = h("div", { class: "row", "data-lesson": String(n), title: l.why ?? "" },
+  // A correction on a run that used a System proposes a System update: one-line diff, version bump.
+  async function fold() {
+    lock(actions, true);
+    status.textContent = "…";
+    try {
+      await call("update_system", { system_id: sys!.id, rule: l.text, run_id: d.run_id, ...(l.spec ? { spec: l.spec } : {}) });
+      actions.remove();
+      status.replaceChildren(h("span", { class: "ok" }, `✓ ${sys!.name} v${sys!.version + 1}`));
+      row.classList.add("done"); flash(row);
+      tell(`updated the System ${sys!.name} to v${sys!.version + 1}: ${l.fold}`);
+    } catch (e) {
+      lock(actions, false);
+      status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
+    }
+  }
+  const row = h("div", { class: "row", "data-lesson": String(n), title: sys ? `${l.fold}` : l.why ?? "" },
     h("div", { class: "main" }, h("div", { class: "text" }, l.text)), actions, status);
   async function save(scope: "me" | "team") {
     lock(actions, true);
@@ -272,9 +305,151 @@ function whyFold(d: ReviewData): HTMLElement | null {
   );
 }
 
+// ---------- Systems (v7) ----------
+// The 5-row preview: Job · Research · Decisions · Structure · Needs from you, each opening on tap.
+function previewRows(p: SystemPreview): HTMLElement {
+  const row = (label: string, items: string[]) => h("details", { class: "part fold", "data-prev": label },
+    h("summary", {}, h("span", { class: "part-label" }, label), h("span", { class: "part-line" }, items.length ? (label === "Job" ? items[0] : String(items.length)) : "–")),
+    h("ul", {}, ...items.map((x) => h("li", {}, x))));
+  return h("div", { class: "preview" },
+    row("Job", [p.job]), row("Research", p.research), row("Decisions", p.decisions), row("Structure", p.structure), row("Needs from you", p.needs));
+}
+
+function suggestionRow(d: ReviewData, s: SystemSuggestion, n: number): HTMLElement {
+  const status = h("div", { class: "status" });
+  const prev = previewRows(s.preview);
+  prev.hidden = true;
+  const previewBtn = btn("Preview", () => { prev.hidden = !prev.hidden; previewBtn.textContent = prev.hidden ? "Preview" : "Hide"; });
+  const actions = h("div", { class: "actions" },
+    previewBtn,
+    btn("Build", () => void build(), "primary"),
+    btn("Skip", () => void skip(), "ghost"),
+  );
+  const row = h("div", { class: "row suggest", "data-suggest": s.task_type },
+    h("div", { class: "main" }, h("div", { class: "text" }, s.line)), actions, prev, status);
+  const ask = `Make my ${s.label.toLowerCase()} work a Persona System (task type ${s.task_type}). Follow persona-build-system: call system_inputs first.`;
+  async function build() {
+    lock(actions, true);
+    try {
+      const r = await app.sendMessage({ role: "user", content: [{ type: "text", text: ask }] });
+      if (r?.isError) throw new Error("refused");
+      actions.remove(); prev.remove();
+      status.replaceChildren(h("span", { class: "ok" }, "✓ Building"));
+      tell(`asked to build a System for ${s.label}`);
+    } catch {
+      await navigator.clipboard?.writeText(ask).catch(() => {});
+      lock(actions, false);
+      status.replaceChildren(h("span", { class: "err" }, "Copied. Paste in chat."));
+    }
+  }
+  async function skip() {
+    lock(actions, true);
+    try {
+      await call("skip_system", { task_type: s.task_type });
+      skipped(row, actions, status, `skipped the System suggestion for ${s.label}`);
+      prev.remove();
+    } catch (e) {
+      lock(actions, false);
+      status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
+    }
+  }
+  return row;
+}
+
+// dry_run_system: the preview and the dry run, one Save. migrate_playbook: one line, the Systems under All, one Approve.
+function systemCard(d: SystemCardData) {
+  const status = h("div", { class: "status" });
+  const ids = d.drafts.map((x) => x.draft_id);
+  const label = d.migration ? "Approve" : "Save";
+  const save = btn(label, async () => {
+    save.disabled = true; status.textContent = "…";
+    try {
+      if (d.migration) await call("approve_systems", { draft_ids: ids });
+      else await call("save_system", { draft_id: ids[0] });
+      save.remove();
+      status.replaceChildren(h("span", { class: "ok" }, d.migration ? `✓ ${ids.length} Systems` : `✓ ${d.drafts[0].name} v${d.drafts[0].version}`));
+      flash(root);
+      tell(d.migration ? `approved ${ids.length} Systems from the playbook` : `saved the System ${d.drafts[0].name}`);
+    } catch (e) {
+      save.disabled = false;
+      status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
+    }
+  }, "primary wide");
+  save.setAttribute("data-save", "");
+  if (d.saved) save.hidden = true;
+  const dryFold = (x: SystemCardData["drafts"][number]) => h("details", { class: "fold", "data-dry": "" },
+    h("summary", {}, `Dry run · ${x.dry.counts}`),
+    h("p", { class: "why" }, x.dry.account),
+    h("ul", { class: "rules" }, ...x.dry.lines.map((l) => h("li", {}, l))),
+    x.dry.needs.length ? h("div", { class: "sub" }, h("h4", {}, "What I need from you"), h("ul", {}, ...x.dry.needs.map((l) => h("li", {}, l)))) : null);
+  if (d.migration) {
+    const m = d.migration;
+    root.replaceChildren(
+      h("h2", {}, "Make Systems"),
+      h("p", { class: "receipt", "data-migration": "" }, `${m.sections} sections → ${d.drafts.length} Systems · ${m.lost} rules lost`),
+      h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${d.drafts.length}`),
+        ...d.drafts.map((x) => h("div", { class: "sys-draft" }, h("h4", {}, `${x.name} v${x.version}`), previewRows(x.preview), dryFold(x)))),
+      save, status,
+      h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
+    );
+    return;
+  }
+  const x = d.drafts[0];
+  const prev = previewRows(x.preview);
+  const fold = h("details", { class: "fold", "data-preview": "" }, h("summary", {}, "Preview"), prev);
+  root.replaceChildren(
+    h("h2", {}, `${x.name} v${x.version}`),
+    fold, dryFold(x),
+    save, status,
+    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "muted" }, ` · ${x.scope}`), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
+  );
+}
+
+// The builder's interview: one question at a time, a text answer or Skip, at most 5. The answers go to the chat.
+function interviewCard(d: InterviewData) {
+  const qs = d.questions.slice(0, 5);
+  const answers: { q: string; a: string }[] = [];
+  let i = 0;
+  const count = h("p", { class: "muted", "data-count": "" });
+  const q = h("p", { class: "question", "data-question": "" });
+  const input = h("textarea", { rows: "3", "aria-label": "Answer", placeholder: "Answer" }) as HTMLTextAreaElement;
+  const status = h("div", { class: "status" });
+  const next = btn("Next", () => void step(input.value.trim()), "primary");
+  const skip = btn("Skip", () => void step(""), "ghost");
+  const actions = h("div", { class: "actions" }, next, skip);
+  // Focus only after a tap: a card can't take focus on its own (the chat app blocks it).
+  function show(focus = false) {
+    count.textContent = `${i + 1} of ${qs.length}`;
+    q.textContent = qs[i].q;
+    q.title = qs[i].why ?? "";
+    input.value = "";
+    next.textContent = i === qs.length - 1 ? "Done" : "Next";
+    if (focus) input.focus();
+  }
+  async function step(a: string) {
+    answers.push({ q: qs[i].q, a });
+    tell(`interview ${i + 1}: ${a ? `"${a}"` : "skipped"}`);
+    if (++i < qs.length) return show(true);
+    actions.remove(); input.remove(); q.remove(); count.remove();
+    const text = [`Interview answers for the ${d.name} System:`, ...answers.map((x, n) => `${n + 1}. ${x.q}\n   ${x.a || "(skipped: keep the why marked (guess))"}`), "Now compile the System and call dry_run_system."].join("\n");
+    try {
+      const r = await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
+      if (r?.isError) throw new Error("refused");
+      status.replaceChildren(h("span", { class: "ok" }, `✓ ${answers.filter((x) => x.a).length} answers sent`));
+    } catch {
+      await navigator.clipboard?.writeText(text).catch(() => {});
+      status.replaceChildren(h("span", { class: "err" }, "Copied. Paste in chat."));
+    }
+  }
+  input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter" && !(e as KeyboardEvent).shiftKey) { e.preventDefault(); void step(input.value.trim()); } });
+  root.replaceChildren(h("h2", {}, d.name), count, q, input, actions, status);
+  if (qs.length) show(); else root.replaceChildren(h("p", { class: "empty" }, "No questions."));
+}
+
 function review(d: ReviewData) {
   const misses = missesBox(d);
   const rows: HTMLElement[] = [
+    ...(d.suggestions ?? []).map((x, i) => suggestionRow(d, x, i + 1)),
     ...(d.files ?? []).map((f, i) => fileRow(d, f, i + 1)),
     ...d.lessons.map((l, i) => lessonRow(d, l, i + 1)),
     ...(d.lessons_only ? [] : d.automations.map((a, i) => ideaRow(d, a, i + 1))),
@@ -287,7 +462,7 @@ function review(d: ReviewData) {
     ...rows.slice(0, room),
     ...(more.length ? [h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${rows.length}`), ...more)] : []),
     ...([whyFold(d)].filter(Boolean) as HTMLElement[]),
-    ...(!rows.length && !misses ? [h("p", { class: "empty" }, "Nothing to review.")] : []),
+    ...(!rows.length && !misses ? [h("p", { class: "empty" }, d.note ?? "Nothing to review.")] : []),
     h("footer", {}, h("b", {}, "Persona"), d.account ? h("span", { class: "muted" }, ` · ${d.account.name}`) : null, h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
   );
 }
@@ -515,6 +690,8 @@ function render(data: unknown) {
   else if (d.kind === "profile") profile(d);
   else if (d.kind === "save") saveBox(d);
   else if (d.kind === "rules") rulesCard(d);
+  else if (d.kind === "system") systemCard(d);
+  else if (d.kind === "interview") interviewCard(d);
 }
 
 app.ontoolresult = (r) => {

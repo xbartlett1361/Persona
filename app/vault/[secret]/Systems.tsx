@@ -1,0 +1,66 @@
+"use client";
+// v7 Systems in the vault: rows show name, version and uses; the drawer shows the 5 rows
+// (Job · Research · Decisions · Structure · Needs from you), Run, and ⋯ → Test, Export, Delete.
+import type { Workspace, Item } from "@/lib/types";
+import { previewOf, typeLabel } from "@/lib/systems";
+import { Drawer, type TileData } from "./ui";
+import type { Send } from "./cards";
+import { displayName as who } from "@/lib/names-shared";
+
+export const usesOf = (ws: Workspace, i: Item) => ws.runs.filter((r) => r.system?.id === i.id).length;
+
+export function systemTile(ws: Workspace, i: Item): TileData {
+  const uses = usesOf(ws, i);
+  return {
+    key: `item:${i.id}`, title: i.system?.name ?? i.title,
+    badges: [{ text: `v${i.system?.version ?? 1}`, tone: "type" }, ...(uses ? [{ text: `${uses} use${uses === 1 ? "" : "s"}`, tone: "client" as const }] : [])],
+  };
+}
+
+async function copyText(text: string, toast: (t: string) => void, done: string) {
+  try { await navigator.clipboard.writeText(text); toast(done); }
+  catch { prompt("Copy this:", text); }
+}
+
+export function SystemDrawer({ ws, i, api, send, toast, close, flash }: { ws: Workspace; i: Item; api: string; send: Send; toast: (t: string) => void; close: () => void; flash: boolean }) {
+  const s = i.system!;
+  const p = previewOf(s);
+  const uses = usesOf(ws, i);
+  const test = s.tests?.at(-1);
+  const scope = i.scope === "team" ? "Team" : i.scope === "me" ? `Only ${who(ws, i.owner)}` : ws.accounts.find((a) => `account:${a.slug}` === i.scope)?.name ?? "Account";
+  const rows: [string, string[]][] = [["Job", [p.job]], ["Research", p.research], ["Decisions", p.decisions], ["Structure", p.structure], ["Needs from you", p.needs]];
+  const run = `Run my ${s.name} System for [account]`;
+  const backtest = `Backtest my ${s.name} System with Persona: call test_system with system_id "${i.id}", write the deliverable from the System alone, then call grade_system_test.`;
+  const closeMenu = (e: React.MouseEvent<HTMLElement>) => { if ((e.target as HTMLElement).closest("button, a")) e.currentTarget.closest("details")?.removeAttribute("open"); };
+  return (
+    <Drawer title={s.name} onClose={close}>
+      <details className="menu drawer-more">
+        <summary className="btn icon" aria-label="More" title="More">⋯</summary>
+        <div className="menu-body" onClick={closeMenu}>
+          <button className="btn" data-testid="sys-test" onClick={() => copyText(backtest, toast, "Test prompt copied ✓")}>Test</button>
+          <a className="btn" data-testid="sys-export" href={`${api}?format=skill&id=${encodeURIComponent(i.id)}`}>Export</a>
+          <button className="btn danger" onClick={() => confirm(`Delete the System "${s.name}"? Its runs stay.`) && send({ action: "item.delete", id: i.id }).then(close)}>Delete</button>
+        </div>
+      </details>
+      <article className={`card system-card ${flash ? "flash" : ""}`} data-testid="system-drawer">
+        <p className="sys-line"><b>v{s.version}</b> · {uses} use{uses === 1 ? "" : "s"} · {scope}{test ? ` · ${test.passed}/${test.total} checks` : ""}</p>
+        <div className="sys-rows">
+          {rows.map(([label, items]) => (
+            <details key={label} className="sys-row" data-row={label}>
+              <summary><span className="sys-label">{label}</span><span className="sys-sum">{label === "Job" ? items[0] : items.length}</span></summary>
+              <ul>{items.map((x, n) => <li key={n}>{x}</li>)}</ul>
+            </details>
+          ))}
+        </div>
+        <button className="btn primary wide" data-testid="sys-run" onClick={() => copyText(run, toast, "Copied ✓")}>Run</button>
+        {s.changelog.length > 1 && (
+          <details className="sys-row sys-history">
+            <summary><span className="sys-label">History</span><span className="sys-sum">{s.changelog.length}</span></summary>
+            <ul>{[...s.changelog].reverse().map((c) => <li key={c.version}>v{c.version} · {c.diff}</li>)}</ul>
+          </details>
+        )}
+        <div className="meta">for {s.trigger.task_types.map((t) => typeLabel(t).toLowerCase()).join(", ")}</div>
+      </article>
+    </Drawer>
+  );
+}

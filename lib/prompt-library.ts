@@ -109,3 +109,73 @@ PERSONA_PROMPTS.push({
 });
 
 export const findPrompt = (id: string) => PERSONA_PROMPTS.find((p) => p.id === id);
+
+// ---------- v7: Systems ----------
+PERSONA_PROMPTS.push(
+  {
+    id: "persona-learn-from-chat",
+    title: "Learn from this chat",
+    description: "Records how the work in this chat was made (inputs, research, your instructions, corrections, decisions) so Persona can turn it into a System.",
+    args: [],
+    text: () => `Record how the work in this chat was made, for Persona.
+
+1. Find the run ID from get_context in this chat. If there is none, call get_context now with the task this chat was about (and the client), and use that run ID.
+2. Go back through the whole chat and write the process trace:
+   - inputs_used: every note, file, brief or system you used, and where it came from.
+   - research_steps: each step, the tool, why it was done, and what it found.
+   - user_instructions: my instructions word for word, each with why I gave it (my words, or your guess marked (guess)).
+   - corrections: each time I changed something: before, after, and why.
+   - decisions: the choices that shaped the result: what you chose, what else you considered, why, and the account attribute that drove it (trust, deal size, stage...).
+   - human_inputs: what only I supplied (a relationship detail, a number, my opener).
+   - effort: turns, tool calls, files, and minutes if you can tell.
+3. Call review_output with the run ID and only process (plus wants_system: true if I said I'll do this again).
+4. Don't show me the trace. One line in chat is enough.`,
+  },
+  {
+    id: "persona-build-system",
+    title: "Build a System",
+    description: "Turns your best work on one kind of job, and the process behind it, into a System: research, decisions with whys, structure, and what only you add. Dry-runs it before saving.",
+    args: [{ name: "job", description: "The kind of job, e.g. proposal or cold email" }],
+    text: (a) => `Build a Persona System for my ${fill(a.job, "job")} work. A System is how I do this job: the research, the decisions and why each is right for which account, the structure, the quality bar, and what only I can add.
+
+1. Job. Call system_inputs with the task type. If I attached a deliverable and its inputs in this chat (or there's no chat history for this work), use those too: ask me where the inputs came from, then record them with persona-learn-from-chat first.
+2. Contrast. Compare the runs in pairs. Where two accounts got different choices, the difference between them is the why (account A got dinner invites because trust was high; B got a cold email with a free audit because it was low). With a single run, every why is (guess).
+3. Interview. Call system_interview once with at most 5 questions: contrast questions ("why X for A and Y for B?") and failure questions ("what went wrong on the one that got no reply?"). Every question can be skipped. Wait for the answers.
+4. Compile. Fill the schema: name, job, trigger, context_to_load, ask_first, research (each with a purpose, depth by stage, when to skip), decisions (rule, why, applies_when with the account attributes, if_reason_absent), structure (section, purpose, the test it must pass), quality_bar, human_touch (the [[YOU]] slots and where each goes), checks, evals (my past runs, plus at least one negative: a job it must not take), automation_hint (fixed, AI or human per step), provenance.
+5. Abstract. No client names and no client numbers anywhere: "the client", "a high-trust owner", "[$X]". Keep quality (what makes it good) separate from the look (style_reference, optional).
+6. Self-test. Run it in your head on each eval: does it produce what the rubric wants, and does the negative case stay out?
+7. Call dry_run_system (on the account I name, or Persona's fictional one). Show me only the card. Save only when I tap Save.`,
+  },
+  {
+    id: "persona-run-system",
+    title: "Run a System",
+    description: "Runs one of your Systems for an account: asks only what's missing, researches at the right depth, and ends with what it needs from you.",
+    args: [
+      { name: "system", description: "The System's name", required: true },
+      { name: "account", description: "The account or project", required: true },
+    ],
+    text: (a) => `Run my ${fill(a.system, "system")} System for ${fill(a.account, "account")}.
+
+1. Call get_context with task "Run my ${fill(a.system, "system")} System for ${fill(a.account, "account")}" and client "${fill(a.account, "account")}". It returns the System resolved for this account: each decision marked applies, adapted (and how) or doesn't apply, with the attribute that decided it.
+2. Ask me only the "Ask first" questions it lists, in one message.
+3. Do the research at the depth it gives for this account's stage.
+4. Draft in the System's structure. Follow each decision as resolved; never drop one silently.
+5. End the draft with "What I need from you": at most 7 items, each saying where it goes.
+6. Call review_output with the run ID, the draft and the rationale.`,
+  },
+  {
+    id: "persona-migrate-playbook",
+    title: "Make Systems from my playbook",
+    description: "Converts your hand-written playbook sections (Proposal, Research, Outbound...) into Systems with zero rules lost. One approval card.",
+    args: [],
+    text: () => `Convert my Persona playbook into Systems.
+
+1. Call playbook_sections. Every rule line is numbered (S1.R1…).
+2. Group the sections by job: one System per kind of deliverable (Proposal, PDF design, Research, GTM diagnostic, Outbound, Meta ads, Email...). A design or format section joins the System whose deliverable it shapes, as quality_bar, structure or style_reference.
+3. Build each System with the full schema. Put every numbered rule line into some element (a decision, research step, structure test, quality bar item, ask_first or need) and list its id in that element's from. A rule that serves more than one job goes in each of those Systems (the same id in each): when a System runs, the old sections no longer load. Link each team lesson into the decision for its job, with the lesson id in from.
+4. Whys: use the reason in the text; otherwise write your best guess marked (guess). applies_when: the job, plus any account attributes the text names.
+5. No client names or numbers.
+6. Call migrate_playbook once with every System and the section ids it replaces. If Persona says rules were lost, put them in and call it again.
+7. Show me only the card. Nothing changes until I tap Approve; the old sections stay, read-only, until I delete them.`,
+  },
+);

@@ -4,7 +4,8 @@
 import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
 import { headers } from "next/headers";
 import { missesLine, fixPrompt } from "@/lib/check";
-import { cardHtml, reviewText, profileText, placesFor, type ReviewData, type ProfileData, type SaveData } from "@/lib/cards";
+import { cardHtml, reviewText, profileText, placesFor, systemCardText, interviewText, type ReviewData, type ProfileData, type SaveData } from "@/lib/cards";
+import { demoCards } from "@/lib/demo-system";
 import { makeUploadToken, UPLOAD_TTL_MS } from "@/lib/capture";
 import { loadWorkspace } from "@/lib/repo";
 import { pinned, currentId } from "@/lib/scope";
@@ -61,6 +62,23 @@ function samples(vault: string, save: SaveData) {
     { id: "profile", title: "3 · What Persona learned about you", tool: "show_learned_profile", html: cardHtml("profile"), data: profile, text: profileText(profile) },
     { id: "save", title: "4 · Save box (this one really saves, as the first member)", tool: "open_save_box", html: cardHtml("save"), data: save, text: "The Persona save box is open in the chat." },
     { id: "rules", title: "5 · Rules tidied (Tidy my rules)", tool: "tidy_rules", html: cardHtml("rules"), data: rules(vault), text: "Saved 6 specs. 2 scopes changed." },
+    ...systemSamples(vault),
+  ];
+}
+
+// v7 Systems: the suggestion on a review card, the interview, the dry run and the migration approval.
+function systemSamples(vault: string) {
+  const d = demoCards(vault);
+  const suggest: ReviewData = {
+    kind: "review", run_id: "r-sample2", vault, lessons_only: false, task_types: ["proposal"],
+    receipt: "Applied 2 team lessons.", account: { name: "Client B (sample)", url: vault },
+    taste_points: [], next_prompts: [], automations: [], lessons: [], suggestions: [d.suggestion],
+  };
+  return [
+    { id: "suggest", title: "6 · Make this a system? (on a review card)", tool: "review_output", html: cardHtml("review"), data: suggest, text: reviewText(suggest) },
+    { id: "interview", title: "7 · Interview (Build a System)", tool: "system_interview", html: cardHtml("interview"), data: d.interview, text: interviewText(d.interview) },
+    { id: "system", title: "8 · System dry run", tool: "dry_run_system", html: cardHtml("system"), data: d.dry, text: systemCardText(d.dry) },
+    { id: "migrate", title: "9 · Make Systems from the playbook", tool: "migrate_playbook", html: cardHtml("system"), data: d.migration, text: systemCardText(d.migration) },
   ];
 }
 

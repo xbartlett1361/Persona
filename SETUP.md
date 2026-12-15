@@ -64,10 +64,15 @@ lib/
   kits/           Starter kits (agency: "Client"; founding GTM team: "Account"): add a file to add a kit
   model.ts        The onboarding model: standards, formulas, segments, plays, corrections
   setup.ts        save_onboarding's checks: level, kit pick, divergence test, conflicts
+  systems.ts      Systems: schema checks, suggestions, the first draft from traces, resolving a System for one account, dry run, scoring, SKILL.md export, playbook migration
+  system-tools.ts The System tools (inputs, interview, dry run, save, skip, update, test, migrate, approve)
+  demo-system.ts  The fictional demo System and accounts (cards preview, docs/DEMO.md)
 cards/            The card script and styles (bundled by scripts/build-cards.mjs before build/test)
 extension/        The Chrome extension (Manifest V3); see extension/README.md. Packed by scripts/build-extension.mjs
 store/chrome/      Chrome Web Store listing: LISTING.md (text, permission reasons, submit steps), icon, screenshot, promo tile
 tests/            npm test (no test calls the real Claude API)
+docs/             DEMO.md (the 12-minute on-call demo) and VISION.md (what isn't built yet)
+public/demo/      Fictional files for the demo
 ```
 
 ---
@@ -165,7 +170,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
 | `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
 | `save_onboarding` | Free onboarding (the persona-setup prompt). First call with only the inventory: Persona answers with the level (0–3), the starter kit it picked and what to ask for. Second call: standards, formulas, accounts with signals (known or guessed), segments, plays, conflicts, starter lessons. It enforces the checks itself: every rule, formula, play and lesson needs a source link; no client names, numbers or results in formulas, plays or standards; at most 5 formulas, 3 active axes, 10 starter lessons, 3 corrections. Rejected items come back with the reason. Segments need 5 accounts; with fewer, the kit's axes and plays apply. |
-| `review_output` | **Card.** Required after every draft. Starts with the receipt line ("Applied 4 team lessons · avoided 2 past corrections", hidden when nothing applied), then the lessons the draft breaks with a **Fix** button ("Breaks 1 lesson: price on page 1"), then why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Keeps the draft on the run so Persona can compare it with what's sent. Also returns the full plain text. |
+| `review_output` | **Card.** Required after every draft. The first draft of a task type also needs a process trace (inputs, research steps, your instructions, corrections, decisions and the account attribute behind each, what only you could add, effort), sent in a second call with only `process`. Starts with the receipt line ("Applied 4 team lessons · avoided 2 past corrections", hidden when nothing applied), then the lessons the draft breaks with a **Fix** button ("Breaks 1 lesson: price on page 1"), then why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Keeps the draft on the run so Persona can compare it with what's sent. Also returns the full plain text. |
 | `show_learned_profile` | **Card.** The teach-back: formulas, voice, segments, plays and conflicts, one line each, tap to open. Each has a Correct field (up to 3 corrections; each becomes a lesson and overrides what was extracted). Each conflict shows two buttons, one per side; the choice becomes a team lesson. |
 | `create_skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
 | `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
@@ -175,10 +180,21 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `file_to` | Files a saved file (usually one waiting in the Inbox) in a place: me, playbook, best, design or an account. |
 | `open_save_box` | Card: a save box in the chat. Drop or pick a file (up to 4.2 MB), note, place, Save. It uploads straight to Persona with a 30-minute, write-only token. |
 | `save_text_file` | Saves a text file the AI made (Markdown, a plan, CSV, HTML) as a Persona file, no upload. Auto-filed like any other save. |
+| `system_inputs` | For building a System: the runs of one task type with their process traces, the lessons for it, contrast pairs (what changed between accounts and why), up to 5 interview questions and a first draft. Read-only. |
+| `system_interview` | **Card.** The interview: one question at a time, at most 5, Next / Skip. Sends all answers back in one message. |
+| `dry_run_system` | **Card.** Checks a System against the schema and runs it on an account (a real one, or a fictional one with the opposite attributes): which decisions apply, adapt or don't, research depth, what it needs from you. Required before saving. |
+| `save_system` | The card's **Save**: saves a dry-run draft as a System (v1, or the next version of the one it rebuilds). Refused without a dry run. |
+| `skip_system` | The suggestion's **Skip**: no suggestion for that task type until 2 more runs. |
+| `update_system` | A correction becomes part of the System: one decision added or replaced, version +1, one changelog line. Same checks as saving. |
+| `test_system` | Backtest: the System resolved for a past run's account, its checks numbered, and the original output to compare with. Read-only. |
+| `grade_system_test` | Scores the backtest draft: countable checks verified by Persona, judgment ones by the AI. Answers "Matches your original on 9/10 checks. Misses: …" and keeps the result on the System. |
+| `playbook_sections` | The team playbook with every rule line numbered (S1.R1…), plus team lessons. Read-only. |
+| `migrate_playbook` | **Card.** Turns playbook sections into Systems. Refused if any numbered rule is missing from every System ("2 rules lost: S1.R3 …"). One approval card. |
+| `approve_systems` | The migration card's **Approve**: saves them all and keeps the old sections as read-only reference. |
 
 ### Prompts (in the connector's menu and the vault)
 
-Six built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick one (it asks for any blanks). In any AI: vault → **Team → Prompts** → **Copy**, paste in chat, fill in the [brackets].
+Ten built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick one (it asks for any blanks). In any AI: vault → **Team → Prompts** → **Copy**, paste in chat, fill in the [brackets].
 
 | Prompt | What it does |
 |---|---|
@@ -188,12 +204,16 @@ Six built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick 
 | `persona-find-my-30` | Up to 3 parts of your work that aren't taste, as "Your 30%" in the card. |
 | `persona-new-hire-test` | "You're new on this team. Draft [deliverable] for [client]. Use only what Persona gives you." Then the review card. |
 | `persona-tidy-rules` | **Tidy my rules.** Writes the hidden spec behind every lesson that doesn't have one yet (`list_rules` → `tidy_rules`), defaulting narrow. You only see a card listing the rules whose scope changed, one line each. Run it once after this update. |
+| `persona-learn-from-chat` | **Learn from this chat.** Writes the process trace for work already done in this chat and saves it with `review_output`. |
+| `persona-build-system` | **Build a System** for a job: inputs → interview card (≤5 questions) → compile → strip client names and numbers → self-test → dry run → Save. |
+| `persona-run-system` | **Run a System** for an account: get_context, ask-first questions, research at the right depth, the draft ending with "What I need from you", then the review card. |
+| `persona-migrate-playbook` | **Make Systems from my playbook.** Reads the numbered playbook, proposes Systems with no rule lost, shows one card to approve. |
 
 Add your own under **Team → Prompts → + Add a prompt** (for the team or just you). They show in the connector's menu too (team ones for everyone, personal ones only for you).
 
 ### Cards (MCP Apps)
 
-`review_output` and `show_learned_profile` render as interactive cards in chat apps that support MCP Apps (Claude, ChatGPT and others). Nothing to switch on in Persona: the cards are `ui://persona/...` resources linked from the tools. In Claude, a connector added before this update may need **Settings → Connectors → Persona → Disconnect/Connect** (or remove and re-add) so Claude fetches the new tool list.
+`review_output`, `show_learned_profile`, `system_interview`, `dry_run_system` and `migrate_playbook` render as interactive cards in chat apps that support MCP Apps (Claude, ChatGPT and others). Nothing to switch on in Persona: the cards are `ui://persona/...` resources linked from the tools. In Claude, a connector added before this update may need **Settings → Connectors → Persona → Disconnect/Connect** (or remove and re-add) so Claude fetches the new tool list.
 
 - Preview them with sample data at `https://YOUR-PROJECT.vercel.app/cards/YOUR_SECRET`. That page plays the chat app through the same MCP Apps bridge; buttons don't save there, and a log shows the exact tool call each one makes.
 - If a card doesn't render, the AI has the full plain-text version. Say **"Show the Persona card"** and reply in chat ("1 me, 2 team", "build A for me").
@@ -442,6 +462,32 @@ Personal lessons never appear in it (the owner reads it).
 
 It sends once per week per workspace, has no links (a vault link would carry the secret), and skips prospect workspaces.
 
+## 12. Systems
+
+A System is the whole way you do one job (a proposal, a cold email, a GTM diagnostic): what to research, each decision and why it holds, the structure, the quality bar, and the parts only you can do. Lessons stay one line each; a System holds them together and adapts them to each account.
+
+**How one gets made**
+
+1. **Traces.** The first time Persona sees you draft a task type, `review_output` asks for a process trace. After that it's optional. **Learn from this chat** writes one for work already done.
+2. **Suggestion.** The review card shows *Make this a system? Proposal · 3 runs · ~2 hrs each* when a type repeats (2+ runs in 30 days), a run was heavy (15+ turns, 10+ tool calls, 3+ corrections or 2+ files), or you asked. Only when there's enough for a draft (a decision with a why, and something it needs from you). Several at once share one card. A type that has a System improves it instead. **Skip** holds it until 2 more runs; **Preview** shows the 5 rows; **Build** starts the builder.
+3. **Builder.** `system_inputs` → the interview card (at most 5 questions; a skipped answer keeps that why marked "(guess)") → compile → client names and numbers stripped → self-test.
+4. **Dry run first, always.** `dry_run_system` runs it on an account and shows what applies, what adapts and why, and what it needs from you. **Save** comes after.
+
+The schema rejects a decision without a why or `applies_when`, an empty human touch, client names or client numbers, a research step without a purpose, more than 12 research steps or 15 decisions, and evals without a negative (a job it must not take).
+
+**When it runs**
+
+- `get_context` loads the System for the task type (account > yours > team), resolved for that account: each decision **applies**, **adapted** (the reason, and what to do instead) or doesn't apply; research depth for a new or returning account; questions to ask first. Lessons and playbook sections the System already holds don't load twice. A System never loads for prompts, code, school or personal work unless it was built for them.
+- The draft ends with **What I need from you** (at most 7 items).
+- `review_output` scores the System's checks; the receipt ends *System: Proposal PDF v2*.
+- A correction for that job shows *Proposal PDF v2 → v3: + …* with **Update** / Me / Skip. Update bumps the version with a one-line changelog entry.
+
+**In the vault:** You → Systems and Team → Systems. Tap one for the 5 rows (job, research, decisions, structure, needs), **Run** (copies the prompt) and ⋯ → **Test** (copies the backtest prompt), **Export** (a SKILL.md folder with `references/`, as a zip) or Delete.
+
+**Moving an old playbook:** **Make Systems from my playbook** numbers every rule line, proposes Systems, and Persona refuses the set if any rule is missing. One card, one **Approve**. The old sections stay as read-only reference (*reference · now a System*): they stop loading whenever a System runs, and still load for jobs no System covers.
+
+**Demo:** `docs/DEMO.md` is a 12-minute call script; its files in `public/demo/` are fictional.
+
 ---
 
 ## Decisions made (and why)
@@ -497,4 +543,11 @@ It sends once per week per workspace, has no links (a vault link would carry the
 - **The Monday email is the one email Persona sends,** and only if you add a Postmark token. "Don't build sending email" reads as no outreach; the report asked for a weekly email, so it's built but off by default.
 - **Check with Persona answers with lesson titles.** Capture keys are otherwise write-only. The check returns only the lessons the draft breaks (wording and why), never the others, and stores nothing. A leaked key could probe lesson wording by sending drafts; revoke it in the vault.
 - **The pre-send check is rule-based,** like sent-email learning: free, instant and explainable. What it can't read, the AI reports itself.
+- **Systems are instructions, not a runtime.** The AI follows them in chat; nothing runs on its own. Automations, a public directory, more industry playbooks and team privacy controls are listed in `docs/VISION.md`, not built.
+- **Persona drafts the first version of a System itself,** from the traces: decisions grouped by the account attribute behind them, the choice from the best outcome as the rule and the other as the fallback. Free, instant and explainable. A why seen in only one run is marked "(guess)"; the interview replaces guesses.
+- **An unknown attribute adapts, it doesn't apply.** If the account's trust (or any attribute a decision depends on) isn't known, the decision says "not known for this account: ask first".
+- **Dry-run drafts are kept in the workspace settings** (the last 12, for 14 days), so Save saves exactly what you saw.
+- **Old playbook sections are kept, read-only,** not deleted. Whenever a System runs, none of the migrated sections load (the migration puts a rule in every System it serves, so only what applies loads). Jobs no System covers still get the old text. Delete them in the vault when you're ready.
+- **"Zero rules lost" counts lines.** Every playbook line of 3+ words (not headings) is a rule with an id; each must be cited by some System's decision, research step, structure test, quality bar or need. Sections you don't convert are listed as "Left as text".
+- **The suggestion's hours** come from the trace's effort, else the time between the first and last review, else 3 minutes per turn.
 - **Upstash usage:** the open vault tab reads every 2s. The free tier covers demos; close the tab when you're not presenting.

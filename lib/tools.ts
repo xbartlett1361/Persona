@@ -26,6 +26,8 @@ import { planSetup, setupReply, LIMITS, type SetupIn } from "./setup";
 import { partKeys, withCorrections } from "./model";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
+import { registerSystemTools } from "./system-tools";
+import { parseProcess, needsProcess, wantsSystem, suggestions, typeLabel } from "./systems";
 
 // What the user sees when a save can't happen from this app (ChatGPT plans that
 // only allow read tools, or a member set to read-only in the vault).
@@ -145,6 +147,12 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       }));
     }
   }
+
+  registerSystemTools(server, user, opts, {
+    safely, writing, card,
+    reject: (m) => new Rejected(m),
+    readOnly: async (u) => !!(await loadWorkspace().then((ws) => ws.members.find((x) => x.id === u)?.readOnly).catch(() => false)),
+  });
 
   server.registerTool(
     "get_context",
@@ -697,6 +705,16 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           summary: z.string().optional().describe("One or two lines on what the file is."),
           why: z.string().optional().describe("Why it belongs there, in one clause."),
         })).optional().describe("Processing the Inbox (persona-process-notes): where each holding-space file should go. The card shows File it / Change / Skip."),
+        process: z.object({
+          inputs_used: z.array(z.object({ what: z.string(), source: z.string() })).optional().describe("What you used: notes, files, the brief, the CRM, and where each came from."),
+          research_steps: z.array(z.object({ step: z.string(), tool: z.string().optional(), why: z.string(), found: z.string().optional() })).optional(),
+          user_instructions: z.array(z.object({ text: z.string().describe("Word for word."), why: z.string().describe("Why they asked, as they said it or (guess).") })).optional(),
+          corrections: z.array(z.object({ before: z.string(), after: z.string(), why: z.string() })).optional().describe("What the user changed during the chat, and why."),
+          decisions: z.array(z.object({ choice: z.string(), alternatives: z.array(z.string()).optional(), reason: z.string(), attribute: z.string().optional().describe('The account attribute that drove it, e.g. "trust".') })).optional().describe("The choices that shaped the deliverable."),
+          human_inputs: z.array(z.object({ what: z.string(), why: z.string().optional() })).optional().describe("What only the user supplied (a relationship detail, a number, their opener)."),
+          effort: z.object({ turns: z.number().optional(), tool_calls: z.number().optional(), files: z.number().optional(), minutes: z.number().optional() }).optional(),
+        }).optional().describe("How the deliverable was made. Required the first time Persona sees this kind of job from this user (Persona says so); optional after. Stored on the run, never shown raw."),
+        wants_system: z.boolean().optional().describe('true when the user said they\'ll do this again, "every week", "for every client" or "make this a system".'),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.review } },
@@ -705,9 +723,21 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       card("review_output", "build the review card", async () => {
         const ws = await loadWorkspace();
         const run = ws.runs.find((r) => r.id === input.run_id.trim());
+        const proc = parseProcess(input.process);
         const data = reviewData(ws, run, input, opts.vault, user);
         // Keep it on the run so the vault's run detail shows the same sections.
         const me = ws.members.find((m) => m.id === user);
+        const only = !!proc && data.lessons_only && !data.lessons.length && !input.file_proposals?.length && !input.draft;
+        if (run && !me?.readOnly && only) {
+          // A process trace on its own (the nudge's follow-up): keep it, then see whether a System is worth suggesting.
+          const said = input.wants_system || wantsSystem(run.task, run.instructions, ...proc!.user_instructions.map((x) => x.text));
+          const upd = { ...run, process: proc, ...(said ? { wantsSystem: true } : {}) };
+          await putRun(upd);
+          const next = { ...ws, runs: ws.runs.map((r) => (r.id === run.id ? upd : r)) };
+          const sug = suggestions(next, user);
+          const out = { ...data, note: "Process saved ✓", ...(sug.length ? { suggestions: sug.map((x) => ({ task_type: x.task_type, label: x.label, line: x.line, preview: x.preview })) } : {}) };
+          return { text: `${reviewText(out)}\nProcess saved on run ${run.id}.`, data: out };
+        }
         if (run && !me?.readOnly) {
           const full = !data.lessons_only;
           const rec = full ? receipt(ws, run, input.rationale?.rules_applied) : undefined;
@@ -718,7 +748,13 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
             drafts: (run.drafts ?? 0) + (full ? 1 : 0),
             output: input.draft?.trim() ? input.draft.trim().slice(0, 40_000) : run.output,
             ...(data.misses?.length ? { checks: (run.checks ?? 0) + 1 } : {}),
+            ...(proc ? { process: proc } : {}),
+            ...(input.wants_system || wantsSystem(run.task, run.instructions, ...(proc?.user_instructions ?? []).map((x) => x.text)) ? { wantsSystem: true } : {}),
           };
+          // v7: the first draft of a kind of job needs its process trace.
+          if (full && !proc && needsProcess(ws, run)) {
+            data.process_nudge = `PROCESS TRACE NEEDED: this is the first ${typeLabel(run.taskType).toLowerCase()} Persona has seen from ${user}. Call review_output again with run_id "${run.id}" and only process: inputs_used, research_steps, user_instructions (word for word, with why), corrections, decisions (choice, alternatives, reason, and the account attribute that drove it), human_inputs, effort. Persona keeps it on the run and never shows it.`;
+          }
           const root = run.regenOf ? ws.runs.find((r) => r.id === run.regenOf) : undefined;
           if (redraft && root) await putRun({ ...root, regenerations: (root.regenerations ?? 0) + 1 });
           await putRun(redraft && !root ? { ...updated, regenerations: (run.regenerations ?? 0) + 1 } : updated);
@@ -732,6 +768,12 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
             if (!it) continue;
             await putItem(it);
             cur = { ...cur, items: [...cur.items.filter((i) => i.id !== it.id), it] };
+          }
+          // "Make this a system?": every candidate, every time the thresholds are met, in this one card.
+          if (full) {
+            const finalRun = redraft && !root ? { ...updated, regenerations: (run.regenerations ?? 0) + 1 } : updated;
+            const sug = suggestions({ ...cur, runs: cur.runs.map((r) => (r.id === run.id ? finalRun : r)) }, user);
+            if (sug.length) data.suggestions = sug.map((x) => ({ task_type: x.task_type, label: x.label, line: x.line, preview: x.preview }));
           }
         }
         const missing = run ? "" : `\n(Note: no run "${input.run_id}" in Persona. Call get_context first next time so the card links to the run.)`;

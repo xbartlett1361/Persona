@@ -4,6 +4,7 @@
 //   GET ?format=zip    -> markdown files in a zip (plus the JSON)
 //   GET ?format=csv    -> accounts with signals and group (Clay, Sheets)
 //   GET ?format=member&id=NAME -> one member's offboarding export
+//   GET ?format=skill&id=SYSTEM -> one System as a SKILL.md bundle (Agent Skills), zipped
 //   POST {action: ...} -> edit, delete, reset, save as demo start, clear all, demo mode
 import { loadWorkspace, putItem, deleteItem, putAccount, deleteAccount, putRun, putMember, putNote, writeWorkspace, resetToDemoStart, saveAsDemoStart, clearAll, setConfig, logError, putThumb, putFile } from "@/lib/repo";
 import { moveFile, acceptSuggestion, undoAutoFile, deleteFile, updateFile } from "@/lib/files";
@@ -23,6 +24,7 @@ import { activeWorkspace } from "@/lib/workspaces";
 import { pinned } from "@/lib/scope";
 import { findKit } from "@/lib/kits";
 import { addPlace, moveKind, keepAsAccount } from "@/lib/projects";
+import { exportZip, skillName } from "@/lib/systems";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +43,11 @@ async function getImpl(req: Request, { params }: Ctx) {
     if (q.get("download")) return file(JSON.stringify(ws, null, 2), "application/json", `persona-workspace-${day()}.json`);
     if (q.get("format") === "zip") return file(new Blob([markdownZip(ws) as BlobPart]), "application/zip", `persona-markdown-${day()}.zip`);
     if (q.get("format") === "csv") return file(accountsCsv(ws), "text/csv; charset=utf-8", `persona-accounts-${day()}.csv`);
+    if (q.get("format") === "skill") {
+      const i = ws.items.find((x) => x.id === q.get("id") && x.type === "built_system" && x.system);
+      if (!i) return Response.json({ error: "No such System." }, { status: 404 });
+      return file(new Blob([exportZip(i.system!) as BlobPart]), "application/zip", `${skillName(i.system!)}.zip`);
+    }
     if (q.get("format") === "member") {
       const id = normalizeUser(q.get("id") ?? "");
       return file(JSON.stringify(memberExport(ws, id), null, 2), "application/json", `persona-${id}-export-${day()}.json`);

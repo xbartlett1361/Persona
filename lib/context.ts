@@ -14,6 +14,7 @@ import { specOf, fit, checkLine, verifiable, type RuleCtx } from "./specs";
 import { axesOf, closestAccount, similarity } from "./accounts";
 import { pickFiles, fileRunItems, filesMarkdown } from "./files-context";
 import { playFor, playLine, playMarkdown } from "./model";
+import { systemFor, resolveSystem, systemMarkdown } from "./systems";
 
 export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string; pending?: string }; // pending: a name waiting for "account or project?"
 export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run };
@@ -63,22 +64,29 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   // A project (a class, a side project): its brief, files, lessons and examples; never signals, plays or look-alike accounts.
   const project = account?.kind === "project";
 
-  const live = ws.items.filter((i) => canSee(ws, i, user, accountSlug));
+  const live = ws.items.filter((i) => canSee(ws, i, user, accountSlug) && i.type !== "built_system");
   // Routing: classify the task (or use the type the AI passed), then pick the
   // skills/systems tagged for it. Voice, design and hard rules always load.
   const taskTypes = req.taskType && TASK_TYPES[req.taskType] ? [req.taskType] : classifyTask(task);
+  // A System for this job (v7): it carries the playbook sections and lessons it was built from, so those don't load twice.
+  const sysItem = systemFor(ws, user, taskTypes, task, accountSlug);
+  // When a System runs, old playbook sections that any System was migrated from stay out too: the migration put
+  // what applies to this job into this System. Jobs no System covers still get the old text.
+  const migrated = sysItem ? ws.items.filter((i) => i.type === "built_system" && i.status === "active").flatMap((i) => i.system?.provenance.migrated_from ?? []) : [];
+  const folded = new Set(sysItem ? [...migrated, ...sysItem.system!.decisions.flatMap((d) => d.from ?? [])] : []);
   // Personal profile: sections and prompts always; personal skills/systems routed like the team's.
   const profile = live.filter((i) => i.scope === "me" && i.type !== "lesson" && i.type !== "example")
-    .filter((i) => (i.type !== "skill" && i.type !== "system") || routeItem(i, taskTypes).ok);
+    .filter((i) => (i.type !== "skill" && i.type !== "system") || routeItem(i, taskTypes).ok)
+    .filter((i) => !folded.has(i.id));
   const playbook = live
-    .filter((i) => i.scope === "team" && i.type in ORDER)
+    .filter((i) => i.scope === "team" && i.type in ORDER && !folded.has(i.id))
     .map((i) => ({ i, r: routeItem(i, taskTypes) }))
     .filter((x) => x.r.ok)
     .sort((a, b) => Number(!a.i.always) - Number(!b.i.always) || ORDER[a.i.type] - ORDER[b.i.type]);
   // Rules: each lesson's spec says where it applies. Only the ones for this task load; the ones that
   // might (right type, another audience) are named; the rest are counted.
   const ruleCtx: RuleCtx = { taskTypes, account: account ? { slug: account.slug, name: account.name, group: account.group, brief: account.brief, kind: account.kind } : undefined, text: task };
-  const rated = live.filter((i) => i.type === "lesson").map((l) => { const spec = specOf(ws, l); return { l, spec, f: fit(spec, ruleCtx) }; });
+  const rated = live.filter((i) => i.type === "lesson" && !folded.has(i.id)).map((l) => { const spec = specOf(ws, l); return { l, spec, f: fit(spec, ruleCtx) }; });
   const lessons = rated.filter((r) => r.f.fit === "yes").map((r) => r.l);
   const maybeRules = rated.filter((r) => r.f.fit === "maybe");
   const leftOut = rated.filter((r) => r.f.fit === "no");
@@ -112,7 +120,9 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const play = account && !project ? playFor(ws, account) : undefined;
 
   const fileSet = pickFiles(ws, user, account?.slug, taskTypes, task);
+  const resolved = sysItem ? resolveSystem(ws, sysItem.system!, { account, taskTypes }) : undefined;
   const used: RunItem[] = [
+    ...(sysItem ? [{ id: sysItem.id, type: sysItem.type, title: `${sysItem.system!.name} v${sysItem.system!.version}`, why: "the System for this job" }] : []),
     ...profile.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "your profile" })),
     ...playbook.map(({ i, r }) => ({ id: i.id, type: i.type, title: i.title, why: r.why })),
     ...lessons.map((i) => ({
@@ -133,11 +143,13 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const run: Run = {
     id: newId("r-"), user, task, taskType: taskTypes[0] ?? "unclear", account: account?.slug, group: account?.group,
     diagnosis, used, createdAt: now(), play: play?.play.id,
+    ...(sysItem ? { system: { id: sysItem.id, version: sysItem.system!.version, name: sysItem.system!.name } } : {}),
     matched: match ? { slug: match.account.slug, name: match.account.name, score: match.score } : undefined,
   };
 
   // ---------- first lines: what was loaded ----------
   const loaded: string[] = [];
+  if (sysItem) loaded.push(`System: ${sysItem.system!.name} v${sysItem.system!.version}`);
   for (const i of profile) loaded.push(`your ${i.title}`);
   for (const { i } of playbook) loaded.push(`team ${i.title}`);
   const teamLessons = lessons.filter((l) => l.scope !== "me").length;
@@ -201,6 +213,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   }
 
   if (play) out.push("", ...playMarkdown(ws, play.play, play.group, play.how));
+  if (sysItem && resolved) out.push(...systemMarkdown(sysItem, resolved, !account));
 
   if (own.length || general.length) {
     out.push("", "## Approved examples (match their quality and structure, don't copy them)");

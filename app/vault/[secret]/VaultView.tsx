@@ -30,6 +30,7 @@ import { PERSONA_PROMPTS } from "@/lib/prompt-library";
 import { placeLabel } from "@/lib/files-shared";
 import { AddFileButton, useVaultDrop, DropOverlay, SaveSheet, useSaveSheet, FileStrip, FileDrawer, FilesDrawer, filesAt, bestWork, type FilesEnv } from "./Files";
 import { InboxArea, InboxDrawer, inboxCount } from "./Inbox";
+import { systemTile, SystemDrawer } from "./Systems";
 
 export type { Send } from "./cards";
 
@@ -298,6 +299,7 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProp
   const profile = mine.filter((i) => i.type === "profile_section" || i.type === "skill");
   const lessons = mine.filter((i) => i.type === "lesson").reverse();
   const prompts = mine.filter((i) => i.type === "prompt");
+  const systems = mine.filter((i) => i.type === "built_system" && i.system);
   return (
     <section className="area you">
       <div className="area-head">
@@ -318,6 +320,7 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProp
         <Shelf title="Lessons" count={lessons.length} empty="None yet">
           {tiles(lessons)}
         </Shelf>
+        {systems.length > 0 && <Shelf title="Systems" count={systems.length}>{systems.map((i) => <Tile key={i.id} t={systemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}</Shelf>}
         {prompts.length > 0 && <Shelf title="Prompts" count={prompts.length}>{tiles(prompts)}</Shelf>}
         <FileStrip title="Files" files={filesAt(ws, "me", { owner: viewer })} env={fenv} add="me" empty="None yet" />
       </div>
@@ -327,10 +330,11 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProp
 
 // ---------- Team ----------
 
-type TeamTab = "playbook" | "plays" | "lessons" | "examples" | "files" | "prompts" | "people";
-const TEAM_TABS: TeamTab[] = ["playbook", "plays", "lessons", "examples", "files", "prompts", "people"];
+type TeamTab = "playbook" | "systems" | "plays" | "lessons" | "examples" | "files" | "prompts" | "people";
+const TEAM_TABS: TeamTab[] = ["playbook", "systems", "plays", "lessons", "examples", "files", "prompts", "people"];
 const EMPTY: Record<string, string> = {
   playbook: "No playbook yet",
+  systems: "No Systems yet",
   plays: "No plays yet",
   lessons: "No team lessons yet",
   examples: "No examples yet",
@@ -343,6 +347,7 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
   const team = ws.items.filter((i) => i.scope === "team");
   const lists: Record<Exclude<TeamTab, "people" | "files">, Item[]> = {
     playbook: team.filter((i) => ["profile_section", "skill", "system"].includes(i.type)),
+    systems: ws.items.filter((i) => i.type === "built_system" && i.system && i.scope !== "me"),
     plays: playsOf(ws),
     lessons: ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse(),
     examples: ws.items.filter((i) => i.type === "example").reverse(),
@@ -383,6 +388,8 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
             <FileStrip title="Design" files={filesAt(ws, "design")} env={fenv} empty="None yet" />
             <FileStrip title="Playbook" files={filesAt(ws, "playbook")} env={fenv} empty="None yet" />
           </div>
+        ) : tab === "systems" ? (
+          <Grid label="Systems" empty={EMPTY.systems}>{lists.systems.map((i) => <Tile key={i.id} t={systemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}</Grid>
         ) : tab === "plays" ? (
           <PlaysList ws={ws} isFlash={isFlash} openKey={openKey} />
         ) : tab === "prompts" ? (
@@ -496,6 +503,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
     const i = ws.items.find((x) => x.id === id);
     if (!i) return <Gone close={close} />;
     if (i.type === "play" && i.play) return <Drawer title="Play" onClose={close}><PlayDetail key={k} ws={ws} p={i} send={send} flash={flash} openKey={openKey} isFlash={isFlash} /></Drawer>;
+    if (i.type === "built_system" && i.system) return <SystemDrawer key={k} ws={ws} i={i} api={api} send={send} toast={toast} close={close} flash={flash} />;
     const title = i.status === "pending" ? "Inbox" : i.type === "lesson" ? "Lesson" : i.type === "example" ? "Example" : i.scope === "me" ? `${who(ws, i.owner)}'s profile` : "Team playbook";
     const c = i.status === "pending" ? null : i.type === "lesson" ? lessonCard(ws, i, send) : i.type === "example" ? exampleCard(ws, i, send) : itemCard(ws, i, send);
     return (
@@ -618,7 +626,8 @@ function GroupingSettings({ ws, send, suggestion }: { ws: Workspace; send: Send;
 function itemTile(ws: Workspace, i: Item): TileData {
   const badges = i.status === "pending"
     ? [{ text: "Pending", tone: "new" as const }, ...(i.conflict ? [{ text: "⚠", tone: "type" as const }] : [])]
-    : i.status === "trial" ? [{ text: "◐", tone: "type" as const }] : [];
+    : i.status === "trial" ? [{ text: "◐", tone: "type" as const }]
+    : i.readOnly ? [{ text: "ref", tone: "type" as const, label: "Reference: now a System" }] : [];
   return { key: `item:${i.id}`, title: i.title, badges };
 }
 
@@ -655,6 +664,7 @@ function describe(ws: Workspace, k: string): string {
     if (i.status === "pending") return `Inbox · ${q(i.title)}`;
     if (i.type === "lesson") return `New lesson · ${i.scope === "me" ? "Me" : "Team"} · ${q(i.title)}`;
     if (i.type === "example") return `New example · ${q(i.title)}`;
+    if (i.type === "built_system") return `System · ${q(i.title)} v${i.system?.version ?? 1}`;
     return `Saved · ${q(i.title)}`;
   }
   if (k.startsWith("account:")) return `New account · ${accountName(ws, id)}`;

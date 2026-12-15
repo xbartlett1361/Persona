@@ -26,9 +26,11 @@ export function itemCard(ws: Workspace, i: Item, send: Send): CardData {
       { text: i.type === "profile_section" ? (i.always ? "always" : "section") : i.type, tone: "type" },
       ...(i.tasks?.length ? [{ text: i.tasks.join(", ").replace(/_/g, " "), tone: "client" as const }] : []),
       ...(i.source === "starter-kit" ? [{ text: "starter kit", tone: "client" as const }] : []),
+      ...(i.readOnly ? [{ text: "reference · now a System", tone: "type" as const }] : []),
       ...sampleBadge(i),
     ],
-    fields: [
+    // A section that became a System stays as read-only reference until the user deletes it.
+    fields: i.readOnly ? undefined : [
       { name: "title", label: "Name", value: i.title },
       ...(i.type === "skill" || i.type === "system" || i.type === "prompt" ? [{ name: "tasks", label: "Task types (comma separated, empty = always)", value: (i.tasks ?? []).join(", ") }] : []),
       { name: "body", label: "Content", value: i.body, multiline: true },
@@ -156,7 +158,7 @@ export function effectiveAxes(ws: Workspace): Axis[] {
 // A fingerprint per visible thing; when it changes, the card glows.
 export function fingerprints(ws: Workspace): Map<string, string> {
   const m = new Map<string, string>();
-  for (const i of ws.items) m.set(`item:${i.id}`, JSON.stringify([i.title, i.body, i.status, i.scope, i.tasks, i.patternNotes, i.why]));
+  for (const i of ws.items) m.set(`item:${i.id}`, JSON.stringify([i.title, i.body, i.status, i.scope, i.tasks, i.patternNotes, i.why, i.system?.version, i.readOnly]));
   for (const a of ws.accounts) m.set(`account:${a.slug}`, JSON.stringify([a.name, a.brief, a.group, a.signals]));
   for (const r of ws.runs) m.set(`run:${r.id}`, JSON.stringify([r.outcome, r.outcomeNote, r.review?.updatedAt]));
   for (const n of ws.notes ?? []) m.set(`note:${n.id}`, JSON.stringify([n.status, n.comment, n.hint, n.result_item_id]));

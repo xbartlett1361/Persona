@@ -1,0 +1,10 @@
+# Vision: what Systems lead to (not built yet)
+
+Systems (v7) are the unit everything below would build on. None of these is built, on purpose.
+
+> The full text for this page was to be provided separately and hasn't been received yet. These are the four headings from the v7 spec, with one line each; replace them with the full text when it arrives.
+
+1. **Automations runtime.** Run a System's fixed and AI steps (its automation_hint) on a schedule or a trigger, and stop at the human ones.
+2. **Public directory.** Share a System (its SKILL.md export, with names and numbers already abstracted) for other teams to adopt and adapt.
+3. **More industry playbooks.** Starter Systems per industry, beyond today's two starter kits.
+4. **Team privacy controls.** Finer control over who sees which Systems, runs and process traces.

@@ -5,7 +5,8 @@
 // at the same moment can't overwrite each other.
 
 // play = for one group of accounts: which formula, with which angle, and why (onboarding)
-export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "profile_section" | "play";
+// "system" = a hand-written playbook section (text). "built_system" = a v7 System: structured, conditional, testable (item.system).
+export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "profile_section" | "play" | "built_system";
 
 // "me" = only the owner · "team" = everyone · "account:<slug>" = everyone who can see that account
 export type Scope = "me" | "team" | `account:${string}`;
@@ -51,6 +52,60 @@ export type Item = {
   starter?: boolean; // a starter-kit default, not learned from this team's work
   work?: { formula: string; angle?: string }; // examples: the deliverable type and angle this account got
   spec?: RuleSpec; // lessons: the hidden spec (where it applies, why, how it's checked). Users see only the title
+  system?: SystemSpec; // built_system: the System itself
+  readOnly?: boolean; // a playbook section kept as reference after it became a System: not edited; skipped when that System loads
+};
+
+// ---------- Systems (v7): a repeatable process for one kind of job ----------
+// Built by the user's AI from process traces and an interview; the server validates, stores, resolves and exports it.
+export type Attributes = Record<string, string>; // account or project attributes, e.g. { trust: "high" }
+export type SysDecision = {
+  id: string;
+  rule: string; // the choice, in the imperative
+  why: string;
+  applies_when: RuleSpec["applies_when"] & { attributes?: Attributes }; // tied to attributes: "trust: high"
+  never_applies_to?: string[];
+  if_reason_absent: string; // how to adapt when its reason doesn't hold: never silently dropped
+  checks?: RuleCheck[];
+  strength?: RuleSpec["strength"];
+  from?: string[]; // provenance: lesson ids, run ids, interview, or migrated rule lines ("S1.R3")
+};
+export type SysResearch = { step: string; purpose: string; sources: string[]; output: string; depth?: string; depth_by_stage?: Record<string, string>; skip_when?: string; from?: string[] };
+export type SysSection = { section: string; purpose: string; test: string; length?: string; from?: string[] };
+export type SysNeed = { slot: string; kind: "taste" | "relationship" | "judgment"; goes_to: string; from?: string[] }; // a [[YOU]] slot and a "What I need from you" item
+export type SysEval = { name: string; input: string; rubric: string[]; negative?: boolean };
+export type SystemSpec = {
+  name: string;
+  job: string;
+  trigger: { task_types: string[]; phrases: string[] };
+  version: number;
+  context_to_load: string[]; // voice, about, account brief, signals, examples, files
+  ask_first: { question: string; unless?: string; from?: string[] }[]; // unless: "signal:trust", "brief", "files"
+  research: SysResearch[];
+  decisions: SysDecision[];
+  structure: SysSection[];
+  quality_bar: { text: string; from?: string[] }[];
+  style_reference?: string; // match the quality, not the look
+  human_touch: SysNeed[];
+  checks: RuleCheck[];
+  evals: SysEval[];
+  automation_hint: { step: string; mode: "fixed" | "AI" | "human" }[];
+  provenance: { runs: string[]; examples: string[]; interview: { q: string; a: string }[]; migrated_from?: string[] };
+  changelog: { version: number; diff: string; at: string }[];
+  uses?: number;
+  tests?: { at: string; run: string; passed: number; total: number; misses: string[] }[]; // backtests
+};
+
+// A process trace: how a deliverable was made (review_output's process). Stored on the run, never shown raw.
+export type ProcessTrace = {
+  inputs_used: { what: string; source: string }[];
+  research_steps: { step: string; tool?: string; why: string; found?: string }[];
+  user_instructions: { text: string; why: string }[];
+  corrections: { before: string; after: string; why: string }[];
+  decisions: { choice: string; alternatives?: string[]; reason: string; attribute?: string }[];
+  human_inputs: { what: string; why?: string }[];
+  effort: { turns?: number; tool_calls?: number; files?: number; minutes?: number };
+  at: string;
 };
 
 // ---------- hidden rule specs (lessons) ----------
@@ -185,6 +240,9 @@ export type Run = {
   sent?: SentVersion; // what was actually sent, compared with the draft
   checks?: number; // pre-send checks that found a broken lesson
   play?: string; // the play get_context gave (its id)
+  process?: ProcessTrace; // how the deliverable was made (never shown raw)
+  system?: { id: string; version: number; name: string }; // the System get_context resolved for this run
+  wantsSystem?: boolean; // the user said "I'll do this again", "every week", "make this a system"...
 };
 
 // What changed between the AI's draft and the email that was sent (summaries only; the sent email isn't kept).
@@ -219,6 +277,8 @@ export type Config = {
   conflicts?: Conflict[]; // playbook vs what was sent, from onboarding
   placeQuestions?: PlaceQuestion[]; // "New account: X? Account / Project / Neither" (pending), or names the user said Neither to
   level?: 0 | 1 | 2 | 3; // what onboarding found: 0 almost nothing · 1 scattered work · 2 playbook or templates · 3 connected systems
+  systemSkips?: Record<string, { at: string; runs: number }>; // "Make this a system?" skipped: held until 2 more runs of that task type
+  systemDrafts?: { id: string; by: string; at: string; system: SystemSpec; scope: Scope; dryRun: string; replaces?: string; migration?: boolean }[]; // dry-run, waiting for Save
   createdAt: string;
 };
 

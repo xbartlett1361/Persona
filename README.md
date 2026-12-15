@@ -9,4 +9,7 @@ A shared context layer for AI tools. Claude or ChatGPT connect over MCP. Persona
 
 **Setup, connector steps, the standing instruction and the checklist are in [SETUP.md](SETUP.md).**
 
+- [docs/DEMO.md](docs/DEMO.md): the 12-minute on-call demo (build a System from one great proposal, fictional data).
+- [docs/VISION.md](docs/VISION.md): what Systems lead to, and what isn't built yet on purpose.
+
 Stack: Next.js (App Router) on Vercel · `mcp-handler` · Upstash Redis · Anthropic SDK (only for the optional paid upload path; onboarding is free in chat by default). `npm test` runs the test suite.

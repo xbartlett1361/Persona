@@ -6,7 +6,8 @@ import type { Workspace, Item, Run, Review } from "./types";
 import { axesOf } from "./accounts";
 import { bucketAccounts, GROUP } from "./grouping-shared";
 import { TASK_TYPES } from "./routing";
-import type { ReviewData, ProfileData, ProfilePart, FileProposal, SaveData } from "../cards/card";
+import type { ReviewData, ProfileData, ProfilePart, FileProposal, SaveData, SystemCardData, InterviewData } from "../cards/card";
+import { scoreDraft, specToDecision, MAX_NEEDS } from "./systems";
 import { FIXED, parseDestination, destinationLabel } from "./files-shared";
 import { canSeeAccount } from "./context";
 import { receipt as receiptFor } from "./brain";
@@ -16,13 +17,15 @@ import { repeatedInstructions } from "./learn";
 import { playLine, playsOf, segmentsOf, sameLabel, accountLabel, correctionBody, correctionKey } from "./model";
 import { MAX_CORRECTIONS } from "./onboard-shared";
 
-export type { ReviewData, ProfileData, ProfilePart, SaveData };
+export type { ReviewData, ProfileData, ProfilePart, SaveData, SystemCardData, InterviewData };
 
 export const CARD = {
   review: "ui://persona/review.html",
   profile: "ui://persona/profile.html",
   save: "ui://persona/save.html",
   rules: "ui://persona/rules.html",
+  system: "ui://persona/system.html",
+  interview: "ui://persona/interview.html",
 } as const;
 export type CardKind = keyof typeof CARD;
 
@@ -50,6 +53,8 @@ export type ReviewInput = {
   fixed?: boolean;
   lesson_misses?: { lesson: string; why?: string }[];
   file_proposals?: { file_id: string; destination: string; summary?: string; why?: string }[];
+  process?: unknown; // v7: how the deliverable was made (parsed by parseProcess)
+  wants_system?: boolean;
 };
 
 const vaultUrl = (vault: string | undefined, q = "") => (vault ? `${vault}${q}` : undefined);
@@ -81,20 +86,36 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
   const taskTypes = run?.taskType && TASK_TYPES[run.taskType] ? [run.taskType] : [];
   const rec = lessonsOnly ? undefined : receiptFor(ws, run, input.rationale?.rules_applied);
   // 3.1 pre-send check: the lessons this draft breaks, on top of the card, with a Fix button.
-  const { misses, questions } = lessonsOnly ? { misses: [], questions: [] } : checkRunFull(ws, run, input.draft?.trim() || run?.output, input.lesson_misses);
+  const checked = lessonsOnly ? { misses: [], questions: [] } : checkRunFull(ws, run, input.draft?.trim() || run?.output, input.lesson_misses);
+  const misses = [...checked.misses];
+  const questions = [...checked.questions];
+  // v7: a run that used a System is also scored against the System's checks.
+  const sysItem = run?.system ? ws.items.find((i) => i.id === run.system!.id && i.type === "built_system" && i.system) : undefined;
+  const draftText = input.draft?.trim() || run?.output;
+  if (sysItem && !lessonsOnly && draftText) {
+    const sc = scoreDraft(sysItem.system!, draftText);
+    for (const m of sc.misses) if (!misses.some((x) => x.title === m.title)) misses.push({ id: `sys:${sysItem.id}`, title: m.title, why: m.why });
+    for (const q of sc.questions) questions.push({ id: `sys:${sysItem.id}`, test: q, title: `System: ${sysItem.system!.name}` });
+  }
   // Every proposed lesson needs its hidden spec; one that fails its own self-test isn't proposed.
   const source = run ? `run ${run.id}, ${new Date(run.createdAt).toLocaleString("en-US", { month: "short", year: "numeric" })}` : undefined;
   const lessons: ReviewData["lessons"] = [];
   const rejected: { text: string; why: string }[] = [];
   for (const l of (input.proposed_lessons ?? []).filter((x) => x.text.trim())) {
     const r = parseSpec(l.spec, { source });
-    if (r.spec) lessons.push({ text: l.text.trim(), suggested_scope: l.suggested_scope, ...(l.why ? { why: l.why } : {}), spec: r.spec });
+    if (r.spec) {
+      // On a run that used a System, a lesson for that System's job proposes a System update instead.
+      const fold = sysItem && (r.spec.applies_when.task_types.includes("any") || r.spec.applies_when.task_types.some((t) => sysItem.system!.trigger.task_types.includes(t)))
+        ? `${sysItem.system!.name} v${sysItem.system!.version} → v${sysItem.system!.version + 1}: + ${specToDecision(l.text.trim(), r.spec, sysItem.system!).line}` : undefined;
+      lessons.push({ text: l.text.trim(), suggested_scope: l.suggested_scope, ...(l.why ? { why: l.why } : {}), spec: r.spec, ...(fold ? { fold } : {}) });
+    }
     else rejected.push({ text: l.text.trim(), why: r.errors.join("; ") });
   }
   return {
     kind: "review",
     run_id: input.run_id,
-    ...(rec?.text ? { receipt: rec.text } : {}),
+    ...(rec?.text || (sysItem && !lessonsOnly) ? { receipt: [rec?.text?.replace(/\.$/, ""), sysItem && !lessonsOnly ? `System: ${sysItem.system!.name} v${run!.system!.version}` : ""].filter(Boolean).join(" · ") + (sysItem && !lessonsOnly ? "" : ".") } : {}),
+    ...(sysItem ? { system: { id: sysItem.id, name: sysItem.system!.name, version: sysItem.system!.version } } : {}),
     ...(misses.length ? { misses, misses_line: missesLine(misses), fix: fixPrompt(input.run_id, misses) } : {}),
     ...(questions.length ? { questions: questions.map((q) => `${q.test} (${q.title})`) } : {}),
     ...(rejected.length ? { rejected } : {}),
@@ -176,9 +197,18 @@ export function reviewText(d: ReviewData): string {
     out.push("", "FILES TO FILE", 'Reply "file 1" to accept, "file 1 to <place>" to change it, or "skip file 1". Places: ' + (d.places ?? []).map((p) => p.label).join(", ") + ".");
     d.files.forEach((f, i) => out.push(`${i + 1}. ${f.filename} → ${f.label}${f.summary ? `. ${f.summary}` : ""}${f.why ? ` Why: ${f.why}` : ""}`));
   }
+  if (d.process_nudge) out.push("", d.process_nudge);
+  if (d.suggestions?.length) {
+    out.push("", "MAKE THIS A SYSTEM?", 'Reply "build 1", "preview 1" or "skip 1".');
+    d.suggestions.forEach((x, i) => out.push(`${i + 1}. ${x.line}`,
+      `   Job: ${x.preview.job}`, `   Research: ${x.preview.research.length} · Decisions: ${x.preview.decisions.length} · Structure: ${x.preview.structure.length} · Needs from you: ${x.preview.needs.length}`));
+  }
   if (d.lessons.length) {
-    out.push("", d.lessons_only ? (d.files?.length ? "LESSONS FROM YOUR INBOX" : "NEW LESSONS FROM YOUR CORRECTION") : "LESSONS", 'Reply with the number and Me, Team or Skip (e.g. "1 me, 2 team").');
-    d.lessons.forEach((l, i) => out.push(`${i + 1}. ${l.text} (suggested: ${l.suggested_scope === "account" ? `team, ${d.account?.name ?? "this account"} only` : l.suggested_scope})${l.why ? ` Why: ${l.why}` : ""}`));
+    out.push("", d.lessons_only ? (d.files?.length ? "LESSONS FROM YOUR INBOX" : "NEW LESSONS FROM YOUR CORRECTION") : "LESSONS",
+      d.lessons.some((l) => l.fold) ? 'Reply with the number and Update (the System), Me or Skip (e.g. "1 update, 2 me").' : 'Reply with the number and Me, Team or Skip (e.g. "1 me, 2 team").');
+    d.lessons.forEach((l, i) => out.push(l.fold
+      ? `${i + 1}. ${l.text} (System update: ${l.fold})`
+      : `${i + 1}. ${l.text} (suggested: ${l.suggested_scope === "account" ? `team, ${d.account?.name ?? "this account"} only` : l.suggested_scope})${l.why ? ` Why: ${l.why}` : ""}`));
   }
   if (d.automations.length && !d.lessons_only) {
     out.push("", "YOUR 30%", 'Reply "build A for me", "build A for team" or "skip A".');
@@ -189,10 +219,39 @@ export function reviewText(d: ReviewData): string {
     "--- how to act on replies ---",
     `Me / Team → save_lesson(rule, scope "me" or "team", run_id "${d.run_id}", spec exactly as you proposed it; for a lesson suggested for this account, add client).`,
     "Skip → nothing. Build → ask its setup questions, then create_skill(title, scope, task_types, body_markdown with the answers, run_id).",
+    ...(d.lessons.some((l) => l.fold) && d.system ? [`Update → update_system(system_id "${d.system.id}", rule, spec as proposed, run_id "${d.run_id}").`] : []),
+    ...(d.suggestions?.length ? ["Build a System → follow persona-build-system (system_inputs first). Preview → show its Job, Research, Decisions, Structure and Needs from you. Skip a System → skip_system(task_type)."] : []),
     ...(d.files?.length ? ["File → file_to(file_id, destination, summary). Skip a file → leave it in the Inbox."] : []),
     "Never ask about lessons or automations as separate chat questions: they live in this card.",
   );
   return out.join("\n");
+}
+
+// ---------- Systems (v7) ----------
+
+export function systemCardText(d: SystemCardData): string {
+  const out: string[] = [d.migration ? `Persona card · ${d.migration.sections} sections → ${d.drafts.length} Systems · ${d.migration.lost} rules lost` : `Persona card · System ${d.drafts[0]?.name} v${d.drafts[0]?.version}`, "", CARD_NOTE, "", "--- plain-text version ---"];
+  for (const x of d.drafts) {
+    out.push("", `${x.name.toUpperCase()} v${x.version} (draft ${x.draft_id}, ${x.scope})`,
+      `Job: ${x.preview.job}`,
+      `Research (${x.preview.research.length}):`, ...x.preview.research.map((r) => `- ${r}`),
+      `Decisions (${x.preview.decisions.length}):`, ...x.preview.decisions.map((r) => `- ${r}`),
+      `Structure: ${x.preview.structure.join(" → ") || "–"}`,
+      `Needs from you (${x.preview.needs.length}):`, ...x.preview.needs.map((r) => `- ${r}`),
+      "", `DRY RUN · ${x.dry.counts}`, x.dry.account, ...x.dry.lines.map((l) => `- ${l}`),
+      ...(x.dry.needs.length ? [`What I need from you (at most ${MAX_NEEDS}):`, ...x.dry.needs.map((l) => `- ${l}`)] : []));
+  }
+  out.push("", "--- how to act on replies ---", d.migration
+    ? `Approve → approve_systems(draft_ids [${d.drafts.map((x) => `"${x.draft_id}"`).join(", ")}]). The old sections stay, read-only, until the user deletes them.`
+    : `Save → save_system(draft_id "${d.drafts[0]?.draft_id}"). Changes → fix the System and call dry_run_system again. Never save without showing this dry run.`);
+  return out.join("\n");
+}
+
+export function interviewText(d: InterviewData): string {
+  return [`Persona card · ${d.name} interview (${d.questions.length} question${d.questions.length === 1 ? "" : "s"})`, "", CARD_NOTE, "", "--- plain-text version ---",
+    "Ask these one at a time in chat. Each can be skipped; a skipped why stays marked (guess).",
+    ...d.questions.map((q, i) => `${i + 1}. ${q.q}${q.why ? ` (asks because: ${q.why})` : ""}`),
+    "", "--- how to act on replies ---", "When the answers are in (the card sends them as one message), compile the System and call dry_run_system."].join("\n");
 }
 
 // ---------- show_learned_profile ----------

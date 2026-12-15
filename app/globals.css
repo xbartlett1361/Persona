@@ -710,3 +710,19 @@ table.model tr + tr { border-top: 1px solid var(--line); }
 .lesson-details { display: flex; justify-content: flex-end; }
 .rule-spec { width: 100%; font-size: 17px; display: grid; gap: 6px; padding: 10px 0; }
 .rule-spec p { margin: 0; }
+
+/* v7 Systems: the drawer's 5 rows (Job · Research · Decisions · Structure · Needs from you) */
+.system-card .sys-line { margin: 0 0 8px; font-size: 17px; }
+.sys-rows { border-top: 1px solid var(--line); }
+.sys-row { border-bottom: 1px solid var(--line); }
+.sys-row > summary { min-height: 48px; display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; font-weight: 600; font-size: 17px; }
+.sys-row > summary::-webkit-details-marker { display: none; }
+.sys-row > summary::after { content: "▾"; margin-left: auto; color: var(--soft); }
+.sys-row[open] > summary::after { content: "▴"; }
+.sys-label { flex: none; }
+.sys-sum { flex: 1 1 auto; min-width: 0; color: var(--soft); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sys-row[open] .sys-sum { display: none; }
+.sys-row ul { margin: 0 0 10px; padding-left: 20px; font-size: 17px; }
+.sys-row li { margin: 4px 0; }
+.system-card .btn.wide { width: 100%; margin-top: 12px; min-height: 48px; }
+.sys-history { margin-top: 8px; }
