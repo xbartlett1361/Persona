@@ -1,0 +1,241 @@
+// Hidden rule specs. A lesson is one plain line for the user; behind it a spec says where it applies,
+// why, how it's checked, and two examples it must get right. get_context, the pre-send check and the
+// vault all read it. Lessons saved before specs existed get a narrow guess until "Tidy my rules" runs.
+import type { Item, RuleCheck, RuleSpec, Workspace } from "./types";
+import { TASK_TYPES, NON_CLIENT, classifyTask, shortLabel } from "./routing";
+import { contentWords, stem } from "./brain";
+
+export const PRECEDENCE = "account > segment > team; newer beats older on the same scope";
+export const SPEC_TYPES = [...Object.keys(TASK_TYPES), "any"];
+const emailish = (t: string) => t === "email" || t === "cold_email";
+
+// ---------- task types in plain words ----------
+
+const ALIAS: [RegExp, string][] = [
+  [/\b(build[ _-]?prompts?|prompts? for|claude code|system prompts?|agent prompts?)\b/, "build_prompt"],
+  [/\b(code|coding|programming|scripts? \(code\))\b/, "code"],
+  [/\b(internal|meeting notes|memo|sop|runbook)\b/, "internal_doc"],
+  [/\b(school|class|course|essays?|homework|assignments?)\b/, "school"],
+  [/\b(personal|private)\b/, "personal"],
+  [/^other$/, "other"],
+];
+// "build prompt" -> build_prompt, "proposals" -> proposal, "cold emails" -> cold_email. undefined if unknown.
+export function toType(s: string): string | undefined {
+  const raw = s.trim().toLowerCase();
+  const k = raw.replace(/[\s-]+/g, "_").replace(/s$/, "");
+  if (k === "any" || TASK_TYPES[k]) return k;
+  if (TASK_TYPES[raw.replace(/[\s-]+/g, "_")]) return raw.replace(/[\s-]+/g, "_");
+  for (const [re, t] of ALIAS) if (re.test(raw)) return t;
+  return classifyTask(raw)[0];
+}
+
+// ---------- reading and checking text ----------
+
+export const wordCount = (text: string) => text.split(/\s+/).filter((w) => /\w/.test(w)).length;
+// A pattern is literal alternatives ("calendar|cal.com"), never a regex: safe to run on any draft.
+export const alternatives = (pattern: string) => pattern.split("|").map((x) => x.trim()).filter(Boolean).slice(0, 20);
+const hasPhrase = (text: string, phrase: string) =>
+  new RegExp(`(^|[^a-z0-9])${phrase.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(text.toLowerCase());
+export const verifiable = (c: RuleCheck) => c.type === "word_limit" || c.type === "must_not_include" || c.type === "must_include";
+
+// One server-verifiable check against a text: why it fails, or undefined.
+export function verify(c: RuleCheck, text: string, words = wordCount(text)): string | undefined {
+  if (c.type === "word_limit") return words > c.max ? `${words} words (limit ${c.max})` : undefined;
+  if (c.type === "must_not_include") {
+    const hit = alternatives(c.pattern).find((p) => (/^\W+$/.test(p) ? text.includes(p) : hasPhrase(text, p)));
+    return hit ? (hit === "!" ? `${(text.match(/!/g) ?? []).length} exclamation mark(s)` : `says "${hit}"`) : undefined;
+  }
+  if (c.type === "must_include") return alternatives(c.pattern).some((p) => hasPhrase(text, p)) ? undefined : `no "${alternatives(c.pattern)[0]}"`;
+  return undefined;
+}
+
+// Does the draft look like the kind of thing the rule is about? An email rule needs email shape:
+// a greeting or a sign-off, and under ~300 words. Other rules: no shape test.
+export function looksLike(spec: RuleSpec, body: string, words = wordCount(body)): boolean {
+  const types = spec.applies_when.task_types;
+  const email = /email/i.test(spec.applies_when.channel ?? "") || (types.length > 0 && types.every(emailish));
+  if (!email) return true;
+  if (words > 300) return false;
+  const lines = body.split("\n").map((l) => l.trim()).filter(Boolean);
+  const greet = /^(hi|hey|hello|dear|hiya|morning|good (morning|afternoon|evening))\b|^[A-Z][a-z]+( [A-Z][a-z]+)?,$/i.test(lines[0] ?? "");
+  const sign = lines.slice(-4).some((l) => /^(best|thanks|thank you|cheers|regards|warmly|talk soon|speak soon|all the best|sincerely|yours)\b|^[-–—]\s*\w+/i.test(l));
+  return greet || sign;
+}
+
+// ---------- does a rule apply here? ----------
+
+export type RuleCtx = {
+  taskTypes: string[];
+  account?: { slug: string; name: string; group?: string; brief?: string; kind?: string };
+  text?: string; // the task and/or the draft: audience words are looked for here
+};
+export type Fit = { fit: "yes" | "maybe" | "no"; why: string };
+
+const PEOPLE = new Set(["owner", "people", "person", "team", "client", "customer", "buyer", "prospect", "lead", "user", "folk", "contact", "company", "business"].map(stem));
+const audienceWords = (a: string) => contentWords(a).map(stem).filter((w) => !PEOPLE.has(w) && w.length > 2);
+const norm = (s: string) => s.toLowerCase().replace(/^(account|segment|group|project)\s*:\s*/, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+function placeHit(spec: RuleSpec, ctx: RuleCtx): boolean {
+  const { audience, accounts_or_segments: where = [] } = spec.applies_when;
+  const a = ctx.account;
+  if (a && where.some((w) => { const n = norm(w); return !!n && (n === norm(a.name) || n === norm(a.slug) || (!!a.group && (n === norm(a.group) || norm(a.group).includes(n)))); })) return true;
+  const hay = new Set(contentWords([ctx.text, a?.name, a?.group, a?.brief].filter(Boolean).join(" ")).map(stem));
+  const want = [...audienceWords(audience ?? ""), ...where.flatMap((w) => audienceWords(norm(w)))];
+  return want.some((w) => hay.has(w));
+}
+
+export function fit(spec: RuleSpec, ctx: RuleCtx): Fit {
+  const tt = ctx.taskTypes.filter((t) => t && t !== "unclear");
+  const types = spec.applies_when.task_types;
+  const never = new Set(spec.never_applies_to);
+  if (tt.length) {
+    const blocked = tt.find((t) => never.has(t));
+    if (blocked) return { fit: "no", why: `never for ${shortLabel(blocked)}` };
+    // An email rule covers cold emails (they're emails); a cold-email rule doesn't cover every reply.
+    const ok = types.includes("any") || tt.some((t) => types.includes(t) || (t === "cold_email" && types.includes("email")));
+    if (!ok) return { fit: "no", why: `for ${types.map(shortLabel).join(", ")}; task is ${shortLabel(tt[0])}` };
+  } else if (types.length && !types.includes("any")) {
+    return { fit: "no", why: "task type unclear" };
+  }
+  const limited = !!spec.applies_when.audience?.trim() || !!spec.applies_when.accounts_or_segments?.length;
+  if (limited && !placeHit(spec, ctx)) return { fit: "maybe", why: `for ${appliesTo(spec, { short: true })}` };
+  return { fit: "yes", why: "" };
+}
+
+// ---------- the guess for a lesson with no spec yet (narrow by default) ----------
+
+const LIMIT = /\b(?:under|below|less than|fewer than|no more than|at most|max(?:imum)?|within|up to)\s+(\d+)\s+words?\b|\b(\d+)\s+words?\s+(?:or less|or fewer|max(?:imum)?)\b/i;
+const AUDIENCE = /\b(?:e-?mails?|proposals?|messages?|outreach|decks?|notes?|posts?|ads?|scripts?)\s+(?:to|for)\s+([a-z][a-z-]*(?:\s+[a-z][a-z-]*){0,2}?)(?=\s+(?:under|in|with|about|that|who|should|must|is|are|at|on|before|after|short|shorter|brief|simple|concise|clear|tight|casual|formal|friendly|plain|warm|specific|focused)\b|[,.;:]|$)/i;
+
+export function deriveSpec(ws: Workspace, l: Item): RuleSpec {
+  const title = l.title.trim();
+  const low = title.toLowerCase();
+  const account = l.scope.startsWith("account:") ? l.scope.slice(8) : l.account;
+  const place = account ? ws.accounts.find((a) => a.slug === account) : undefined;
+  const project = place?.kind === "project";
+  const named = [...new Set([...(l.tasks ?? []), ...classifyTask(title)])];
+  const types = named.length ? named : ["any"];
+  const checks: RuleCheck[] = [];
+  const lim = title.match(LIMIT);
+  if (lim) checks.push({ type: "word_limit", max: Number(lim[1] ?? lim[2]) });
+  const neg = /^(never|don'?t|do not|no|avoid)\b/.test(low);
+  const quote = title.match(/["“'‘]([^"”'’]{2,60})["”'’]/)?.[1];
+  if (neg && /exclamation/.test(low)) checks.push({ type: "must_not_include", pattern: "!" });
+  else if (neg && quote) checks.push({ type: "must_not_include", pattern: quote });
+  if (!checks.length) checks.push({ type: "rule_text" });
+  // "to gym owners" is an audience; "to two pages" or "to 90 words" is a length.
+  const who = named.length ? title.match(AUDIENCE)?.[1]?.trim() : undefined;
+  const audience = who && !/^(\d|one|two|three|four|five|six|seven|eight|nine|ten|a|an|the|half)\b/i.test(who) && !/\b(pages?|words?|lines?|sentences?|paragraphs?|minutes?|slides?|bullets?|points?)\b/i.test(who) ? who : undefined;
+  return {
+    why: "",
+    applies_when: { task_types: types, ...(audience ? { audience } : {}), ...(place ? { accounts_or_segments: [`${project ? "project" : "account"}: ${place.name}`] } : {}) },
+    // Narrow by default: a client rule never reaches prompts, code, internal docs, school or personal work.
+    never_applies_to: project ? [] : [...NON_CLIENT].filter((t) => !named.includes(t) && t !== "other"),
+    checks, strength: l.status === "trial" ? "soft" : "default",
+    examples: { fires_on: "", does_not_fire_on: "" },
+    derived: true,
+  };
+}
+
+export const specOf = (ws: Workspace, l: Item): RuleSpec => l.spec ?? deriveSpec(ws, l);
+
+// ---------- writing a spec: checks and the self-test ----------
+
+export type SpecInput = {
+  why?: string;
+  applies_when?: { task_types?: string[]; audience?: string; accounts_or_segments?: string[]; channel?: string };
+  never_applies_to?: string[];
+  checks?: { type: string; max?: number; pattern?: string; test?: string }[];
+  strength?: string;
+  bends_when?: string;
+  examples?: { fires_on?: string; does_not_fire_on?: string };
+};
+
+const cases = (s: string) => s.split(/;|\n/).map((x) => x.trim()).filter(Boolean);
+
+// Run the rule on one example the way the pre-send check would (the example stands in for task and draft).
+export function firesOn(spec: RuleSpec, example: string): string | undefined {
+  const f = fit(spec, { taskTypes: classifyTask(example), text: example });
+  if (f.fit !== "yes") return undefined;
+  for (const c of spec.checks) { const why = verify(c, example); if (why) return why; }
+  return undefined;
+}
+
+// The self-test: the rule must not fire on its own "does not fire" examples.
+export function selfTest(spec: RuleSpec): string | undefined {
+  for (const c of cases(spec.examples.does_not_fire_on)) {
+    const why = firesOn(spec, c);
+    if (why) return `its check fires on its own "does not fire" example ("${c.slice(0, 80)}": ${why}). Narrow applies_when or add to never_applies_to`;
+  }
+  return undefined;
+}
+
+// Validate and normalise what the AI wrote. Errors are plain sentences the AI can act on.
+export function parseSpec(input: SpecInput | undefined, opts: { source?: string } = {}): { spec?: RuleSpec; errors: string[] } {
+  const errors: string[] = [];
+  const aw = input?.applies_when;
+  if (!input || !aw) return { errors: ["a lesson needs applies_when. If you can't tell where it applies, use only the task type and the account or segment of the run it came from; never everywhere"] };
+  const raw = (aw.task_types ?? []).map((t) => String(t));
+  const types = [...new Set(raw.map(toType).filter((t): t is string => !!t))];
+  const unknown = raw.filter((t) => !toType(t));
+  if (unknown.length) errors.push(`unknown task_types ${unknown.map((u) => `"${u}"`).join(", ")}: use ${SPEC_TYPES.join(", ")}`);
+  const where = (aw.accounts_or_segments ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
+  const audience = aw.audience?.trim() || undefined;
+  if (!types.length && !where.length) errors.push("applies_when needs task_types (or accounts_or_segments)");
+  const never = [...new Set((input.never_applies_to ?? []).map(toType).filter((t): t is string => !!t && t !== "any"))];
+  if (types.includes("any") && !never.length && !where.length && !audience) errors.push('"any" is everywhere: name the task types, or list never_applies_to (e.g. build_prompt, code, school)');
+  const why = input.why?.trim();
+  if (!why) errors.push("why is missing: one line on why the rule exists");
+  const checks: RuleCheck[] = [];
+  for (const c of input.checks ?? []) {
+    if (c.type === "word_limit" && Number.isFinite(c.max) && c.max! > 0 && c.max! <= 20000) checks.push({ type: "word_limit", max: Math.round(c.max!) });
+    else if ((c.type === "must_not_include" || c.type === "must_include") && c.pattern?.trim() && alternatives(c.pattern).length) checks.push({ type: c.type, pattern: alternatives(c.pattern.slice(0, 200)).join("|") });
+    else if (c.type === "judgment" && c.test?.trim()) checks.push({ type: "judgment", test: c.test.trim().slice(0, 300) });
+    else errors.push(`check ${JSON.stringify(c).slice(0, 80)} isn't valid: word_limit needs max, must_not_include/must_include need pattern, judgment needs test`);
+  }
+  if (!checks.length && !(input.checks ?? []).length) errors.push("checks is empty: add at least one (word_limit, must_not_include, must_include or judgment)");
+  const fires = input.examples?.fires_on?.trim(), not = input.examples?.does_not_fire_on?.trim();
+  if (!fires || !not) errors.push("examples needs both fires_on and does_not_fire_on");
+  if (errors.length) return { errors };
+  const strength = input.strength === "hard" || input.strength === "soft" ? input.strength : "default";
+  const spec: RuleSpec = {
+    why: why!.slice(0, 300),
+    applies_when: { task_types: types, ...(audience ? { audience: audience.slice(0, 80) } : {}), ...(where.length ? { accounts_or_segments: where } : {}), ...(aw.channel?.trim() ? { channel: aw.channel.trim().slice(0, 40) } : {}) },
+    never_applies_to: never,
+    checks, strength,
+    ...(input.bends_when?.trim() ? { bends_when: input.bends_when.trim().slice(0, 300) } : {}),
+    examples: { fires_on: fires!.slice(0, 400), does_not_fire_on: not!.slice(0, 400) },
+    ...(opts.source ? { source: opts.source } : {}),
+  };
+  const failed = selfTest(spec);
+  return failed ? { errors: [failed] } : { spec, errors: [] };
+}
+
+// ---------- plain words for people ----------
+
+const plural = (t: string) => { const s = shortLabel(t); return /s$/.test(s) ? s : /(email|proposal|post|deck|one-pager|battlecard|call script|ad plan|launch plan|build prompt|internal doc|exec briefing)$/.test(s) ? `${s}s` : s; };
+
+// "cold emails to gym owners" / "proposals · Acme" / "any client work"
+export function appliesTo(spec: RuleSpec, opts: { short?: boolean } = {}): string {
+  const types = spec.applies_when.task_types;
+  const what = types.includes("any") ? (spec.never_applies_to.some((t) => NON_CLIENT.has(t)) ? "any client work" : "any work") : types.map(plural).join(", ");
+  const who = spec.applies_when.audience ? ` to ${spec.applies_when.audience}` : "";
+  const where = spec.applies_when.accounts_or_segments?.length ? ` · ${spec.applies_when.accounts_or_segments.map((w) => w.replace(/^(account|segment|project)\s*:\s*/i, "")).join(", ")}` : "";
+  return opts.short ? `${what}${who}${where}`.trim() : `${what}${who}${where}`;
+}
+
+// What the server checks, in a few words: "≤80 words; never "calendar""
+export function checkLine(c: RuleCheck): string {
+  if (c.type === "word_limit") return `≤${c.max} words`;
+  if (c.type === "must_not_include") return c.pattern === "!" ? "no exclamation marks" : `never ${alternatives(c.pattern).map((p) => `"${p}"`).join(" or ")}`;
+  if (c.type === "must_include") return `includes ${alternatives(c.pattern).map((p) => `"${p}"`).join(" or ")}`;
+  if (c.type === "judgment") return c.test;
+  return "read from the rule's words";
+}
+
+// Rank for precedence: account > segment > team (and personal); newer wins a tie.
+export function rank(l: Item, spec: RuleSpec): number {
+  if (l.scope.startsWith("account:") || l.account || spec.applies_when.accounts_or_segments?.some((w) => /^(account|project)\s*:/i.test(w))) return 3;
+  if (spec.applies_when.accounts_or_segments?.length || spec.applies_when.audience) return 2;
+  return l.scope === "me" ? 1 : 0;
+}

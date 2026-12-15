@@ -27,3 +27,15 @@ export function tools(user = "xander") {
   };
 }
 
+
+// A valid hidden rule spec for tests: any client work, never build prompts or code; a judgment check only.
+export function spec(task_types: string[] = ["any"], extra: Record<string, unknown> = {}) {
+  return {
+    why: "The team learned it from a correction.",
+    applies_when: { task_types },
+    never_applies_to: ["build_prompt", "code"],
+    checks: [{ type: "judgment", test: "Does the draft follow it?" }],
+    examples: { fires_on: "A cold email that ignores it.", does_not_fire_on: "A build prompt for Claude Code; a school essay" },
+    ...extra,
+  };
+}

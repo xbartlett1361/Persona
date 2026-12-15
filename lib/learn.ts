@@ -6,7 +6,7 @@
 //  - The same personal fix made by two or more people (a team lesson).
 // Every candidate keeps its evidence and only shows once it crosses the threshold.
 // Pure functions: the callers load and save.
-import type { Workspace, Item, Run, Evidence, SentChange, Scope } from "./types";
+import type { Workspace, Item, Run, Evidence, SentChange, Scope, RuleSpec } from "./types";
 import { norm, words, contentWords, similarity, sameRule, isDraft } from "./brain";
 import { newId, now } from "./util";
 import { TASK_TYPES } from "./routing";
@@ -228,7 +228,7 @@ export function contradicts(a: string, b: string): boolean {
 const live = (l: Item) => l.type === "lesson" && (l.status === "active" || l.status === "trial");
 
 // Add one sighting. Returns the records to save: a new or updated candidate, or the existing lesson seen again.
-export function addCandidate(ws: Workspace, c: { text: string; scope: Scope; owner: string; account?: string; tasks?: string[]; evidence: Evidence; body?: string }): Item | undefined {
+export function addCandidate(ws: Workspace, c: { text: string; scope: Scope; owner: string; account?: string; tasks?: string[]; evidence: Evidence; body?: string; spec?: RuleSpec }): Item | undefined {
   const text = c.text.trim().replace(/\s+/g, " ").slice(0, 300);
   if (!text) return undefined;
   const lessons = ws.items.filter((i) => i.type === "lesson" && (!i.sample || ws.config.demoMode));
@@ -237,12 +237,13 @@ export function addCandidate(ws: Workspace, c: { text: string; scope: Scope; own
   const known = lessons.find((i) => live(i) && sameScope(i) && sameRule(i.title, text));
   if (known) return { ...known, evidence: [...(known.evidence ?? []), c.evidence].slice(-50) };
   const open = lessons.find((i) => i.status === "pending" && i.source === "learned" && sameRule(i.title, text));
-  if (open) return { ...open, evidence: [...(open.evidence ?? []), c.evidence].slice(-50) };
+  if (open) return { ...open, evidence: [...(open.evidence ?? []), c.evidence].slice(-50), ...(c.spec ? { spec: c.spec } : {}) };
   const clash = lessons.find((i) => live(i) && contradicts(i.title, text));
   return {
     id: newId("l-"), type: "lesson", scope: c.scope, owner: c.owner, title: text, body: c.body ?? "", source: "learned", status: "pending",
     account: undefined, tasks: c.tasks, evidence: [c.evidence], createdAt: now(), updatedAt: now(),
     ...(clash ? { conflict: { with: clash.id, at: now() } } : {}),
+    ...(c.spec ? { spec: c.spec } : {}),
   };
 }
 

@@ -28,13 +28,14 @@ test('"write a cold email" includes the email skill and the outbound system', ()
   assert.ok(!h.includes("meta ads system"), "ads system shouldn't load for a cold email");
 });
 
-test("task_type overrides the keyword rules, and an unclear task loads every skill", () => {
+test("task_type overrides the keyword rules; unclear never loads everything: voice and hard rules only, then it asks", () => {
   const ws = kitWs();
   const forced = headings(buildContext(ws, { user: "xander", task: "Help with Acme", taskType: "ad_plan" }).markdown);
   assert.ok(forced.includes("meta ads system") && !forced.includes("email"));
   const unclear = buildContext(ws, { user: "xander", task: "Help me with Acme" });
-  assert.match(unclear.markdown, /Task type: unclear/);
-  assert.ok(headings(unclear.markdown).includes("meta ads system"));
+  assert.match(unclear.markdown, /Task type: unclear\. Persona loaded only voice, hard rules and rules with no task-type limit\. Before drafting, call get_context again with task_type/);
+  const h = headings(unclear.markdown);
+  assert.ok(!h.includes("meta ads system") && !h.includes("email") && h.includes("design"), JSON.stringify(h));
 });
 
 test("the run log says why each item was chosen", () => {

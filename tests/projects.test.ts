@@ -10,7 +10,7 @@ import { pinned } from "../lib/scope";
 import { saveFile } from "../lib/files";
 import { looksLikeProject, projectCandidates, moveKind, keepAsAccount, dropsOnMove } from "../lib/projects";
 import { POST as vaultPOST } from "../app/api/[secret]/vault/route";
-import { realWs, account, item, tools } from "./helpers";
+import { realWs, account, item, tools, spec } from "./helpers";
 
 process.env.DEMO_SECRET = "master-secret-for-tests";
 const ctx = { params: Promise.resolve({ secret: "master-secret-for-tests" }) };
@@ -54,7 +54,7 @@ test("HIS 319: get_context asks (needs_confirmation, suggested Project) and crea
   w = await ws();
   assert.deepEqual(w.accounts.find((a) => a.slug === p.slug)!.signals, {});
   // A project lesson, a project file.
-  await call("save_lesson", { rule: "Cite primary sources in Chicago style.", scope: "team", client: "HIS 319" });
+  await call("save_lesson", { spec: spec(), rule: "Cite primary sources in Chicago style.", scope: "team", client: "HIS 319" });
   await pinned(() => saveFile({ filename: "HIS 319 syllabus.md", bytes: strToU8("# Syllabus\nWeek 3: the Marshall Plan."), owner: "xander", source: "vault-upload", destination: `account:${p.slug}` }));
 
   const c = await call("get_context", { task: "Outline my essay on the Marshall Plan", project: "HIS 319" });

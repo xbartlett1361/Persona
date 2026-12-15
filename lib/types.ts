@@ -50,6 +50,34 @@ export type Item = {
   play?: Play; // plays
   starter?: boolean; // a starter-kit default, not learned from this team's work
   work?: { formula: string; angle?: string }; // examples: the deliverable type and angle this account got
+  spec?: RuleSpec; // lessons: the hidden spec (where it applies, why, how it's checked). Users see only the title
+};
+
+// ---------- hidden rule specs (lessons) ----------
+// The user sees one plain line (the lesson's title). Behind it, the AI and the server both read this.
+// word_limit, must_not_include and must_include are checked by the server; judgment goes back to the AI as a question.
+// rule_text: an old lesson with no spec yet; the server reads the rule's own words until "Tidy my rules" writes one.
+export type RuleCheck =
+  | { type: "word_limit"; max: number }
+  | { type: "must_not_include"; pattern: string } // "calendar|cal.com": literal alternatives, any case
+  | { type: "must_include"; pattern: string }
+  | { type: "judgment"; test: string }
+  | { type: "rule_text" };
+export type RuleSpec = {
+  why: string;
+  applies_when: {
+    task_types: string[]; // task type ids; "any" = every type not in never_applies_to
+    audience?: string; // "gym owners"
+    accounts_or_segments?: string[]; // "account: Acme", "segment: Owner-led SMB"
+    channel?: string; // "email"
+  };
+  never_applies_to: string[]; // task type ids
+  checks: RuleCheck[];
+  strength: "hard" | "default" | "soft";
+  bends_when?: string;
+  examples: { fires_on: string; does_not_fire_on: string };
+  source?: string; // "run r-…, Dec 2026"
+  derived?: boolean; // guessed from the rule's own words: no spec written yet
 };
 
 // ---------- the onboarding model: seven objects ----------
@@ -168,7 +196,7 @@ export type Review = {
   rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[]; play?: string };
   taste_points: string[];
   next_prompts: string[];
-  lessons: { text: string; suggested_scope: "me" | "team" | "account"; why?: string }[];
+  lessons: { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: RuleSpec }[];
   receipt?: { applied: string[]; avoided: string[]; text?: string };
   misses?: { id: string; title: string; why: string }[]; // lessons the draft breaks (pre-send check)
   automations: { title: string; what_it_saves: string; setup_questions: string[] }[];

@@ -5,7 +5,8 @@
 // Bundled into lib/cards-html.generated.ts by scripts/build-cards.mjs.
 import { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } from "@modelcontextprotocol/ext-apps";
 
-type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string };
+import type { RuleSpec } from "../lib/types";
+type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: RuleSpec }; // spec: the hidden rule spec, passed back to save_lesson
 type Idea = { title: string; what_it_saves: string; setup_questions: string[]; body?: string };
 export type FileProposal = { file_id: string; filename: string; destination: string; label: string; summary?: string; why?: string };
 export type ReviewData = {
@@ -23,6 +24,8 @@ export type ReviewData = {
   receipt?: string; // "Applied 4 team lessons · avoided 2 past corrections." (absent when nothing applied)
   misses?: { id: string; title: string; why: string }[]; // lessons this draft breaks (pre-send check)
   misses_line?: string; // "Breaks 1 lesson: price on page 1. Fix?"
+  questions?: string[]; // judgment checks, for the AI (not shown on the card)
+  rejected?: { text: string; why: string }[]; // proposed lessons whose spec failed (for the AI; not shown)
   fix?: string; // what Fix asks the AI to do
   files?: FileProposal[]; // holding-space files the AI proposes to file (Process my notes)
   places?: { id: string; label: string }[]; // where a file can go
@@ -45,7 +48,13 @@ export type SaveData = {
   note?: string;
   max: number; // bytes per file from here
 };
-type Data = ReviewData | ProfileData | SaveData;
+// tidy_rules: the rules whose scope changed, one line each.
+export type RulesData = {
+  kind: "rules"; vault?: string; saved: number; left: number;
+  changed: { rule: string; before: string; after: string }[];
+  rejected: { rule: string; why: string }[]; // for the AI; not shown
+};
+type Data = ReviewData | ProfileData | SaveData | RulesData;
 
 const READ_ONLY = "Saving isn't available in this app. Open the vault to save.";
 const root = document.getElementById("root")!;
@@ -132,7 +141,7 @@ function lessonRow(d: ReviewData, l: Lesson, n: number): HTMLElement {
     lock(actions, true);
     status.textContent = "…";
     try {
-      await call("save_lesson", { rule: l.text, scope, run_id: d.run_id, ...(scope === "team" && forAccount ? { client: forAccount } : {}) });
+      await call("save_lesson", { rule: l.text, scope, run_id: d.run_id, ...(scope === "team" && forAccount ? { client: forAccount } : {}), ...(l.spec ? { spec: l.spec } : {}) });
       actions.remove();
       status.replaceChildren(h("span", { class: "ok" }, `✓ ${scope === "me" ? "Me" : forAccount ?? "Team"}`));
       row.classList.add("done"); flash(row);
@@ -365,6 +374,18 @@ function profile(d: ProfileData) {
   );
 }
 
+// ---------- rules tidied (tidy_rules) ----------
+function rulesCard(d: RulesData) {
+  const rows = d.changed.slice(0, 50).map((c) => h("div", { class: "row" },
+    h("div", { class: "main" }, h("div", { class: "text" }, c.rule), h("div", { class: "why" }, `${c.before} → ${c.after}`))));
+  root.replaceChildren(
+    h("h2", {}, "Rules tidied"),
+    h("p", { class: "receipt" }, `${d.saved} rules · ${d.changed.length} scope${d.changed.length === 1 ? "" : "s"} changed${d.left ? ` · ${d.left} left` : ""}`),
+    ...(rows.length ? rows : [h("p", { class: "empty" }, "No scope changed.")]),
+    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
+  );
+}
+
 // ---------- save box (open_save_box) ----------
 const mb = (n: number) => (n >= 1_000_000 ? `${(n / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -493,6 +514,7 @@ function render(data: unknown) {
   if (d.kind === "review") review(d);
   else if (d.kind === "profile") profile(d);
   else if (d.kind === "save") saveBox(d);
+  else if (d.kind === "rules") rulesCard(d);
 }
 
 app.ontoolresult = (r) => {

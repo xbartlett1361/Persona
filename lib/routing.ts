@@ -4,8 +4,11 @@
 // To teach Persona a new kind of task, add a line here.
 
 export const TASK_TYPES: Record<string, { label: string; keywords: RegExp }> = {
+  // Work that isn't for a client. A build prompt or code is what's being made, even when it talks about emails.
+  build_prompt: { label: "Build prompt", keywords: /\b(build prompts?|(write|draft) (a |the |me a )?prompt|prompt for (claude|claude code|cursor|codex|chatgpt|an? (ai|agent|llm|coding agent))|claude code|cursor|codex|system prompt|agent prompt|implementation prompt|spec for (claude|cursor|codex|an? (ai|agent)))\b/ },
+  code: { label: "Code", keywords: /\b(code|coding|debug|refactor|bug ?fix|typescript|javascript|python|sql query|regex|unit tests?|pull request|stack trace|api endpoint)\b/ },
   proposal: { label: "Proposal / plan", keywords: /\b(proposals?|growth plan|outbound plan|plan pdf|statement of work|sow|scope of work|pitch doc|strategy doc)\b/ },
-  cold_email: { label: "Cold email / outbound", keywords: /\b(cold (e-?mail|outreach|message)|outbound|outreach|prospecting|sequence|first touch)\b/ },
+  cold_email: { label: "Cold email / outbound", keywords: /\b(cold (e-?mails?|outreach|messages?)|outbound|outreach|prospecting|sequence|first touch)\b/ },
   email: { label: "Email / reply", keywords: /\b(e-?mails?|reply|follow[- ]?up|intro note|thank[- ]you note|nudge)\b/ },
   call_script: { label: "Call script / call prep", keywords: /\b(call scripts?|cold call|discovery call|call prep|talk track|objections?)\b/ },
   research: { label: "Research", keywords: /\b(research|look up|dossier|competitors?|analy[sz]e|teardown|find out)\b/ },
@@ -16,21 +19,34 @@ export const TASK_TYPES: Record<string, { label: string; keywords: RegExp }> = {
   exec_briefing: { label: "Exec briefing", keywords: /\b(exec(utive)? (briefing|brief|summary)|briefing|board (memo|update))\b/ },
   launch_plan: { label: "Launch plan", keywords: /\b(launch plan|launch|go[- ]to[- ]market plan|gtm plan|release plan)\b/ },
   post: { label: "Social post", keywords: /\b(linkedin post|post|tweet|thread|caption|content calendar)\b/ },
+  internal_doc: { label: "Internal doc", keywords: /\b(internal (docs?|notes?|memo|update|wiki|faq)|meeting notes|team update|standup|retro|sop|runbook|notes for (the |my )?team)\b/ },
+  school: { label: "School work", keywords: /\b(essays?|homework|assignment|problem set|pset|lecture|exam|midterm|syllabus|professor|thesis|term paper|reading response|for (my|a) class)\b/ },
+  personal: { label: "Personal", keywords: /\b(personal|my (mom|dad|mother|father|family|girlfriend|boyfriend|partner|wife|husband|friend|landlord)|birthday|wedding|vacation|journal|workout|diet|grocery|apartment)\b/ },
+  other: { label: "Other", keywords: /(?!)/ }, // never detected; the AI passes it
 };
+
+// Not client work: client rules (emails, proposals, ads...) never load for these unless a rule names them.
+export const NON_CLIENT = new Set(["build_prompt", "code", "internal_doc", "school", "personal", "other"]);
+// What's being made, whatever it talks about: "a build prompt for the email feature" is a build prompt.
+const DOMINANT = new Set(["build_prompt", "code"]);
+const COURSE = /\b[A-Z]{2,5}[\s-]?\d{3}[A-Z]?\b/; // HIS 319
+export const shortLabel = (t: string) => (TASK_TYPES[t]?.label ?? t).split(" / ")[0].toLowerCase();
 
 // Which task types a piece of text asks for. Order matters only for the "main" type.
 export function classifyTask(text: string): string[] {
   const t = text.toLowerCase();
   // "cold email" also matches plain "email": both are kept (cold first, by list order).
-  return Object.entries(TASK_TYPES).filter(([, v]) => v.keywords.test(t)).map(([k]) => k);
+  const hits = Object.entries(TASK_TYPES).filter(([k, v]) => v.keywords.test(t) || (k === "school" && COURSE.test(text))).map(([k]) => k);
+  const lead = hits.filter((k) => DOMINANT.has(k));
+  return lead.length ? lead : hits;
 }
 
 // Should this item load for these task types? Always-items and untagged items: yes.
-// No task type recognised: load every skill/system rather than guess wrong.
+// No task type recognised: only what has no task-type limit; get_context then asks for the type.
 export function routeItem(item: { always?: boolean; tasks?: string[] }, taskTypes: string[]): { ok: boolean; why: string } {
   if (item.always) return { ok: true, why: "always included (voice, design or hard rules)" };
   if (!item.tasks?.length) return { ok: true, why: "not tagged to a task type, so always included" };
-  if (!taskTypes.length) return { ok: true, why: "task type unclear, so every skill was loaded" };
+  if (!taskTypes.length) return { ok: false, why: "" };
   const hit = item.tasks.find((t) => taskTypes.includes(t));
   return hit ? { ok: true, why: `serves ${TASK_TYPES[hit]?.label.toLowerCase() ?? hit} tasks` } : { ok: false, why: "" };
 }

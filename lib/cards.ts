@@ -10,7 +10,8 @@ import type { ReviewData, ProfileData, ProfilePart, FileProposal, SaveData } fro
 import { FIXED, parseDestination, destinationLabel } from "./files-shared";
 import { canSeeAccount } from "./context";
 import { receipt as receiptFor } from "./brain";
-import { checkRun, missesLine, fixPrompt } from "./check";
+import { checkRunFull, missesLine, fixPrompt } from "./check";
+import { parseSpec, type SpecInput } from "./specs";
 import { repeatedInstructions } from "./learn";
 import { playLine, playsOf, segmentsOf, sameLabel, accountLabel, correctionBody, correctionKey } from "./model";
 import { MAX_CORRECTIONS } from "./onboard-shared";
@@ -21,6 +22,7 @@ export const CARD = {
   review: "ui://persona/review.html",
   profile: "ui://persona/profile.html",
   save: "ui://persona/save.html",
+  rules: "ui://persona/rules.html",
 } as const;
 export type CardKind = keyof typeof CARD;
 
@@ -42,7 +44,7 @@ export type ReviewInput = {
   rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[]; play?: string };
   taste_points?: string[];
   next_prompts?: string[];
-  proposed_lessons?: { text: string; suggested_scope: "me" | "team" | "account"; why?: string }[];
+  proposed_lessons?: { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: SpecInput }[];
   automation_ideas?: { title: string; what_it_saves: string; setup_questions: string[] }[];
   draft?: string;
   fixed?: boolean;
@@ -79,12 +81,23 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
   const taskTypes = run?.taskType && TASK_TYPES[run.taskType] ? [run.taskType] : [];
   const rec = lessonsOnly ? undefined : receiptFor(ws, run, input.rationale?.rules_applied);
   // 3.1 pre-send check: the lessons this draft breaks, on top of the card, with a Fix button.
-  const misses = lessonsOnly ? [] : checkRun(ws, run, input.draft?.trim() || run?.output, input.lesson_misses);
+  const { misses, questions } = lessonsOnly ? { misses: [], questions: [] } : checkRunFull(ws, run, input.draft?.trim() || run?.output, input.lesson_misses);
+  // Every proposed lesson needs its hidden spec; one that fails its own self-test isn't proposed.
+  const source = run ? `run ${run.id}, ${new Date(run.createdAt).toLocaleString("en-US", { month: "short", year: "numeric" })}` : undefined;
+  const lessons: ReviewData["lessons"] = [];
+  const rejected: { text: string; why: string }[] = [];
+  for (const l of (input.proposed_lessons ?? []).filter((x) => x.text.trim())) {
+    const r = parseSpec(l.spec, { source });
+    if (r.spec) lessons.push({ text: l.text.trim(), suggested_scope: l.suggested_scope, ...(l.why ? { why: l.why } : {}), spec: r.spec });
+    else rejected.push({ text: l.text.trim(), why: r.errors.join("; ") });
+  }
   return {
     kind: "review",
     run_id: input.run_id,
     ...(rec?.text ? { receipt: rec.text } : {}),
     ...(misses.length ? { misses, misses_line: missesLine(misses), fix: fixPrompt(input.run_id, misses) } : {}),
+    ...(questions.length ? { questions: questions.map((q) => `${q.test} (${q.title})`) } : {}),
+    ...(rejected.length ? { rejected } : {}),
     vault,
     account: name ? { name, url: acct ? vaultUrl(vault, `?account=${encodeURIComponent(acct.slug)}`) : undefined } : undefined,
     task_types: taskTypes,
@@ -99,7 +112,7 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
       : undefined,
     taste_points: input.taste_points ?? [],
     next_prompts: input.next_prompts ?? [],
-    lessons: (input.proposed_lessons ?? []).filter((l) => l.text.trim()),
+    lessons,
     automations: [...repeatIdea(ws, run), ...(input.automation_ideas ?? [])].slice(0, 3),
     lessons_only: lessonsOnly,
     ...(input.file_proposals?.length ? { files: fileProposals(ws, input), places: placesFor(ws, user) } : {}),
@@ -149,6 +162,8 @@ export function reviewText(d: ReviewData): string {
     ...(d.receipt ? ["", d.receipt] : []),
   ];
   if (d.misses?.length) out.push("", "BREAKS A LESSON", ...d.misses.map((m) => `- ${m.title} (now: ${m.why})`), 'If the user replies "fix": revise the draft to follow these, then call review_output again with fixed: true and the new draft.');
+  if (d.questions?.length) out.push("", "CHECK YOURSELF (judgment rules: answer each honestly; if one fails, revise and call review_output again)", ...d.questions.map((q) => `- ${q}`));
+  if (d.rejected?.length) out.push("", "NOT PROPOSED (fix the spec and call review_output again with only these lessons)", ...d.rejected.map((r) => `- "${r.text}": ${r.why}`));
   if (d.rationale && !d.lessons_only) {
     out.push("", "WHY IT LOOKS LIKE THIS", `- Account type: ${d.rationale.account_type}`);
     out.push(`- Matched past work: ${d.rationale.matched?.name ?? d.rationale.matched_past_work ?? "none"}`);
@@ -172,7 +187,7 @@ export function reviewText(d: ReviewData): string {
   out.push(
     "",
     "--- how to act on replies ---",
-    `Me / Team → save_lesson(rule, scope "me" or "team", run_id "${d.run_id}"; for a lesson suggested for this account, add client).`,
+    `Me / Team → save_lesson(rule, scope "me" or "team", run_id "${d.run_id}", spec exactly as you proposed it; for a lesson suggested for this account, add client).`,
     "Skip → nothing. Build → ask its setup questions, then create_skill(title, scope, task_types, body_markdown with the answers, run_id).",
     ...(d.files?.length ? ["File → file_to(file_id, destination, summary). Skip a file → leave it in the Inbox."] : []),
     "Never ask about lessons or automations as separate chat questions: they live in this card.",

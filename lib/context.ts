@@ -9,7 +9,8 @@
 //  - Sample (demo) data only in demo mode, so it can never leak into real work.
 import type { Workspace, Item, Account, RunItem, Run } from "./types";
 import { resolveAccount, newId, now } from "./util";
-import { classifyTask, routeItem, TASK_TYPES } from "./routing";
+import { classifyTask, routeItem, TASK_TYPES, NON_CLIENT, shortLabel } from "./routing";
+import { specOf, fit, checkLine, verifiable, type RuleCtx } from "./specs";
 import { axesOf, closestAccount, similarity } from "./accounts";
 import { pickFiles, fileRunItems, filesMarkdown } from "./files-context";
 import { playFor, playLine, playMarkdown } from "./model";
@@ -74,7 +75,13 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     .map((i) => ({ i, r: routeItem(i, taskTypes) }))
     .filter((x) => x.r.ok)
     .sort((a, b) => Number(!a.i.always) - Number(!b.i.always) || ORDER[a.i.type] - ORDER[b.i.type]);
-  const lessons = live.filter((i) => i.type === "lesson");
+  // Rules: each lesson's spec says where it applies. Only the ones for this task load; the ones that
+  // might (right type, another audience) are named; the rest are counted.
+  const ruleCtx: RuleCtx = { taskTypes, account: account ? { slug: account.slug, name: account.name, group: account.group, brief: account.brief, kind: account.kind } : undefined, text: task };
+  const rated = live.filter((i) => i.type === "lesson").map((l) => { const spec = specOf(ws, l); return { l, spec, f: fit(spec, ruleCtx) }; });
+  const lessons = rated.filter((r) => r.f.fit === "yes").map((r) => r.l);
+  const maybeRules = rated.filter((r) => r.f.fit === "maybe");
+  const leftOut = rated.filter((r) => r.f.fit === "no");
 
   // Examples, layer 1: this account's own work (full content).
   const own = live.filter((i) => i.type === "example" && accountSlug && i.scope === `account:${accountSlug}`).reverse().slice(0, 2);
@@ -146,8 +153,8 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const out: string[] = [];
   out.push(`Persona loaded ${used.length} items: ${loaded.join(", ") || "nothing yet"}`);
   out.push(taskTypes.length
-    ? `Task type: ${taskTypes.map((t) => TASK_TYPES[t].label).join(", ")}. Persona picked the playbook for it; you don't need to ask for a system by name.`
-    : "Task type: unclear, so every team skill and system was loaded.");
+    ? `Task type: ${taskTypes.map((t) => TASK_TYPES[t].label).join(", ")}. Persona picked the playbook for it; you don't need to ask for a system by name.${taskTypes.every((t) => NON_CLIENT.has(t)) ? " This isn't client work: client rules (emails, proposals, ads) don't apply." : ""}`
+    : `Task type: unclear. Persona loaded only voice, hard rules and rules with no task-type limit. Before drafting, call get_context again with task_type (one of: ${Object.keys(TASK_TYPES).join(", ")}).`);
   out.push(`Run ID: ${run.id} (pass it to review_output after the draft, and to record_outcome when the user reports how this went)`);
   out.push(
     "",
@@ -156,7 +163,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
       ? "1. This is a project, not a client: no signals, segments or plays apply. Use its brief, files and lessons."
       : "1. Diagnose first: state the account's diagnosis in one line (its signals and group) before drafting.",
     "2. Reuse reasoning, never sentences: pattern notes from other clients show structure and angle only. Never copy their wording and never name them.",
-    "3. Lessons are hard rules; they override the skills and your defaults. Lessons marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one.",
+    "3. Rules under Checks and Judgment rules apply to this task; they override the skills and your defaults. Rules marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one. Don't apply rules listed as probably not for this task unless the user asks.",
     "4. If a play is given below, use its formula and its angle, and say so in the rationale.",
     "5. Mark the lines only a person can write (a personal opener, their own story, a relationship detail) as [[YOU: what goes here]].",
     "6. After the draft you MUST call review_output with this run ID: the rationale (see the bottom; list in rules_applied every lesson you followed, in its own words), the draft itself, where the user's taste matters, 2-3 next prompts, lessons worth saving and up to 2 automation ideas. Lessons and suggestions go in that card, never as questions in chat. Don't recite this context or paste the rationale in chat.",
@@ -171,10 +178,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     out.push("", "## Team voice and playbook");
     for (const { i } of playbook) out.push(`### ${i.title}`, i.body);
   }
-  if (lessons.length) {
-    out.push("", "## Lessons (follow every one of these)");
-    for (const l of lessons) out.push(`- ${lessonTag(ws, l)}${l.status === "trial" ? " (trial)" : ""} ${l.title}`);
-  }
+  out.push(...rulesMarkdown(ws, rated.filter((r) => r.f.fit === "yes"), maybeRules.map((r) => r.l), leftOut, taskTypes));
 
   out.push("");
   if (!asked && req.pending) {
@@ -223,6 +227,49 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   );
 
   return { markdown: out.join("\n"), account, used, taskTypes, run };
+}
+
+type Rated = { l: Item; spec: ReturnType<typeof specOf> };
+
+// The rules, grouped for the AI: what the server will verify, what's judgment (with why, when it bends,
+// one example each), what's loaded but probably not for this task (names only), and what was left out.
+function rulesMarkdown(ws: Workspace, on: Rated[], maybe: Item[], off: Rated[], taskTypes: string[]): string[] {
+  const out: string[] = [];
+  const tag = (l: Item) => `${lessonTag(ws, l)}${l.status === "trial" ? " (trial)" : ""}`;
+  const checked = on.filter((r) => r.spec.checks.some(verifiable));
+  const judged = on.filter((r) => !r.spec.checks.some(verifiable) || r.spec.checks.some((c) => c.type === "judgment"));
+  if (on.length || maybe.length || off.length) out.push("", "## Rules for this task");
+  if (checked.length) {
+    out.push("### Checks Persona will verify on the draft");
+    for (const { l, spec } of checked) out.push(`- ${tag(l)} ${l.title} → ${spec.checks.filter(verifiable).map(checkLine).join("; ")}`);
+  }
+  if (judged.length) {
+    out.push("### Judgment rules (follow these; Persona asks you about them after the draft)");
+    for (const { l, spec } of judged) {
+      out.push(`- ${tag(l)} ${l.title}`);
+      const q = spec.checks.filter((c) => c.type === "judgment").map((c) => checkLine(c));
+      const detail = [q.length ? `Test: ${q.join(" ")}` : "", spec.why ? `Why: ${spec.why}` : "", spec.bends_when ? `Bends when: ${spec.bends_when}` : ""].filter(Boolean).join(" · ");
+      if (detail) out.push(`  ${detail}`);
+      const ex = [spec.examples.fires_on ? `Fires on: ${spec.examples.fires_on.split(";")[0].trim()}` : "", spec.examples.does_not_fire_on ? `Doesn't fire on: ${spec.examples.does_not_fire_on.split(";")[0].trim()}` : ""].filter(Boolean).join(" · ");
+      if (ex) out.push(`  ${ex}`);
+    }
+  }
+  if (maybe.length) {
+    out.push("### Loaded but probably not for this task (don't apply these unless the user asks)");
+    for (const l of maybe) out.push(`- ${l.title}`);
+  }
+  if (off.length) {
+    const by = new Map<string, number>();
+    for (const { spec } of off) {
+      const t = spec.applies_when.task_types;
+      const k = t.includes("any") || !t.length ? "general" : shortLabel(t[0]);
+      by.set(k, (by.get(k) ?? 0) + 1);
+    }
+    const parts = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`);
+    const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
+    out.push(`${list} rule${off.length > 1 ? "s" : ""} not loaded: ${taskTypes.length ? `task is ${shortLabel(taskTypes[0])}` : "task type unclear"}.`);
+  }
+  return out;
 }
 
 function lessonTag(ws: Workspace, l: Item): string {

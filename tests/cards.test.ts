@@ -8,7 +8,7 @@ import { loadWorkspace, writeWorkspace } from "../lib/repo";
 import { registerTools } from "../lib/tools";
 import { mcpHandler } from "../lib/mcp";
 import { pinned } from "../lib/scope";
-import { realWs, item, account, at } from "./helpers";
+import { realWs, item, account, at, spec } from "./helpers";
 
 type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> };
 function tools(user = "xander") {
@@ -49,8 +49,8 @@ const fullReview = (run_id: string) => ({
   taste_points: ["The opening line about their launch"],
   next_prompts: ["Make it shorter", "Write the follow-up for day 3"],
   proposed_lessons: [
-    { text: "Lead with the pilot price", suggested_scope: "me", why: "You moved the price up." },
-    { text: "Mention their security review", suggested_scope: "account", why: "Acme asked about it." },
+    { text: "Lead with the pilot price", suggested_scope: "me", why: "You moved the price up.", spec: spec() },
+    { text: "Mention their security review", suggested_scope: "account", why: "Acme asked about it.", spec: spec() },
   ],
   automation_ideas: [{ title: "Prospect research brief", what_it_saves: "20 minutes of tab-hopping per prospect", setup_questions: ["Which sources do you trust?"] }],
 });
@@ -95,7 +95,7 @@ test("review_output returns complete plain text plus card data, and keeps the re
   assert.equal(run.review?.rationale?.account_type, "Enterprise buyer · Deal size: $50K+");
 
   // A later correction: new lessons only, added to the same run.
-  const again = await call("review_output", { run_id: runId, proposed_lessons: [{ text: "Never use exclamation marks", suggested_scope: "team" }] });
+  const again = await call("review_output", { run_id: runId, proposed_lessons: [{ text: "Never use exclamation marks", suggested_scope: "team", spec: spec() }] });
   assert.match(again.text, /NEW LESSONS FROM YOUR CORRECTION/);
   assert.doesNotMatch(again.text, /WHY IT LOOKS LIKE THIS|YOUR 30%/);
   assert.equal((again.data as { lessons_only: boolean }).lessons_only, true);
@@ -109,8 +109,8 @@ test("the card's buttons save lessons and skills with the right scope", async ()
   const call = tools();
   const runId = (await call("get_context", { task: "Draft a proposal for Acme" })).text.match(/Run ID: (\S+)/)![1];
   // What the card sends for Me, Team (account-suggested) and Build for team.
-  await call("save_lesson", { rule: "Lead with the pilot price", scope: "me", run_id: runId });
-  await call("save_lesson", { rule: "Mention their security review", scope: "team", client: "Acme", run_id: runId });
+  await call("save_lesson", { spec: spec(), rule: "Lead with the pilot price", scope: "me", run_id: runId });
+  await call("save_lesson", { spec: spec(), rule: "Mention their security review", scope: "team", client: "Acme", run_id: runId });
   const sk = await call("create_skill", {
     title: "Prospect research brief", scope: "team", task_types: ["proposal"], run_id: runId,
     body_markdown: "What it saves: 20 minutes\n\n## Setup\n- Which sources do you trust? Their blog and LinkedIn",
@@ -185,7 +185,7 @@ test("read-only teammate: the card shows, and its save buttons get the friendly 
   assert.equal(r.error, false);
   assert.ok(r.data);
   for (const [name, args] of [
-    ["save_lesson", { rule: "x", scope: "me" }],
+    ["save_lesson", { spec: spec(), rule: "x", scope: "me" }],
     ["create_skill", { title: "x", scope: "me", task_types: [], body_markdown: "x" }],
     ["correct_profile", { part: "voice", text: "x" }],
   ] as const) {

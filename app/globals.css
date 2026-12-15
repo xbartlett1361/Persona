@@ -705,3 +705,8 @@ table.model tr + tr { border-top: 1px solid var(--line); }
 .drawer-more { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
 .drawer-more > summary.btn.icon { width: 48px; height: 48px; min-height: 48px; padding: 0; display: inline-grid; place-items: center; font-size: 20px; }
 .kind-pick select { font-size: 22px; font-weight: 900; }
+
+/* Lesson ⋯ → Details: the rule's spec in plain words */
+.lesson-details { display: flex; justify-content: flex-end; }
+.rule-spec { width: 100%; font-size: 17px; display: grid; gap: 6px; padding: 10px 0; }
+.rule-spec p { margin: 0; }

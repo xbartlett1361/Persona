@@ -60,8 +60,18 @@ function samples(vault: string, save: SaveData) {
     { id: "lessons", title: "2 · Review card, lessons only (after a correction)", tool: "review_output", html: cardHtml("review"), data: correction, text: reviewText(correction) },
     { id: "profile", title: "3 · What Persona learned about you", tool: "show_learned_profile", html: cardHtml("profile"), data: profile, text: profileText(profile) },
     { id: "save", title: "4 · Save box (this one really saves, as the first member)", tool: "open_save_box", html: cardHtml("save"), data: save, text: "The Persona save box is open in the chat." },
+    { id: "rules", title: "5 · Rules tidied (Tidy my rules)", tool: "tidy_rules", html: cardHtml("rules"), data: rules(vault), text: "Saved 6 specs. 2 scopes changed." },
   ];
 }
+
+// Fictional rules, as tidy_rules shows them: only the ones whose scope changed.
+const rules = (vault: string) => ({
+  kind: "rules" as const, vault, saved: 6, left: 0, rejected: [],
+  changed: [
+    { rule: "Keep cold emails to gym owners under 80 words", before: "cold emails, emails", after: "cold emails to gym owners" },
+    { rule: "Never use exclamation marks", before: "any work", after: "any client work" },
+  ],
+});
 
 export default async function CardsPage({ params }: { params: Promise<{ secret: string }> }) {
   const { secret } = await params;

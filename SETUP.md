@@ -33,7 +33,7 @@ lib/
   repo.ts, kv.ts  Storage (one Redis hash per collection, so simultaneous saves don't collide)
   scope.ts        Which workspace a request reads and writes (the active one)
   workspaces.ts   Create / clone / reset / delete workspaces, auto-delete
-  linking.ts      Every run links to an account: the client given, one named in the task, or a new one
+  linking.ts      Every run links to an account or project: the one given or one named in the task; an unknown name is asked about first
   cards.ts        The in-chat cards: what each shows and its plain-text version
   prompt-library.ts, mcp-prompts.ts   The built-in prompts and the connector's prompt menu
   capture.ts      Capture keys and captured notes
@@ -47,7 +47,10 @@ lib/
   extension.ts    Builds the extension zip
   migrate.ts      One-time upgrade from the old single-document vault (the old copy is kept)
   context.ts      get_context: what the AI may see, routing, two-layer examples, the run record
-  routing.ts      Task types → which skills and systems load
+  routing.ts      Task types → which skills and systems load (client types plus build_prompt, code, internal_doc, school, personal, other)
+  specs.ts        Hidden rule specs: where a lesson applies, its checks, its self-test, the guess for old lessons
+  check.ts        The pre-send check: runs only the rules that apply; judgment checks go back to the AI
+  projects.ts     Projects, and "New account: X? Account / Project / Neither" (never created silently)
   accounts.ts     Axes, signals, similarity, diagnosis, proposed groupings, starter kits
   judging.ts      Lesson stats by group, conflict flags, promotion
   tools.ts        The MCP tools and their descriptions
@@ -154,7 +157,9 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `get_context` | Call first. Loads your voice, the playbook for this task type, lessons, the client brief, and pattern notes from similar past accounts. Records a run and returns its ID. The same task asked again within 12 hours counts as a redraft of the first run. Pass `client` for an account or `project` for a project. A name Persona doesn't know comes back as `needs_confirmation`: nothing is created until the user answers. Read-only for your data. |
 | `add_place` | The answer to `needs_confirmation`: `kind` is account, project or neither. Neither is remembered, so Persona won't ask about that name again. |
 | `diagnose_account` | An account's signals on the grouping axes, its group, the closest past account, and what's missing. |
-| `save_lesson` | Saves a correction as a rule for you or the team (optionally one client). A lesson for a new kind of account starts as a trial until it wins. |
+| `save_lesson` | Saves a correction as a rule for you or the team (optionally one client), with its hidden spec (see "Rule specs" below). Rejected without `applies_when`, or when its check fires on its own "does not fire" example. A lesson for a new kind of account starts as a trial until it wins. |
+| `list_rules` | For Tidy my rules: each lesson without a spec, where Persona guesses it applies now, and where it came from. Read-only. |
+| `tidy_rules` | **Card.** Saves a spec for each lesson (self-tested); the card lists only the rules whose scope changed. |
 | `save_profile` | Saves a section of how you or the team write and work. |
 | `save_client_brief` | Saves a client's or project's brief (and an account's signals). An unknown name asks first, the same as `get_context`. |
 | `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
@@ -173,7 +178,7 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 
 ### Prompts (in the connector's menu and the vault)
 
-Five built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick one (it asks for any blanks). In any AI: vault → **Team → Prompts** → **Copy**, paste in chat, fill in the [brackets].
+Six built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick one (it asks for any blanks). In any AI: vault → **Team → Prompts** → **Copy**, paste in chat, fill in the [brackets].
 
 | Prompt | What it does |
 |---|---|
@@ -182,6 +187,7 @@ Five built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick
 | `persona-process-notes` | Captured notes → rules or skills via the review card; drops fluff and duplicates; flags conflicts; marks each note processed. |
 | `persona-find-my-30` | Up to 3 parts of your work that aren't taste, as "Your 30%" in the card. |
 | `persona-new-hire-test` | "You're new on this team. Draft [deliverable] for [client]. Use only what Persona gives you." Then the review card. |
+| `persona-tidy-rules` | **Tidy my rules.** Writes the hidden spec behind every lesson that doesn't have one yet (`list_rules` → `tidy_rules`), defaulting narrow. You only see a card listing the rules whose scope changed, one line each. Run it once after this update. |
 
 Add your own under **Team → Prompts → + Add a prompt** (for the team or just you). They show in the connector's menu too (team ones for everyone, personal ones only for you).
 
@@ -400,7 +406,20 @@ Persona finds lessons nobody points out. Each one waits in the **Inbox** (top of
 
 ## 10. Before you send: the check
 
-- **In chat:** every review card checks the draft against the lessons that were in its context. Broken ones show on top: *"Breaks 1 lesson: price on page 1."* **Fix** sends the AI a message asking it to revise only that, and the AI shows a new card (`fixed: true`, so the fix isn't counted as a correction). Persona reads lessons about length ("under 90 words", "one page"), never-do rules (exclamation marks, bullets, emoji, a quoted phrase, "don't mention X", "never promise X"), order ("price before the timeline"), position ("price on page 1", "lead with X", "end with X", "X earlier"), must-includes ("include a case study") and "one ask". Taste rules ("use a softer opener") are left to the AI, which reports its own misses (`lesson_misses`).
+### Rule specs (hidden)
+
+You see each lesson as one plain line. Behind it Persona keeps a spec the AI and the server both read: why, `applies_when` (task types, audience, accounts or segments, channel), `never_applies_to`, checks, strength, when it bends, one example it fires on and the ones it must not. Precedence: account > segment > team; newer beats older on the same scope.
+
+- **Writing it:** `save_lesson` and `review_output` must send the spec. No `applies_when` = rejected. If the AI can't tell where a rule applies, it uses the task type and account or segment it came from, never everywhere.
+- **Self-test:** on save, Persona runs the rule on its own "does not fire" examples. If it fires, the spec is rejected and the AI narrows it. The test suite re-runs every self-test (`tests/specs.test.ts`).
+- **Task type first:** get_context decides the type before loading anything. Non-client types: `build_prompt`, `code`, `internal_doc`, `school`, `personal`, `other`. Client rules never load for those. Unclear never means "load everything": only voice, hard rules and rules with no task-type limit load, and get_context asks the AI for the type.
+- **What get_context shows:** *Checks Persona will verify* (with numbers), *Judgment rules* (why, when it bends, one example each), *Loaded but probably not for this task* (names only), and a line like "12 email rules not loaded: task is build prompt."
+- **Old lessons** get a narrow guess until Tidy my rules runs: the task types their words name, and never prompts, code, internal docs, school or personal work. A project's lessons cover any work for that project.
+- **In the vault:** a lesson's ⋯ → **Details** shows "Applies to: cold emails to gym owners", the why, and when it bends. Nobody has to open it.
+
+### The check
+
+- **In chat:** every review card checks the draft against the lessons that were in its context, but only the ones that apply: `applies_when` matches the task type, account or segment and audience; the draft looks like that kind of thing (an email rule needs a greeting or sign-off and under ~300 words); and the task isn't in `never_applies_to`. Word limits and must / must-not words are checked here; judgment checks go back to the AI as questions ("CHECK YOURSELF"), never flagged by keyword. When two word limits apply, the more specific rule wins. Broken ones show on top: *"Breaks 1 lesson: price on page 1."* **Fix** sends the AI a message asking it to revise only that, and the AI shows a new card (`fixed: true`, so the fix isn't counted as a correction). For old lessons without a spec, Persona still reads lessons about length ("under 90 words", "one page"), never-do rules (exclamation marks, bullets, emoji, a quoted phrase, "don't mention X", "never promise X"), order ("price before the timeline"), position ("price on page 1", "lead with X", "end with X", "X earlier"), must-includes ("include a case study") and "one ask". Taste rules ("use a softer opener") are left to the AI, which reports its own misses (`lesson_misses`).
 - **In Gmail:** open a draft, click the extension → **Check with Persona** (or right-click in the draft → *Check with Persona*). It reads that draft only when tapped, checks it against your lessons for email (team, yours, and the account if the subject or text names one) and shows the misses in a small box on the page. Nothing is stored.
 
 ## 11. Monday report

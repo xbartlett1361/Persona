@@ -12,7 +12,7 @@ import { createCaptureKey } from "../lib/capture";
 import { diffDraft, cleanBody, shown, evidenceLabel, contradicts, repeatedInstructions, teamMerges, gaps, suggestions, addCandidate } from "../lib/learn";
 import { correctionsFor } from "../lib/brain";
 import type { Run, Workspace } from "../lib/types";
-import { realWs, item, account, at, tools } from "./helpers";
+import { realWs, item, account, at, tools, spec } from "./helpers";
 
 process.env.DEMO_SECRET = "s3cret";
 const params = { params: Promise.resolve({ secret: "s3cret" }) };
@@ -144,7 +144,7 @@ test("threshold: a candidate stays hidden after one sighting and shows its evide
   const x = tools("xander"), s = tools("sam");
   const card = async (call: ReturnType<typeof tools>, client: string) => {
     const id = (await call("get_context", { task: `Write a cold email to ${client}`, client })).text.match(/Run ID: (\S+)/)![1];
-    await call("review_output", { run_id: id, proposed_lessons: [{ text: "Name the owner's lost hours in line one", suggested_scope: "team" }] });
+    await call("review_output", { run_id: id, proposed_lessons: [{ text: "Name the owner's lost hours in line one", suggested_scope: "team", spec: spec() }] });
   };
   await card(x, "Acme Robotics");
   let w = await pinned(loadWorkspace);
@@ -158,7 +158,7 @@ test("threshold: a candidate stays hidden after one sighting and shows its evide
   assert.equal(shown(learned[0]), true);
   assert.equal(evidenceLabel(learned[0].evidence), "seen 2× · 2 people · 2 accounts");
   // Saving it from a card turns the candidate into the lesson, keeping its evidence.
-  await x("save_lesson", { rule: "Name the owner's lost hours in line one", scope: "team", run_id: learned[0].evidence![0].run });
+  await x("save_lesson", { spec: spec(), rule: "Name the owner's lost hours in line one", scope: "team", run_id: learned[0].evidence![0].run });
   w = await pinned(loadWorkspace);
   assert.equal(w.items.filter((i) => i.status === "pending").length, 0);
   assert.equal(w.items.find((i) => i.title === "Name the owner's lost hours in line one")!.evidence?.length, 2);

@@ -2,32 +2,25 @@
 // Rule-based and explainable: each check reads one kind of lesson ("under 90 words", "never use
 // exclamation marks", "price before the timeline", "price on page 1", "end with one ask"...) and says
 // why the draft breaks it. Lessons it can't read are left to the AI, which reports its own misses.
-import type { Workspace, Item, Run } from "./types";
+import type { Workspace, Item, Run, RuleSpec } from "./types";
 import { contentWords, norm, sameRule } from "./brain";
 import { cleanBody, sentences, TOPICS } from "./learn";
-import { classifyTask } from "./routing";
 import { canSee } from "./context";
+import { specOf, fit, looksLike, verify, verifiable, rank, type RuleCtx } from "./specs";
 
 export type Miss = { id: string; title: string; why: string };
+// A judgment check: never flagged by keyword match; the AI is asked.
+export type Question = { id: string; title: string; test: string };
 
 const live = (l: Item) => l.type === "lesson" && (l.status === "active" || l.status === "trial");
 
-// Does this lesson apply to this kind of task? A lesson that names a task ("cold emails", "proposals")
-// only applies there; one that names none applies everywhere.
-function appliesTo(l: Item, taskTypes: string[]): boolean {
-  if (!taskTypes.length || taskTypes.includes("unclear")) return true;
-  const t = [...classifyTask(l.title), ...(l.tasks ?? [])];
-  if (!t.length) return true;
-  const emailish = (x: string) => x === "email" || x === "cold_email";
-  return t.some((x) => taskTypes.includes(x) || (emailish(x) && taskTypes.some(emailish)));
-}
-
 // ---------- reading a draft ----------
 
-type Draft = { body: string; sents: string[]; words: number; paras: string[] };
+// body: without subject, greeting, sign-off and quoted history (word limits count this); raw: as written (shape test).
+type Draft = { body: string; raw: string; sents: string[]; words: number; paras: string[] };
 function read(text: string): Draft {
   const { body } = cleanBody(text);
-  return { body, sents: sentences(body), words: body.split(/\s+/).filter((w) => /\w/.test(w)).length, paras: body.split(/\n\s*\n/).filter((p) => p.trim()) };
+  return { body, raw: text, sents: sentences(body), words: body.split(/\s+/).filter((w) => /\w/.test(w)).length, paras: body.split(/\n\s*\n/).filter((p) => p.trim()) };
 }
 
 const GENERIC = new Set(["line", "lines", "section", "part", "bit", "thing", "detail", "details", "draft", "email", "proposal", "doc"].map((w) => w.replace(/s$/, "")));
@@ -48,7 +41,8 @@ const label = (x: string) => clean(x).toLowerCase();
 const quoteIn = (t: string) => t.match(/["“'‘]([^"”'’]{2,60})["”'’]/)?.[1];
 const has = (body: string, phrase: string) => new RegExp(`(^|[^a-z0-9])${phrase.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(body.toLowerCase());
 
-// One lesson against one draft: why it breaks it, or undefined (follows it, or can't tell).
+// One lesson against one draft, from the rule's own words: why it breaks it, or undefined (follows it,
+// or can't tell). Used only for old lessons with no spec yet (check type "rule_text").
 export function breaks(title: string, d: Draft): string | undefined {
   const t = title.trim().replace(/\.$/, "");
   const low = t.toLowerCase();
@@ -142,32 +136,60 @@ function fromAI(lessons: Item[], ai: { lesson: string; why?: string }[] = []): M
   });
 }
 
-function check(lessons: Item[], text: string, taskTypes: string[], ai?: { lesson: string; why?: string }[]): Miss[] {
+// Run every rule that applies: applies_when matches (task type, account or segment, audience), the draft
+// looks like that kind of thing, and the task isn't in never_applies_to. Server checks run here; judgment
+// checks come back as questions for the AI.
+export function check(ws: Workspace, lessons: Item[], text: string, ctx: RuleCtx, ai?: { lesson: string; why?: string }[]): { misses: Miss[]; questions: Question[] } {
   const d = read(text ?? "");
   const out: Miss[] = [];
+  const questions: Question[] = [];
   if (d.body.trim()) {
-    for (const l of lessons) {
-      if (!appliesTo(l, taskTypes)) continue;
-      const why = breaks(l.title, d);
+    const on = lessons.map((l) => ({ l, spec: specOf(ws, l) }))
+      .filter(({ spec }) => fit(spec, { ...ctx, text: [ctx.text, d.body].filter(Boolean).join("\n") }).fit === "yes" && looksLike(spec, d.raw, d.words));
+    // Two word limits: the most specific rule wins (account > segment > team), then the newer one.
+    const limits = on.filter(({ spec }) => spec.checks.some((c) => c.type === "word_limit"))
+      .sort((a, b) => rank(b.l, b.spec) - rank(a.l, a.spec) || b.l.createdAt.localeCompare(a.l.createdAt));
+    const limitFrom = limits[0]?.l.id;
+    for (const { l, spec } of on) {
+      const why = runChecks(l, spec, d, l.id === limitFrom || !limits.length);
       if (why) out.push({ id: l.id, title: l.title, why });
+      for (const c of spec.checks) if (c.type === "judgment") questions.push({ id: l.id, title: l.title, test: c.test });
     }
   }
   for (const m of fromAI(lessons, ai)) if (!out.some((x) => (m.id && x.id === m.id) || sameRule(x.title, m.title))) out.push(m);
-  return out;
+  return { misses: out, questions };
+}
+
+function runChecks(l: Item, spec: RuleSpec, d: Draft, withLimit: boolean): string | undefined {
+  for (const c of spec.checks) {
+    if (c.type === "word_limit" && !withLimit) continue;
+    const why = c.type === "rule_text" ? breaks(l.title, d) : verifiable(c) ? verify(c, d.body, d.words) : undefined;
+    if (why) return why;
+  }
+  return undefined;
+}
+
+function ctxFor(ws: Workspace, run: Run): RuleCtx {
+  const a = run.account ? ws.accounts.find((x) => x.slug === run.account) : undefined;
+  return { taskTypes: run.taskType && run.taskType !== "unclear" ? [run.taskType] : [], account: a ? { slug: a.slug, name: a.name, group: a.group, brief: a.brief, kind: a.kind } : undefined, text: run.task };
 }
 
 // After a draft: the lessons that were in this run's context.
 export function checkRun(ws: Workspace, run: Run | undefined, draft: string | undefined, ai?: { lesson: string; why?: string }[]): Miss[] {
-  if (!run) return [];
+  return checkRunFull(ws, run, draft, ai).misses;
+}
+export function checkRunFull(ws: Workspace, run: Run | undefined, draft: string | undefined, ai?: { lesson: string; why?: string }[]): { misses: Miss[]; questions: Question[] } {
+  if (!run) return { misses: [], questions: [] };
   const ids = new Set(run.used.filter((u) => u.type === "lesson").map((u) => u.id));
   const lessons = ws.items.filter((i) => ids.has(i.id) && live(i));
-  return check(lessons, draft ?? "", run.taskType ? [run.taskType] : [], ai);
+  return check(ws, lessons, draft ?? "", ctxFor(ws, run), ai);
 }
 
 // A draft someone wrote by hand (the extension's Check): the lessons this person would get for an email.
 export function checkText(ws: Workspace, user: string, text: string, account?: string): Miss[] {
   const lessons = ws.items.filter((i) => live(i) && canSee(ws, i, user, account));
-  return check(lessons, text, ["email", "cold_email"]);
+  const a = account ? ws.accounts.find((x) => x.slug === account) : undefined;
+  return check(ws, lessons, text, { taskTypes: ["cold_email", "email"], account: a ? { slug: a.slug, name: a.name, group: a.group, brief: a.brief, kind: a.kind } : undefined }).misses;
 }
 
 // "Breaks 1 lesson: price on page 1. Fix?"

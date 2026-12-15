@@ -9,7 +9,7 @@ import { groupSuggestion } from "../lib/accounts";
 import { fuzzyAccount, companyFromTask, linkAccount } from "../lib/linking";
 import { createWorkspace, deleteWorkspace, setActive, listWorkspaces, purgeExpired } from "../lib/workspaces";
 import { inWorkspace, pinned, activeId, MAIN } from "../lib/scope";
-import { realWs, item, account, at } from "./helpers";
+import { realWs, item, account, at, spec } from "./helpers";
 
 function tools(user = "xander") {
   const cbs: Record<string, (a: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
@@ -129,7 +129,7 @@ test("switching the active workspace changes what both connector links return", 
     assert.doesNotMatch(r.text, /MAIN-WORKSPACE-RULE/);
   }
   // Saves land in the active workspace only.
-  await xander("save_lesson", { rule: "Lead with the pilot price", scope: "me" });
+  await xander("save_lesson", { spec: spec(), rule: "Lead with the pilot price", scope: "me" });
   assert.ok((await loadWorkspace()).items.some((i) => i.body.includes("pilot price") || i.title.includes("pilot price")));
   assert.ok(!(await inWorkspace(MAIN, loadWorkspace)).items.some((i) => i.body.includes("pilot price") || i.title.includes("pilot price")));
 });
@@ -199,7 +199,7 @@ test("teammate (ChatGPT): reading works, and a refused save returns the friendly
   assert.doesNotMatch(r.text, /New account/, "read-only is never asked (it can't answer)");
   assert.ok(!(await loadWorkspace()).accounts.some((a) => a.name === "Umbrella Labs"), "read-only never creates accounts");
   const before = (await loadWorkspace()).items.length;
-  const save = await call("save_lesson", { rule: "Always lead with price", scope: "team" });
+  const save = await call("save_lesson", { spec: spec(), rule: "Always lead with price", scope: "team" });
   assert.equal(save.text, READ_ONLY);
   assert.equal(READ_ONLY, "Saving isn't available in this app. Open the vault to save.");
   assert.equal((await loadWorkspace()).items.length, before);

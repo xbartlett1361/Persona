@@ -7,7 +7,7 @@ import { MemoryKV, useKV } from "../lib/kv";
 import { loadWorkspace, writeWorkspace } from "../lib/repo";
 import { registerTools } from "../lib/tools";
 import type { Workspace, Run, Outcome } from "../lib/types";
-import { realWs, item, account, at } from "./helpers";
+import { realWs, item, account, at, spec } from "./helpers";
 
 const SIG = { who_pays: "SMB owner", deal_size: "$5-50K", demand: "not searching", shows_3s: "no", trust: "high", time_to_value: "slow" };
 
@@ -105,9 +105,9 @@ test("get_context stores a run; record_outcome judges the lessons it used; a win
   await writeWorkspace(ws);
   const call = tools();
 
-  const saved = await call("save_lesson", { rule: "Lead with a pilot", scope: "team", client: "NewCo" });
+  const saved = await call("save_lesson", { spec: spec(), rule: "Lead with a pilot", scope: "team", client: "NewCo" });
   assert.match(saved.text, /trial/);
-  const standing = await call("save_lesson", { rule: "No jargon", scope: "team", client: "NewCo", standing: true });
+  const standing = await call("save_lesson", { spec: spec(), rule: "No jargon", scope: "team", client: "NewCo", standing: true });
   assert.doesNotMatch(standing.text, /trial/);
   let w = await loadWorkspace();
   const trial = w.items.find((i) => i.title === "Lead with a pilot")!;

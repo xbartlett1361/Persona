@@ -9,6 +9,7 @@ import { displayName as who } from "@/lib/names-shared";
 import { lessonStats, lessonFlags, canPromote } from "@/lib/judging";
 import { last30 } from "@/lib/stats";
 import { metric } from "@/lib/brain";
+import { specOf, appliesTo } from "@/lib/specs";
 
 export type Send = (body: object) => Promise<Record<string, unknown> | null>;
 export type Proposal = { axes: string[]; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
@@ -60,8 +61,34 @@ export function lessonCard(ws: Workspace, l: Item, send: Send): CardData {
     ],
     onSave: async (d) => { await send({ action: "item.update", id: l.id, patch: { title: d.title, status: d.status } }); },
     onDelete: () => send({ action: "item.delete", id: l.id }).then(() => undefined),
-    extra: <LessonJudging ws={ws} l={l} send={send} />,
+    extra: <><LessonDetails ws={ws} l={l} /><LessonJudging ws={ws} l={l} send={send} /></>,
   };
+}
+
+// ⋯ → Details: where the rule applies, why, and when it bends. Plain words, folded away.
+function LessonDetails({ ws, l }: { ws: Workspace; l: Item }) {
+  const [open, setOpen] = useState(false);
+  const spec = specOf(ws, l);
+  return (
+    <div className="lesson-details">
+      {!open ? (
+        <details className="menu row-menu">
+          <summary className="btn icon" aria-label="More" title="More">⋯</summary>
+          <div className="menu-body">
+            <button className="btn" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); setOpen(true); }}>Details</button>
+          </div>
+        </details>
+      ) : (
+        <div className="rule-spec" data-testid="rule-details">
+          <p><b>Applies to:</b> {appliesTo(spec)}{spec.derived ? " (guessed)" : ""}</p>
+          {spec.never_applies_to.length > 0 && <p><b>Never:</b> {spec.never_applies_to.map((t) => t.replace(/_/g, " ")).join(", ")}</p>}
+          {spec.why && <p><b>Why:</b> {spec.why}</p>}
+          {spec.bends_when && <p><b>Bends when:</b> {spec.bends_when}</p>}
+          <button className="btn" onClick={() => setOpen(false)}>Close</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // Per-lesson results split by account group, the conflict flag, and promote.

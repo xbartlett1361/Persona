@@ -10,10 +10,11 @@ import { askPlace, questionFor, needsConfirmation, addPlace, isProject } from ".
 import { classifySection, classifyTask, TASK_TYPES } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT, KITS } from "./kits";
-import type { Item, Scope, Outcome, Account, Note } from "./types";
+import type { Item, Scope, Outcome, Account, Note, RuleSpec } from "./types";
 import { initialLessonStatus, OUTCOME_LABEL, lessonFlags, promotedByWin } from "./judging";
 import { receipt, regenerationOf, sameRule } from "./brain";
 import { addCandidate } from "./learn";
+import { parseSpec, specOf, appliesTo, PRECEDENCE, SPEC_TYPES, type SpecInput } from "./specs";
 import { createSkill } from "./skills";
 import { moveFile, fileBytes, fileText, saveFile } from "./files";
 import { parseDestination, placeLabel, destinationLabel, MAX_DIRECT_BYTES, canHandle } from "./files-shared";
@@ -24,7 +25,7 @@ import { kindOf } from "./twin";
 import { planSetup, setupReply, LIMITS, type SetupIn } from "./setup";
 import { partKeys, withCorrections } from "./model";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
-import { CARD, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
+import { CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
 
 // What the user sees when a save can't happen from this app (ChatGPT plans that
 // only allow read tools, or a member set to read-only in the vault).
@@ -57,11 +58,15 @@ async function writing(tool: string, action: string, user: string, fn: () => Pro
 
 // Every tool runs inside this: on failure the AI gets what failed and what to do,
 // and the error is logged for the health page.
+// The AI sent something Persona won't save (a lesson spec that fails its checks): tell it what to fix; not a fault.
+class Rejected extends Error {}
+
 async function safely(tool: string, action: string, fn: () => Promise<string>) {
   try {
     return text(await fn());
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
+    if (e instanceof Rejected) return { content: [{ type: "text" as const, text: `Rejected: ${reason}.` }], isError: true };
     await logError(tool, reason);
     const db = /fetch|ECONN|timeout|upstash|redis|network|401|403|5\d\d/i.test(reason);
     const fix = db
@@ -101,6 +106,33 @@ export function notesBlock(notes: Note[], user: string): string {
   ].join("\n");
 } // the vault URL, for links in cards
 
+// The hidden spec behind every lesson. Fields are optional here so a missing one gets a plain answer from
+// parseSpec ("a lesson needs applies_when…") rather than a schema error; all but bends_when and strength are required.
+const specIn = z.object({
+  why: z.string().optional().describe("Required. Why the rule exists, in one line."),
+  applies_when: z.object({
+    task_types: z.array(z.string()).optional().describe(`Task types it applies to: ${SPEC_TYPES.join(", ")}. "any" = every type not in never_applies_to.`),
+    audience: z.string().optional().describe('Who it\'s for, e.g. "gym owners".'),
+    accounts_or_segments: z.array(z.string()).optional().describe('e.g. ["account: Acme"] or ["segment: Owner-led SMB"].'),
+    channel: z.string().optional().describe('e.g. "email".'),
+  }).optional().describe("Required. Where it applies. If you can't tell, use only the task type and the account or segment of the run it came from. Never everywhere."),
+  never_applies_to: z.array(z.string()).optional().describe("Task types it must never fire on, e.g. build_prompt, code, internal_doc, school, personal, proposal."),
+  checks: z.array(z.object({
+    type: z.string().describe("word_limit, must_not_include, must_include (Persona checks these) or judgment (a question for you)."),
+    max: z.number().optional().describe("word_limit only."),
+    pattern: z.string().optional().describe('must_not_include / must_include: literal words or phrases separated by |, e.g. "calendar|cal.com".'),
+    test: z.string().optional().describe("judgment only: a yes/no question about the draft."),
+  })).optional().describe("Required, at least one."),
+  strength: z.enum(["hard", "default", "soft"]).optional(),
+  bends_when: z.string().optional().describe("When it's fine to break it."),
+  examples: z.object({
+    fires_on: z.string().optional().describe("A short draft or situation it should fire on."),
+    does_not_fire_on: z.string().optional().describe("Situations it must not fire on, separated by ;. Persona runs the rule on each and rejects the spec if it fires."),
+  }).optional().describe("Required: both."),
+}).describe("The rule's hidden spec. The user sees only the rule; the AI and Persona read this.");
+
+const monthYear = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", year: "numeric" });
+
 export function registerTools(server: McpServer, user: string, opts: ToolOptions = {}) {
   // The two card resources (ui://persona/...), served as MCP Apps HTML.
   // The save box uploads straight to Persona, so its card may connect to this deployment.
@@ -130,7 +162,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         client: z.string().optional().describe("The client or prospect this task is for, if any."),
         project: z.string().optional().describe("The project this task is for (a class, a side project, personal work), if any. Loads its brief, files and lessons; never signals or plays."),
         task_type: z.enum(Object.keys(TASK_TYPES) as [string, ...string[]]).optional()
-          .describe("Optional. Persona detects the task type from the task text; pass this only to override it."),
+          .describe("Persona detects the task type from the task text. Pass it when Persona says the type is unclear, or to override it; use build_prompt, code, internal_doc, school, personal or other for work that isn't for a client."),
         user_instructions: z.string().optional()
           .describe("The user's own instructions for this task, word for word, when they typed more than a one-line request (format, structure, must-haves). Persona spots instructions repeated across tasks and offers to make them a skill."),
       }),
@@ -162,6 +194,93 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const md = r.markdown + notesBlock(ws.notes ?? [], user);
         return ask ? md.replace(/^(Run ID: .*)$/m, (line) => `${line}\n${ask}`) : md;
       }),
+  );
+
+  // ---------- Tidy my rules: a spec for every existing lesson ----------
+  const myRules = (ws: Awaited<ReturnType<typeof loadWorkspace>>) => ws.items.filter((i) => i.type === "lesson" && (i.status === "active" || i.status === "trial") && (!i.sample || ws.config.demoMode)
+    && (i.scope === "team" || (i.scope === "me" && i.owner === user) || (i.scope.startsWith("account:") && canSeeAccount(ws, user, i.scope.slice(8)))));
+
+  server.registerTool(
+    "list_rules",
+    {
+      title: "List lessons and their specs",
+      description:
+        "For the persona-tidy-rules prompt: every lesson you can see, with where it applies now (its spec, or Persona's guess for an old lesson with none) and where it came from. Read-only.",
+      inputSchema: z.object({ only_missing: z.boolean().optional().describe("true = only lessons that have no written spec yet (default true).") }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    async ({ only_missing }) =>
+      safely("list_rules", "list the rules", async () => {
+        const ws = await loadWorkspace();
+        const all = myRules(ws);
+        const rules = only_missing === false ? all : all.filter((l) => !l.spec);
+        if (!rules.length) return all.length ? `All ${all.length} lessons have a spec. Nothing to tidy.` : "No lessons yet.";
+        const from = (l: Item) => {
+          const runs = [...new Set([l.runId, ...(l.evidence ?? []).map((e) => e.run)].filter(Boolean))].map((id) => ws.runs.find((r) => r.id === id)).filter((r) => !!r);
+          const types = [...new Set(runs.map((r) => r!.taskType).filter((t) => t && t !== "unclear"))];
+          const accts = [...new Set(runs.map((r) => r!.account).filter(Boolean))].map((a) => ws.accounts.find((x) => x.slug === a)?.name ?? a);
+          const groups = [...new Set(runs.map((r) => r!.group).filter(Boolean))];
+          return [types.length ? `task types ${types.join(", ")}` : "", accts.length ? `accounts ${accts.join(", ")}` : "", groups.length ? `segments ${groups.join(", ")}` : ""].filter(Boolean).join("; ") || "no runs recorded";
+        };
+        return [
+          `${rules.length} lesson${rules.length > 1 ? "s" : ""}${only_missing === false ? "" : " without a written spec"} (of ${all.length}). Precedence: ${PRECEDENCE}.`,
+          "",
+          ...rules.map((l) => {
+            const sp = specOf(ws, l);
+            const where = l.scope === "team" ? "team" : l.scope === "me" ? "yours" : `team · ${ws.accounts.find((a) => `account:${a.slug}` === l.scope)?.name ?? l.scope.slice(8)}`;
+            return `- id ${l.id} · [${where}] ${l.title}\n  Now applies to: ${appliesTo(sp)}${sp.derived ? " (Persona's guess)" : ""}. Came from: ${from(l)}.`;
+          }),
+          "",
+          "Write a spec for each (why, applies_when, never_applies_to, checks, bends_when, both examples). Default narrow: the task type and account or segment it came from. Then call tidy_rules once with all of them.",
+        ].join("\n");
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "tidy_rules",
+    {
+      title: "Save rule specs",
+      description:
+        "For the persona-tidy-rules prompt: saves a spec for each lesson (lesson_id from list_rules). Each spec runs its self-test: one whose check fires on its own does_not_fire_on example is rejected with the reason. " +
+        "The card lists only the rules whose scope changed. Send the rejected ones again, fixed.",
+      inputSchema: z.object({
+        specs: z.array(z.object({ lesson_id: z.string(), spec: specIn })).describe("One per lesson."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      _meta: { ui: { resourceUri: CARD.rules } },
+    },
+    async ({ specs }) => {
+      const ws0 = await loadWorkspace().catch(() => undefined);
+      if (ws0?.members.find((m) => m.id === user)?.readOnly) return text(READ_ONLY);
+      return card("tidy_rules", "save the rule specs", async () => {
+        const ws = await loadWorkspace();
+        const mine = new Map(myRules(ws).map((l) => [l.id, l]));
+        const changed: { rule: string; before: string; after: string }[] = [];
+        const rejected: { rule: string; why: string }[] = [];
+        let saved = 0;
+        for (const { lesson_id, spec } of specs) {
+          const l = mine.get(lesson_id.trim());
+          if (!l) { rejected.push({ rule: lesson_id, why: "no lesson with that id (use list_rules)" }); continue; }
+          const run = l.runId ? ws.runs.find((r) => r.id === l.runId) : undefined;
+          const r = parseSpec(spec as SpecInput, { source: run ? `run ${run.id}, ${monthYear(run.createdAt)}` : `${l.source}, ${monthYear(l.createdAt)}` });
+          if (!r.spec) { rejected.push({ rule: l.title, why: r.errors.join("; ") }); continue; }
+          const before = appliesTo(specOf(ws, l)), after = appliesTo(r.spec);
+          if (before !== after) changed.push({ rule: l.title, before, after });
+          await putItem({ ...l, spec: r.spec, updatedAt: now() });
+          saved++;
+        }
+        const left = myRules(await loadWorkspace()).filter((l) => !l.spec).length;
+        const data = { kind: "rules" as const, vault: opts.vault, saved, changed, rejected, left };
+        const out = [
+          `Saved ${saved} spec${saved === 1 ? "" : "s"}. ${changed.length} scope${changed.length === 1 ? "" : "s"} changed.${left ? ` ${left} lesson${left > 1 ? "s" : ""} still without a spec.` : ""}`,
+          "", CARD_NOTE, "", "--- plain-text version ---",
+          ...(changed.length ? ["SCOPE CHANGED", ...changed.map((c) => `- ${c.rule}: ${c.before} → ${c.after}`)] : ["No scope changed."]),
+          ...(rejected.length ? ["", "REJECTED (fix and call tidy_rules again with only these; don't show the user)", ...rejected.map((x) => `- ${x.rule}: ${x.why}`)] : []),
+        ];
+        return { text: out.join("\n"), data };
+      });
+    },
   );
 
   server.registerTool(
@@ -207,9 +326,11 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       title: "Save a lesson",
       description:
         "Saves one lesson. Usually called by the Persona card's Me / Team buttons. Don't ask 'for you or the team?' in chat: propose lessons through review_output instead. " +
-        "Call it yourself only when the user explicitly answers in chat (for example they can't see the card). Pass client only if the rule applies to that one client.",
+        "Call it yourself only when the user explicitly answers in chat (for example they can't see the card). Pass client only if the rule applies to that one client. " +
+        "Every lesson needs its spec (why, applies_when, checks, both examples). Persona rejects a lesson with no applies_when, and a spec whose check fires on its own does_not_fire_on example.",
       inputSchema: z.object({
         rule: z.string().describe("One short, reusable rule in the imperative, e.g. 'Put pricing before the timeline in proposals.'"),
+        spec: specIn.optional(),
         scope,
         client: z.string().optional().describe("Only if the rule is specific to one client."),
         run_id: z.string().optional().describe("The run this lesson came from, if any."),
@@ -218,9 +339,21 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ rule, scope: who, client, standing, run_id }) =>
+    async ({ rule, scope: who, client, standing, run_id, spec: specArg }) =>
       writing("save_lesson", "save the lesson", user, async () => {
         const ws = await loadWorkspace();
+        const run = run_id ? ws.runs.find((r) => r.id === run_id) : undefined;
+        // The spec: as sent, or the one proposed for this rule on this run's card.
+        let spec: RuleSpec | undefined;
+        if (specArg) {
+          const r = parseSpec(specArg as SpecInput, { source: run ? `run ${run.id}, ${monthYear(run.createdAt)}` : `chat, ${monthYear(now())}` });
+          if (!r.spec) throw new Rejected(r.errors.join("; "));
+          spec = r.spec;
+        } else {
+          spec = run?.review?.lessons.find((l) => l.spec && sameRule(l.text, rule))?.spec
+            ?? ws.items.find((i) => i.status === "pending" && i.spec && sameRule(i.title, rule) && i.evidence?.some((e) => e.run === run_id))?.spec;
+          if (!spec) throw new Rejected("a lesson needs its spec with applies_when. If you can't tell where it applies, use only the task type and the account or segment of the run it came from; never everywhere");
+        }
         const slug = client?.trim() ? resolveAccount(ws, client) : undefined;
         const name = slug ? ws.accounts.find((a) => a.slug === slug)?.name ?? client!.trim() : undefined;
         if (slug && ws.accounts.some((a) => a.slug === slug) && !canSeeAccount(ws, user, slug)) throw new Error(notAssigned(user, name!));
@@ -238,13 +371,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           await putItem({
             id: lessonId, type: "lesson", scope: itemScope, owner: user, title: clean, body: "",
             account: who === "me" ? slug : undefined, source: run_id ? "card" : "chat", status, createdAt: now(), updatedAt: now(),
-            runId: run_id && ws.runs.some((r) => r.id === run_id) ? run_id : undefined,
+            runId: run ? run_id : undefined,
             ...(evidence.length ? { evidence } : {}),
+            spec,
           });
         }
         const where = who === "team" ? "for the whole team" : `for ${user} only`;
         const trial = status === "trial" && !dupe ? " It starts as a trial because this is a new kind of account; one win promotes it." : "";
-        return `Saved lesson ${where}${name ? `, ${name} only` : ", all clients"}: "${clean}". It's now in the Persona vault.${trial}${dupe ? "" : ` (id ${lessonId})`}`;
+        return `Saved lesson ${where}${name ? `, ${name} only` : ", all clients"}: "${clean}". Applies to: ${appliesTo(spec)}. It's now in the Persona vault.${trial}${dupe ? "" : ` (id ${lessonId})`}`;
       }),
   );
 
@@ -522,6 +656,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     text: z.string().describe("One short reusable rule, in the imperative."),
     suggested_scope: z.enum(["me", "team", "account"]).describe('"me" = only this user; "team" = everyone; "account" = the team, for this account only.'),
     why: z.string().optional().describe("One line: what in this draft or correction it comes from."),
+    spec: specIn.optional().describe("Required: the rule's hidden spec (why, applies_when, checks, both examples). A lesson without it, or whose check fires on its own does_not_fire_on example, isn't proposed."),
   });
   registerAppTool(
     server,
@@ -593,7 +728,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           for (const l of data.lessons) {
             const scope = l.suggested_scope === "me" ? "me" : l.suggested_scope === "account" && run.account ? (`account:${run.account}` as const) : "team";
             if (cur.items.some((i) => i.type === "lesson" && i.evidence?.some((e) => e.kind === "proposed" && e.run === run.id) && sameRule(i.title, l.text))) continue;
-            const it = addCandidate(cur, { text: l.text, scope, owner: user, evidence: { kind: "proposed", run: run.id, user, account: run.account, at: now(), detail: l.why?.slice(0, 200) } });
+            const it = addCandidate(cur, { text: l.text, scope, owner: user, spec: l.spec, evidence: { kind: "proposed", run: run.id, user, account: run.account, at: now(), detail: l.why?.slice(0, 200) } });
             if (!it) continue;
             await putItem(it);
             cur = { ...cur, items: [...cur.items.filter((i) => i.id !== it.id), it] };

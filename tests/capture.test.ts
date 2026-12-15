@@ -11,7 +11,7 @@ import { POST as capturePOST, GET as captureGET } from "../app/api/capture/route
 import { GET as vaultGET } from "../app/api/[secret]/vault/route";
 import { GET as contextGET } from "../app/api/[secret]/context/route";
 import { POST as mcpPOST } from "../app/api/[secret]/[user]/mcp/route";
-import { realWs } from "./helpers";
+import { realWs, spec } from "./helpers";
 
 process.env.DEMO_SECRET = "master-secret-for-tests";
 
@@ -120,7 +120,7 @@ test("unprocessed notes appear in get_context (at most 5, truncated) and a resol
   const list = await call("list_notes", {});
   assert.match(list.text, /6 unprocessed notes for xander/);
   const id = list.text.match(/id (n-\S+) · browser/)![1];
-  const lesson = await call("save_lesson", { rule: "Name their city in the subject line", scope: "team" });
+  const lesson = await call("save_lesson", { spec: spec(), rule: "Name their city in the subject line", scope: "team" });
   const lessonId = lesson.text.match(/\(id (l-[^)]+)\)/)![1];
   const res = await call("resolve_note", { id, status: "processed", result_item_id: lessonId });
   assert.match(res.text, /marked processed \(became l-/);

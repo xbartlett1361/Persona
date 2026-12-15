@@ -7,7 +7,7 @@ import { loadWorkspace, writeWorkspace } from "../lib/repo";
 import { pinned } from "../lib/scope";
 import { receipt, weekly, metric, trendLabel, correctionsFor, weekOf, isDraft } from "../lib/brain";
 import type { Run, Workspace } from "../lib/types";
-import { realWs, item, account, at, tools } from "./helpers";
+import { realWs, item, account, at, tools, spec } from "./helpers";
 
 const run = (p: Partial<Run> & Pick<Run, "id">): Run => ({ user: "xander", task: "Write a cold email", taskType: "cold_email", diagnosis: "", used: [], createdAt: at, ...p });
 
@@ -134,7 +134,7 @@ test("regenerations: asking for the same task again counts on the first run; a s
   await call("review_output", { run_id: first, rationale: card });
   await call("review_output", { run_id: first, rationale: card }); // redraft
   await call("review_output", { run_id: first, rationale: card, fixed: true }); // Persona's Fix: not a correction
-  await call("review_output", { run_id: first, proposed_lessons: [{ text: "Say pilot, not trial", suggested_scope: "team" }] }); // lessons only
+  await call("review_output", { run_id: first, proposed_lessons: [{ text: "Say pilot, not trial", suggested_scope: "team", spec: spec() }] }); // lessons only
   ws = await pinned(loadWorkspace);
   const r = ws.runs.find((x) => x.id === first)!;
   assert.equal(r.drafts, 3);

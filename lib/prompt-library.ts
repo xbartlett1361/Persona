@@ -90,4 +90,22 @@ The starter kit: Persona picks it from what I upload (proposals mean an agency; 
   },
 ];
 
+PERSONA_PROMPTS.push({
+  id: "persona-tidy-rules",
+  title: "Tidy my rules",
+  description: "Writes the hidden spec behind every lesson (where it applies, why, how it's checked), then shows only the rules whose scope changed.",
+  args: [],
+  text: () => `Tidy my Persona rules: give every lesson a spec so it only applies where it should.
+
+1. Call list_rules. It lists each lesson without a spec, where Persona guesses it applies now, and where it came from.
+2. For each lesson, write its spec:
+   - why: one line on why the rule exists.
+   - applies_when: task_types (only the ones it was learned on), audience, accounts_or_segments, channel. Default narrow: the task type and account or segment it came from. Never everywhere.
+   - never_applies_to: the task types it must not touch. Client rules never apply to build_prompt, code, internal_doc, school or personal.
+   - checks: word_limit / must_not_include / must_include when the rule names a number or words (Persona verifies these); judgment, as a yes/no question, for everything else.
+   - bends_when, strength, and both examples: one draft it fires on, and the situations it must not fire on (separated by ;).
+3. Call tidy_rules once with every spec. Fix any it rejects and send only those again.
+4. Show me only the card. Don't list the specs in chat.`,
+});
+
 export const findPrompt = (id: string) => PERSONA_PROMPTS.find((p) => p.id === id);
