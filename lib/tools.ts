@@ -817,7 +817,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "File a saved file",
       description:
-        "Moves a saved file (usually one waiting in the Inbox holding space) to where it belongs: \"me\", \"playbook\", \"best\", \"design\" or an account's name. " +
+        "Moves a saved file (usually one waiting in the Inbox) to where it belongs: \"me\", \"playbook\", \"best\", \"design\" or an account's name. " +
         "Usually called by the Persona card's File it button; call it yourself only when the user answers in chat.",
       inputSchema: z.object({
         file_id: z.string(),
@@ -863,7 +863,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const holding = want === "unprocessed" || want === "all" ? (ws.files ?? []).filter((f) => f.status === "holding" && canHandle(f, user)).reverse() : [];
         const filesPart = holding.length ? [
           "",
-          `${holding.length} file${holding.length === 1 ? "" : "s"} waiting in the Inbox holding space (read each with read_file; propose where it goes with review_output's file_proposals):`,
+          `${holding.length} file${holding.length === 1 ? "" : "s"} waiting in the Inbox (read each with read_file; propose where it goes with review_output's file_proposals):`,
           ...holding.map((f) => `- file ${f.id} · ${f.filename} · ${kindOf(f.filename, f.mime)}${f.text_chars ? ` · ${f.text_chars.toLocaleString()} characters` : ""} · ${f.created_at.slice(0, 10)}` +
             `${f.note ? `\n  Note: ${f.note}` : ""}${f.source_url ? `\n  Source: ${f.source_url}` : ""}${f.suggestion ? `\n  Persona's guess: ${f.suggestion.destination} (${f.suggestion.reason})` : ""}`),
         ] : [];

@@ -53,10 +53,10 @@ The starter kit: Persona picks it from what I upload (proposals mean an agency; 
     title: "Process my notes",
     description: "Turns captured notes into rules or skills, files what's waiting in the Inbox, drops fluff and duplicates, and flags conflicts.",
     args: [],
-    text: () => `Process my Persona inbox: captured notes and the files waiting in the holding space.
+    text: () => `Process my Persona inbox: captured notes and the files waiting in the Inbox.
 
 1. Call get_context (task: "Process my captured notes") and keep the run ID.
-2. Call list_notes to get my unprocessed notes and the files waiting in the Inbox holding space.
+2. Call list_notes to get my unprocessed notes and the files waiting in the Inbox.
 3. Drop fluff and duplicates: call resolve_note with status "dismissed" for each.
 4. Turn each remaining note into one rule (a lesson) or one skill. Flag any note that looks wrong or conflicts with an existing lesson, and say why.
 5. For each waiting file, call read_file (images come back as images: look at them). Decide where it belongs (an account's name, playbook, best, design or me), write a one-line summary, and note any lesson, skill or example worth pulling out of it.

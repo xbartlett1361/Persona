@@ -178,7 +178,7 @@ export type Config = {
   kit?: string;
   axes: Axis[];
   dismissedGroupings?: string[]; // grouping suggestions the user rejected
-  aiFiling?: boolean; // classify files with the Anthropic API on save (off by default; costs API credits)
+  aiFiling?: boolean; // classify files with the Anthropic API on save (on unless set to false; needs ANTHROPIC_API_KEY, costs API credits)
   shortcutLinks?: { mac?: string; ios?: string }; // iCloud links to the team's Persona file shortcuts (capture page "Install")
   dismissed?: string[]; // suggestions the user said no to (repeated instructions, team-lesson merges, gaps)
   reportSent?: string; // the week (Monday) the last Monday report email went out
@@ -200,7 +200,7 @@ export type Workspace = {
 
 // ---------- files ----------
 
-// Where a file lives. "inbox" = the Inbox holding space (waiting for a decision).
+// Where a file lives. "inbox" = Inbox (saved, waiting for a decision).
 export type Destination = "inbox" | "me" | "playbook" | "best" | "design" | `account:${string}`;
 export type FileSource =
   | "extension-link" | "extension-page" | "extension-download" | "extension-screenshot"
@@ -233,6 +233,7 @@ export type FileRecord = {
   version: number;
   versions: FileVersion[]; // older versions, oldest first
   key?: string; // fingerprint of the capture key that sent it
+  hash?: string; // sha-256 of the latest version's bytes (the same content isn't saved twice)
   created_at: string;
   updated_at: string;
 };

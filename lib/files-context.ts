@@ -65,7 +65,7 @@ export function filesMarkdown(picks: FilePick[], holding: FileRecord[], scrub: (
     }
   }
   if (holding.length) {
-    out.push("", "## Files waiting in the Inbox holding space");
+    out.push("", "## Files waiting in the Inbox");
     out.push(`${holding.length} file${holding.length === 1 ? "" : "s"} saved but not filed yet. After this task, offer to process them with persona-process-notes.`);
     for (const f of holding.slice(-5).reverse()) out.push(`- ${f.filename} (id ${f.id})${f.suggestion ? `: suggested ${f.suggestion.destination}` : ""}`);
   }

@@ -67,7 +67,7 @@ test("extension: a valid key saves the selection, URL, title and app (LinkedIn)"
 
   const r = await pinned(() => sendCapture({ address: ADDRESS, key: k.key }, built.payload, viaRoute));
   assert.equal(r.ok, true);
-  assert.equal(r.message, "Saved to Persona");
+  assert.equal(r.message, "Saved to Inbox ✓");
   const n = (await loadWorkspace()).notes!.find((x) => x.id === r.id)!;
   assert.equal(n.app, "linkedin");
   assert.equal(n.user, "xander");

@@ -6,7 +6,8 @@ import { loadWorkspace, putFile, deleteFileRecord, putFileText, getFileText, log
 import { putBlob, getBlob, delBlobs, MAX_FILE_BYTES, TOO_BIG } from "./blobstore";
 import { shrinkImage } from "./shrink";
 import { textTwin, kindOf, mimeOf, EXCERPT } from "./twin";
-import { classifyFile, placeLabel, AUTO_THRESHOLD, type Choice, type Verdict, TEAM_INBOX } from "./files-shared";
+import { classifyFile, AUTO_THRESHOLD, shortPlace, GENERIC_NAME, screenshotName, extOf, type Choice, type Verdict, TEAM_INBOX } from "./files-shared";
+import { createHash } from "node:crypto";
 import { currentId, inWorkspace } from "./scope";
 import { newId, now } from "./util";
 import { hasKey, llm } from "./llm";
@@ -72,14 +73,18 @@ function place(choice: Choice | undefined, v: Verdict, by: "rules" | "ai"): Pick
   };
 }
 
-export function message(ws: Pick<Workspace, "accounts">, f: FileRecord, newVersion: boolean): string {
-  const what = newVersion ? `Saved version ${f.version} of ${f.filename}` : `Saved ${f.filename}`;
-  if (f.status === "holding") {
-    const s = f.suggestion;
-    return `${what} to the Inbox holding space.${s ? ` Suggested: ${placeLabel(ws, { destination: s.destination, role: s.role, status: "filed" })} (${s.reason}). Accept or change it in the vault.` : " Your AI files it when you process the Inbox."}`;
-  }
-  return `${what} to ${placeLabel(ws, f)}${f.auto ? ` (auto-filed: ${f.auto.reason}; Undo in the vault)` : ""}.`;
+// The one-line answer a phone notification or the vault shows: at most 12 words,
+// never storage talk or version numbers.
+export function message(ws: Pick<Workspace, "accounts">, f: FileRecord, already = false): string {
+  // A named document saved again: say so, in two words. Screenshots never version.
+  const v = !already && f.version > 1 ? ` Version ${f.version}.` : "";
+  if (already) return f.status === "holding" ? "Already in Inbox ✓" : `Already in ${shortPlace(ws, f.destination)} ✓`;
+  if (f.status === "holding") return `Saved to Inbox ✓${f.suggestion ? ` Suggested: ${shortPlace(ws, f.suggestion.destination)}.` : ""}${v}`;
+  return `Filed to ${shortPlace(ws, f.destination)} ✓${v}`;
 }
+
+const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+const TZ = () => process.env.PERSONA_TIMEZONE?.trim() || "America/New_York";
 
 export async function saveFile(input: SaveInput): Promise<SaveResult> {
   if (!input.bytes.byteLength) throw new Error("the file is empty");
@@ -88,7 +93,12 @@ export async function saveFile(input: SaveInput): Promise<SaveResult> {
   const small = input.stored ? undefined : await shrinkImage(input.bytes, mimeOf(cleanName(input.filename), input.mime), cleanName(input.filename));
   if (small?.shrunk) input = { ...input, bytes: small.bytes, mime: small.mime, filename: small.filename };
   const size = input.bytes.byteLength;
-  const filename = cleanName(input.filename);
+  const hash = sha(input.bytes);
+  // Screenshots and phone photos all arrive as "Image.png": give each its own name and never version them.
+  const generic = input.source === "ios-share" || GENERIC_NAME.test(cleanName(input.filename));
+  const filename = generic && kindOf(cleanName(input.filename), input.mime ?? "") === "image"
+    ? cleanName(screenshotName(input.note, extOf(cleanName(input.filename)) || "jpg", new Date(), TZ()))
+    : cleanName(input.filename);
   const mime = mimeOf(filename, input.mime);
   const source_url = cleanUrl(input.source_url);
   const note = cleanNote(input.note);
@@ -99,18 +109,23 @@ export async function saveFile(input: SaveInput): Promise<SaveResult> {
   const image = kindOf(filename, mime) === "image";
   let verdict = classifyFile(ws, { filename, text: twin.text, note, source_url, image });
   let by: "rules" | "ai" = "rules";
-  if ((!input.destination || input.destination === "auto") && verdict.confidence < AUTO_THRESHOLD && !image && ws.config.aiFiling && hasKey()) {
+  if ((!input.destination || input.destination === "auto") && verdict.confidence < AUTO_THRESHOLD && !image && ws.config.aiFiling !== false && hasKey()) {
     verdict = await aiVerdict(ws, { filename, text: twin.text, note }, verdict);
     by = "ai";
   }
   const where = place(input.destination, verdict, by);
 
-  // Same source URL or filename, same place → a new version, not a duplicate.
+  // The same bytes again: nothing new to save.
   const files = ws.files ?? [];
+  const same = files.find((f) => f.hash === hash);
+  if (same && !input.stored) return { file: same, message: message(ws, same, true), newVersion: false };
+
+  // Same source URL or filename, same place → a new version, not a duplicate.
+  // (Never for screenshots and phone shares: those are always new files.)
   const sameName = (f: FileRecord) => f.filename.toLowerCase() === filename.toLowerCase();
   const sameUrl = (f: FileRecord) => !!source_url && f.source_url === source_url;
   const explicit = input.destination && input.destination !== "auto";
-  const existing = explicit
+  const existing = generic ? undefined : explicit
     ? files.find((f) => (sameUrl(f) || sameName(f)) && (input.destination === "inbox" ? f.status === "holding" : f.destination === input.destination && f.status === "filed"))
     : files.find(sameUrl) ?? files.find((f) => sameName(f) && (f.status === where.status && f.destination === where.destination));
 
@@ -122,12 +137,12 @@ export async function saveFile(input: SaveInput): Promise<SaveResult> {
     const next: FileRecord = {
       ...existing, filename, mime, size, blob, version, versions: [...existing.versions, old],
       text_chars: twin.text.length, excerpt: twin.text.slice(0, EXCERPT) || undefined,
-      note: note ?? existing.note, source_url: source_url ?? existing.source_url, updated_at: at, thumb: undefined,
+      note: note ?? existing.note, source_url: source_url ?? existing.source_url, updated_at: at, thumb: undefined, hash,
     };
     await dropThumb(next.id); // page 1 may have changed: the vault draws it again
     await putFileText(next.id, twin.text);
     await putFile(next);
-    return { file: next, message: message(ws, next, true), newVersion: true };
+    return { file: next, message: message(ws, next), newVersion: true };
   }
 
   const id = newId("f-");
@@ -136,7 +151,7 @@ export async function saveFile(input: SaveInput): Promise<SaveResult> {
     id, workspace, owner: input.owner, filename, mime, size, blob,
     text_chars: twin.text.length, excerpt: twin.text.slice(0, EXCERPT) || undefined,
     source: input.source, source_url, note, ...where,
-    version: 1, versions: [], key: input.key, created_at: at, updated_at: at,
+    version: 1, versions: [], key: input.key, hash, created_at: at, updated_at: at,
   };
   try {
     await putFileText(id, twin.text);
@@ -145,7 +160,7 @@ export async function saveFile(input: SaveInput): Promise<SaveResult> {
     await delBlobs([blob]).catch(() => {});
     throw e;
   }
-  return { file, message: message(ws, file, false), newVersion: false };
+  return { file, message: message(ws, file), newVersion: false };
 }
 
 async function find(id: string): Promise<{ ws: Workspace; f: FileRecord }> {
@@ -160,7 +175,7 @@ function validDestination(ws: Workspace, d: Destination) {
   if (!d.startsWith("account:") && !["inbox", "me", "playbook", "best", "design"].includes(d)) throw new Error(`"${d}" isn't a place in the vault`);
 }
 
-// "Move to…" (and Change). Moving to the Inbox puts it back in the holding space.
+// "Move to…" (and Change). Moving to the Inbox puts it back in Inbox.
 export async function moveFile(id: string, destination: Destination, opts: { role?: "deliverable" | "research"; summary?: string; by?: string } = {}): Promise<FileRecord> {
   const { ws, f } = await find(id);
   validDestination(ws, destination);
@@ -174,8 +189,8 @@ export async function moveFile(id: string, destination: Destination, opts: { rol
       best_candidate: destination.startsWith("account:") ? f.best_candidate ?? f.suggestion?.best_candidate : undefined,
     };
   if (opts.summary?.trim()) next.summary = opts.summary.trim().slice(0, 600);
-  // A team-inbox file filed under "Me" becomes the mover's.
-  if (destination === "me" && f.owner === TEAM_INBOX && opts.by) next.owner = opts.by;
+  // Filed under "Me" by someone: it's theirs, so it shows under their You → Files.
+  if (destination === "me" && opts.by && (f.owner === TEAM_INBOX || f.status === "holding")) next.owner = opts.by;
   await putFile(next);
   return next;
 }
@@ -186,7 +201,7 @@ export async function acceptSuggestion(id: string, by?: string): Promise<FileRec
   return moveFile(id, f.suggestion.destination, { role: f.suggestion.role, by });
 }
 
-// "Auto-filed · Undo": back to the holding space, with where it was as the suggestion.
+// "Auto-filed · Undo": back to Inbox, with where it was as the suggestion.
 export async function undoAutoFile(id: string): Promise<FileRecord> {
   const { f } = await find(id);
   if (!f.auto) throw new Error("this file wasn't filed automatically");

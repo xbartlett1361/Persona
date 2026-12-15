@@ -2,8 +2,8 @@
 // vault page, the server and tests all share it.
 //
 // Rules run first (free and instant). A file is filed automatically only when
-// a rule is confident; otherwise it waits in the Inbox holding space with a
-// suggested destination and one-tap Accept / Change. Never regroup silently.
+// a rule is confident; otherwise it waits in Inbox with a suggested
+// destination and one-tap ✓ / Move. Never regroup silently.
 import type { Account, Destination, FileRecord, Workspace } from "./types";
 
 export const AUTO_THRESHOLD = 0.7;
@@ -35,7 +35,7 @@ export const canHandle = (f: { owner: string }, user: string) => f.owner === use
 
 export const FIXED: { id: Exclude<Destination, `account:${string}`> | "auto"; label: string; hint: string }[] = [
   { id: "auto", label: "Auto", hint: "Persona files it when it's sure; otherwise it waits in the Inbox with a suggestion" },
-  { id: "inbox", label: "Inbox", hint: "Hold it for later: your AI processes it with Process my notes" },
+  { id: "inbox", label: "Inbox", hint: "Hold it for later: say \"Process my notes\" in Claude" },
   { id: "me", label: "Me", hint: "Your own files" },
   { id: "playbook", label: "Team playbook", hint: "Guides, SOPs, systems and prompts the team works from" },
   { id: "best", label: "Team best work", hint: "Work the team should match" },
@@ -54,12 +54,12 @@ export function destinationLabel(ws: Pick<Workspace, "accounts">, d: Choice | un
 
 // Where in the vault a file shows (for messages like "filed in Sparcle → Brief").
 export function placeLabel(ws: Pick<Workspace, "accounts">, f: Pick<FileRecord, "destination" | "role" | "status">): string {
-  if (f.status === "holding") return "the Inbox holding space";
+  if (f.status === "holding") return "Inbox";
   if (f.destination.startsWith("account:")) {
     const name = ws.accounts.find((a) => a.slug === f.destination.slice(8))?.name ?? f.destination.slice(8);
     return `${name} → ${f.role === "research" ? "Brief" : "Files"}`;
   }
-  return { me: "You → My files", playbook: "Team → Files → Playbook", best: "Team → Files → Best work", design: "Team → Files → Design", inbox: "the Inbox holding space" }[f.destination as string] ?? f.destination;
+  return { me: "You → My files", playbook: "Team → Files → Playbook", best: "Team → Files → Best work", design: "Team → Files → Design", inbox: "Inbox" }[f.destination as string] ?? f.destination;
 }
 
 const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
@@ -91,6 +91,27 @@ export function parseDestination(ws: Pick<Workspace, "accounts">, raw: unknown):
   if (exact) return `account:${exact.slug}`;
   const partial = ws.accounts.filter((a) => namesOf(a).some((n) => norm(n).startsWith(t) || t.startsWith(norm(n))));
   return partial.length === 1 ? `account:${partial[0].slug}` : undefined;
+}
+
+// The place in a notification: a few words ("My files", "Sparcle").
+export function shortPlace(ws: Pick<Workspace, "accounts">, d: Destination): string {
+  if (d.startsWith("account:")) {
+    const name = ws.accounts.find((a) => a.slug === d.slice(8))?.name ?? d.slice(8);
+    return name.split(/\s+/).slice(0, 4).join(" ");
+  }
+  return { me: "My files", playbook: "Playbook", best: "Best work", design: "Design", inbox: "Inbox" }[d as string] ?? d;
+}
+
+// Names every phone and screenshot tool reuses ("Image.png", "IMG_0042.JPG",
+// "Screenshot 2026-12-15 at 01.07.png"): never a new version of an older file.
+export const GENERIC_NAME = /^(image|img[_\s-]?\d*|photo|screenshot|screen shot|capture)\b[^/]*\.(png|jpe?g|heic|gif|webp)$/i;
+
+// A readable name for a screenshot: the note's first 5 words, else "Screenshot Dec 15, 1:07 AM".
+export function screenshotName(note: string | undefined, ext: string, at = new Date(), timeZone = "America/New_York"): string {
+  const words = (note ?? "").replace(/^\s*to\s*:.*$/gim, "").replace(/[^\p{L}\p{N}'&\s-]+/gu, " ").trim().split(/\s+/).filter(Boolean).slice(0, 5);
+  if (words.length) return `${words.join(" ")}.${ext}`;
+  const when = at.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone });
+  return `Screenshot ${when.replace(/\u202f/g, " ")}.${ext}`;
 }
 
 // "to: Sparcle" on its own line (email-in, notes).

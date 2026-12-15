@@ -82,7 +82,7 @@ test("a GitHub blob link → Persona fetches the raw file → Team → Design", 
   assert.equal(f.status, "filed");
   assert.equal(f.source, "extension-link");
   assert.equal(f.source_url, "https://github.com/acme-example/brand/blob/main/DESIGN.md");
-  assert.match(r.message, /Team → Files → Design/);
+  assert.equal(r.message, "Filed to Design ✓");
 });
 
 test("a public Google Doc saves as its PDF, with the Doc's text as its text twin", async () => {
@@ -168,7 +168,8 @@ test("the extension uploads a file with a note and a place; a page screenshot ke
   assert.match(f.excerpt ?? "", /Sparcle opens 3 stores/);
 
   // A region screenshot defaults to the Inbox (the sheet sends "inbox").
-  r = await uploadFile(settings, { blob: png, filename: "Screenshot.png", destination: "inbox", source: "extension-screenshot" }, viaRoute);
+  const shot = new Blob([strToU8("\x89PNG\r\n\x1a\nregion")], { type: "image/png" });
+  r = await uploadFile(settings, { blob: shot, filename: "Screenshot.png", destination: "inbox", source: "extension-screenshot" }, viaRoute);
   f = (await pinned(loadWorkspace)).files!.find((x) => x.id === r.id)!;
   assert.deepEqual([f.status, f.source], ["holding", "extension-screenshot"]);
 

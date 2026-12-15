@@ -118,7 +118,7 @@ test("a GitHub DESIGN.md saved with a capture key lands in Team → Design", asy
   assert.equal(r.status, 201);
   const j = await r.json();
   assert.equal(j.ok, true);
-  assert.match(j.message, /Team → Files → Design \(auto-filed/);
+  assert.equal(j.message, "Filed to Design ✓");
   const f = (await loadWorkspace()).files![0];
   assert.equal(f.destination, "design");
   assert.equal(f.status, "filed");
@@ -152,12 +152,13 @@ test("a PDF named for an account goes to its Files; the vault stores its thumbna
   assert.match(raw.headers.get("content-disposition") ?? "", /^inline/);
 });
 
-test("an unmatched file waits in the holding space with a suggestion; Accept files it; Undo un-files an auto-filed one", async () => {
+test("an unmatched file waits in the Inbox with a suggestion; Accept files it; Undo un-files an auto-filed one", async () => {
   await setup();
   const k = await createCaptureKey("xander");
   const r = await multipart(k.key, { note: "random screenshot" }, { name: "IMG_2041.png", type: "image/png", bytes: new Uint8Array([137, 80, 78, 71, 1, 2, 3]) });
   const j = await r.json();
-  assert.match(j.message, /Inbox holding space\. Suggested: You → My files/);
+  assert.equal(j.message, "Saved to Inbox ✓ Suggested: My files.");
+  assert.ok(j.message.split(/\s+/).length <= 12);
   let f = (await loadWorkspace()).files![0];
   assert.equal(f.status, "holding");
   assert.equal(f.suggestion?.destination, "me");
@@ -185,7 +186,7 @@ test("saving the same URL (or the same name to the same place) again makes versi
   const url = "https://docs.google.com/document/d/abc/edit";
   await multipart(k.key, { source: "extension-link", source_url: url }, { name: "GTM guide.txt", type: "text/plain", bytes: strToU8("v1 text") });
   const r = await multipart(k.key, { source: "extension-link", source_url: url }, { name: "GTM guide.txt", type: "text/plain", bytes: strToU8("v2 text, longer") });
-  assert.match((await r.json()).message, /Saved version 2 of GTM guide\.txt/);
+  assert.equal((await r.json()).message, "Filed to Playbook ✓ Version 2.");
   let files = (await loadWorkspace()).files!;
   assert.equal(files.length, 1);
   assert.equal(files[0].version, 2);
@@ -247,7 +248,7 @@ test("get_context gets text twins and links, never binaries; other clients' file
   await multipart(k.key, {}, { name: "Sparcle proposal.pdf", type: "application/pdf", bytes: pdf("Sparcle pays per store") });
   await multipart(k.key, {}, { name: "Northwind Dental proposal.pdf", type: "application/pdf", bytes: pdf("Northwind chairs are booked") });
   await multipart(k.key, {}, { name: "DESIGN.md", type: "text/markdown", bytes: strToU8("# Design\nUse two colours.") });
-  await multipart(k.key, {}, { name: "IMG_1.png", type: "image/png", bytes: new Uint8Array([137, 80, 78, 71, 9]) });
+  await multipart(k.key, { note: "whiteboard photo" }, { name: "IMG_1.png", type: "image/png", bytes: new Uint8Array([137, 80, 78, 71, 9]) });
   const call = tools();
   const r = await call("get_context", { task: "Draft a proposal for Sparcle", client: "Sparcle" });
   assert.match(r.text, /## Saved files/);
@@ -257,13 +258,14 @@ test("get_context gets text twins and links, never binaries; other clients' file
   assert.match(r.text, /saved file/);
   assert.doesNotMatch(r.text, /Northwind|chairs/i, "another account's file never appears");
   assert.doesNotMatch(r.text, /%PDF|base64|kv:/);
-  assert.match(r.text, /Files waiting in the Inbox holding space/);
+  assert.match(r.text, /Files waiting in the Inbox/);
+  assert.doesNotMatch(r.text, /holding space/);
   const run = (await loadWorkspace()).runs.at(-1)!;
   assert.ok(run.used.some((u) => u.type === "file" && u.title === "Sparcle proposal.pdf"));
   // read_file: text in parts; images as images; others' private files refused.
   const sp = (await loadWorkspace()).files!.find((f) => f.filename === "Sparcle proposal.pdf")!;
   assert.match((await call("read_file", { file_id: sp.id })).text, /Sparcle pays per store/);
-  const img = (await loadWorkspace()).files!.find((f) => f.filename === "IMG_1.png")!;
+  const img = (await loadWorkspace()).files!.find((f) => f.filename === "whiteboard photo.png")!;
   const ir = await call("read_file", { file_id: img.id });
   assert.equal(ir.content[1].type, "image");
   assert.equal((await tools("teammate")("read_file", { file_id: img.id })).error, true, "someone else's holding file");
@@ -275,16 +277,16 @@ test("Process my notes: list_notes shows holding files, the card proposes where 
   await multipart(k.key, { note: "from the conference" }, { name: "IMG_9.png", type: "image/png", bytes: new Uint8Array([137, 80, 78, 71, 7]) });
   const call = tools();
   const list = await call("list_notes", {});
-  assert.match(list.text, /1 file waiting in the Inbox holding space/);
+  assert.match(list.text, /1 file waiting in the Inbox/);
   const f = (await loadWorkspace()).files![0];
   assert.match(list.text, new RegExp(f.id));
   const ws = await loadWorkspace();
   const d = reviewData(ws, undefined, { run_id: "r-x", file_proposals: [{ file_id: f.id, destination: "Sparcle", summary: "Sparcle's booth photo" }] }, undefined, "xander");
   assert.equal(d.files?.[0].destination, "account:sparcle");
   assert.ok(d.places?.some((p) => p.id === "design"));
-  assert.match(reviewText(d), /FILES TO FILE[\s\S]*1\. IMG_9\.png → Sparcle → Files\. Sparcle's booth photo/);
+  assert.match(reviewText(d), /FILES TO FILE[\s\S]*1\. from the conference\.png → Sparcle → Files\. Sparcle's booth photo/);
   const r = await call("file_to", { file_id: f.id, destination: "Sparcle", summary: "Sparcle's booth photo" });
-  assert.match(r.text, /Filed IMG_9\.png in Sparcle → Files/);
+  assert.match(r.text, /Filed from the conference\.png in Sparcle → Files/);
   const after = (await loadWorkspace()).files![0];
   assert.equal(after.status, "filed");
   assert.equal(after.summary, "Sparcle's booth photo");

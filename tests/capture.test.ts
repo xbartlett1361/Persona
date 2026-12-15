@@ -43,10 +43,10 @@ test("a capture key adds notes (JSON or plain text) and nothing else", async () 
   assert.equal(r1.status, 201);
   const j = await r1.json();
   assert.equal(j.ok, true);
-  assert.equal(j.message, "Saved to Persona");
+  assert.equal(j.message, "Saved to Inbox ✓");
   const r2 = await capture(k.key, "Plain text from the Mac", "text/plain", "?reply=text");
   assert.equal(r2.status, 201);
-  assert.equal(await r2.text(), "Saved to Persona");
+  assert.equal(await r2.text(), "Saved to Inbox ✓");
   const notes = (await loadWorkspace()).notes!;
   assert.equal(notes.length, 2);
   const li = notes.find((n) => n.app === "linkedin")!;

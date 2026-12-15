@@ -112,7 +112,7 @@ export async function POST(req: Request) {
         if (!f || f.key !== keyPrint(key.key)) return reply(req, 404, { ok: false, message: "Not updated: that file wasn't saved with this capture key." });
         let next = p.note !== undefined ? await updateFile(f.id, { note: p.note }) : f;
         if (dest && dest !== "auto") next = await moveFile(f.id, dest as Destination);
-        return reply(req, 200, { ok: true, message: `Updated: ${message(ws, next, false).replace(/^Saved /, "")}`, id: next.id, status: next.status });
+        return reply(req, 200, { ok: true, message: "Updated ✓", id: next.id, status: next.status });
       }
 
       // A link: Persona fetches it (public files; GitHub pages become the raw file).

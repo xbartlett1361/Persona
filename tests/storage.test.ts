@@ -23,9 +23,9 @@ const SECRET = "storage-secret-for-tests";
 
 // A dense "email" screenshot at iPhone size (1179 x 2556), with a photo-like
 // noisy band sized so the PNG lands near the target size.
-async function emailShot(target: number): Promise<Buffer> {
+async function emailShot(target: number, tag = ""): Promise<Buffer> {
   const lines = Array.from({ length: 70 }, (_, i) => `<text x="40" y="${120 + i * 34}" font-family="sans-serif" font-size="26" fill="#111">Line ${i + 1}: the pilot starts Monday, owners get the report by Friday at noon.</text>`).join("");
-  const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1179" height="2556"><rect width="1179" height="2556" fill="#fff"/><text x="40" y="70" font-family="sans-serif" font-size="40" font-weight="bold" fill="#000">Re: Pilot for Example Gyms</text>${lines}</svg>`);
+  const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1179" height="2556"><rect width="1179" height="2556" fill="#fff"/><text x="40" y="70" font-family="sans-serif" font-size="40" font-weight="bold" fill="#000">Re: Pilot for Example Gyms${tag}</text>${lines}</svg>`);
   let band = 10;
   for (let i = 0; i < 12; i++) {
     const noise = Buffer.alloc(1179 * band * 3);
@@ -78,14 +78,15 @@ const open = (id: string, auth?: string) =>
   filesGET(new Request(`http://localhost/api/files/${id}`, { headers: auth ? { Authorization: auth } : {} }), { params: Promise.resolve({ id }) });
 
 test("a 764 KB and a 3 MB iPhone screenshot save from the share sheet and the Save sheet, with Blob off and on, and stay readable", async () => {
-  const shots = { "764 KB": await emailShot(764_000), "3 MB": await emailShot(3_000_000) };
+  // Two different screenshots per size: the same bytes twice would be one file ("Already in Inbox ✓").
+  const shots = { "764 KB": [await emailShot(764_000), await emailShot(764_000, " (2)")], "3 MB": [await emailShot(3_000_000), await emailShot(3_000_000, " (2)")] };
   for (const blob of ["off", "on"] as const) {
-    for (const [label, png] of Object.entries(shots)) {
+    for (const [label, [png, png2]] of Object.entries(shots)) {
       const stored = await setup(blob);
       const k = await createCaptureKey("xander");
       const a = await viaShareSheet(k.key, png);
       assert.equal(a.status, 201, `${label}, Blob ${blob}, share sheet: ${await a.clone().text()}`);
-      const b = await viaSaveSheet(png);
+      const b = await viaSaveSheet(png2);
       assert.equal(b.status, 200, `${label}, Blob ${blob}, Save sheet`);
       const files = await pinned(async () => (await loadWorkspace()).files ?? []);
       assert.equal(files.length, 2);

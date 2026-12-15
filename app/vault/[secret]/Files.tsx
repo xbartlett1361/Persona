@@ -326,40 +326,7 @@ export function FileStrip({ title, files, env, empty, action, add }: { title: st
   );
 }
 
-// ---------- Inbox holding space ----------
-
-export function HoldingList({ env }: { env: FilesEnv }) {
-  const { ws, send } = env;
-  const holding = [...(ws.files ?? [])].filter((f) => f.status === "holding").reverse();
-  const [changing, setChanging] = useState<string | null>(null);
-  if (!holding.length) return null;
-  return (
-    <div className="holding">
-      <div className="row tight notes-head"><b>Files waiting</b> <span className="count">{holding.length}</span></div>
-      <ul className="holding-list">
-        {holding.map((f) => (
-          <li key={f.id} className={`holding-row ${env.isFlash(`file:${f.id}`) ? "flash" : ""}`} data-file={f.id}>
-            <button className="holding-thumb" onClick={() => env.openKey(`file:${f.id}`)} aria-label={`Open ${f.filename}`}><Thumb f={f} secret={env.secret} /></button>
-            <div className="holding-main">
-              <button className="link file-title" onClick={() => env.openKey(`file:${f.id}`)}>{f.filename}</button>
-              {f.suggestion && (
-                <p className="suggest-line" title={f.suggestion.reason}>→ <b>{placeLabel(ws, { destination: f.suggestion.destination, role: f.suggestion.role, status: "filed" })}</b></p>
-              )}
-              {changing === f.id && (
-                <DestinationPicker ws={ws} value={(f.suggestion?.destination ?? "inbox") as Choice} viewerName={who(ws, env.viewer)}
-                  onChange={(d) => { if (d !== "auto" && d !== "inbox") { send({ action: "file.move", id: f.id, destination: d, by: env.viewer }); setChanging(null); } }} />
-              )}
-            </div>
-            <div className="note-actions">
-              {f.suggestion && <button className="btn small primary" onClick={() => send({ action: "file.accept", id: f.id, by: env.viewer })}>Accept</button>}
-              <button className="btn small" aria-expanded={changing === f.id} onClick={() => setChanging(changing === f.id ? null : f.id)}>{changing === f.id ? "Cancel" : "Change"}</button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+// ---------- Inbox ----------
 
 // ---------- the viewer ----------
 
@@ -455,6 +422,27 @@ export function filesAt(ws: Workspace, d: Destination, opts: { role?: "deliverab
   return (ws.files ?? []).filter((f) => f.status === "filed" && f.destination === d && (!opts.role || (f.role ?? "deliverable") === opts.role) && (!opts.owner || f.owner === opts.owner));
 }
 export const bestWork = (ws: Workspace) => (ws.files ?? []).filter((f) => f.status === "filed" && (f.destination === "best" || f.best_candidate));
+
+// Every saved file, by place (⋯ → Files · N).
+export function FilesDrawer({ env, close }: { env: FilesEnv; close: () => void }) {
+  const { ws } = env;
+  const all = ws.files ?? [];
+  const groups: { title: string; files: FileRecord[] }[] = [
+    { title: "Inbox", files: all.filter((f) => f.status === "holding") },
+    { title: "My files", files: filesAt(ws, "me", { owner: env.viewer }) },
+    { title: "Others' files", files: all.filter((f) => f.status === "filed" && f.destination === "me" && f.owner !== env.viewer) },
+    { title: "Playbook", files: filesAt(ws, "playbook") },
+    { title: "Design", files: filesAt(ws, "design") },
+    { title: "Best work", files: filesAt(ws, "best") },
+    ...ws.accounts.map((a) => ({ title: a.name, files: filesAt(ws, `account:${a.slug}`) })),
+  ].filter((g) => g.files.length);
+  return (
+    <Drawer title={`Files · ${all.length}`} onClose={close}>
+      <p className="muted" data-testid="file-limit">Up to {env.blob === "vercel" ? "25 MB" : "4.4 MB"} each</p>
+      {groups.length ? groups.map((g) => <FileStrip key={g.title} title={g.title} files={g.files} env={env} />) : <p className="tile-empty">None yet</p>}
+    </Drawer>
+  );
+}
 
 // The vault-wide drop: one handler, one sheet.
 export function useSaveSheet() {

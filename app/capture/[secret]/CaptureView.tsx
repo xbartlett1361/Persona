@@ -8,6 +8,7 @@
 import { Children, useCallback, useEffect, useState, type ReactNode } from "react";
 import { downloadsScript } from "@/lib/mac-scripts";
 import { maskKey, connectUrl } from "@/lib/capture-shared";
+import { InboxModel } from "@/components/InboxModel";
 
 type Key = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number; pingAt?: string };
 type Member = { id: string; name: string; status: string };
@@ -35,20 +36,6 @@ function Steps({ children, label }: { children: ReactNode; label?: string }) {
 const Help = ({ children }: { children: ReactNode }) => <details className="fold help"><summary aria-label="Help">?</summary><div className="hint">{children}</div></details>;
 const Wrong = ({ children }: { children: ReactNode }) => <span className="looks wrong"><b>Looks wrong?</b> {children}</span>;
 const Right = ({ children }: { children: ReactNode }) => <span className="looks right"><b>Looks right:</b> {children}</span>;
-
-// Save → Inbox → Filed → Lessons: shown here behind ? and as the vault Inbox's empty state.
-export function InboxModel() {
-  return (
-    <table className="model">
-      <tbody>
-        <tr><th>Save</th><td>Anything you share lands in <b>Inbox</b>.</td></tr>
-        <tr><th>Inbox</th><td>Persona suggests where it belongs. Tap <b>✓</b> to file it there.</td></tr>
-        <tr><th>Filed</th><td>It&apos;s in that place (You, Team, or an account) and your AI can read it.</td></tr>
-        <tr><th>Lessons</th><td>To learn from it, say <b>&quot;Process my notes&quot;</b> in Claude.</td></tr>
-      </tbody>
-    </table>
-  );
-}
 
 export default function CaptureView({ secret, initialUser, version, install }: { secret: string; initialUser: string; version: string; install: { ios?: string; mac?: string } }) {
   const api = `/api/${encodeURIComponent(secret)}/vault`;
@@ -279,7 +266,7 @@ End Repeat`}</pre>
             <li>Double-click the zip. Move the <b>persona-extension</b> folder to <b>Documents</b>: Chrome runs it from there.<Right>a folder with manifest.json inside.</Right></li>
             <li>Open <code>chrome://extensions</code> <Copy text="chrome://extensions" what="the address" /> → turn on <b>Developer mode</b> (top right) → <b>Load unpacked</b> → pick the folder.<Right>&quot;Persona capture {version}&quot; in the list.</Right><Wrong>Picked the zip? Pick the folder inside it instead.</Wrong></li>
             <li>Click the puzzle piece → pin <b>Persona capture</b> → click its icon → paste your key <KeyValue what="the capture key" /> → <b>Save and test</b>.<Right>&quot;Connected: notes go to {user}&apos;s Persona inbox.&quot;</Right></li>
-            <li>Select a line on any page → right-click → <b>Save to Persona</b>.<Right>&quot;Saved to Persona ✓&quot; in the corner.</Right><Wrong>A keyboard shortcut does nothing? Set one at <code>chrome://extensions/shortcuts</code>.</Wrong></li>
+            <li>Select a line on any page → right-click → <b>Save to Persona</b>.<Right>&quot;Saved ✓&quot; in the corner.</Right><Wrong>A keyboard shortcut does nothing? Set one at <code>chrome://extensions/shortcuts</code>.</Wrong></li>
           </Steps>
         </section>
       )}

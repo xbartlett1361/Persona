@@ -63,7 +63,7 @@ export async function POST(req: Request) {
         return reply(req, 200, { ok: true, message: "Updated in Persona", id: n.id, status: n.status });
       }
       const n = await captureNote(key, body);
-      return reply(req, 201, { ok: true, message: "Saved to Persona", id: n.id, status: n.status });
+      return reply(req, 201, { ok: true, message: "Saved to Inbox ✓", id: n.id, status: n.status });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       const bad = /empty|JSON|wasn't sent/.test(msg);

@@ -94,7 +94,7 @@ test("the save box uploads straight to Persona with a write-only, 30-minute toke
   const res = await upload(d.token, { name: "Sparcle SOW.pdf", type: "application/pdf", body: "%PDF-1.4 fake" }, { note: "the signed SOW", source: "extension-link" });
   const body = await res.json();
   assert.equal(res.status, 201, body.message);
-  assert.match(body.message, /^Saved Sparcle SOW\.pdf to Sparcle → Files/);
+  assert.equal(body.message, "Filed to Sparcle ✓");
   const f = (await pinned(loadWorkspace)).files!.find((x) => x.id === body.id)!;
   assert.deepEqual([f.owner, f.source, f.note], ["xander", "chat-card", "the signed SOW"], "source is always chat-card for a save box");
 
@@ -136,21 +136,22 @@ test("save_text_file saves a Markdown file without an upload, and files it", asy
   const call = tools();
   let r = await call("save_text_file", { filename: "sparcle-pilot-plan.md", content: "# Sparcle pilot plan\n\nSparcle opens 3 stores in Q3. Sparcle's budget: 40k.", note: "v1 for Dana" });
   assert.equal(r.error, false, r.text);
-  assert.match(r.text, /^Saved sparcle-pilot-plan\.md to Sparcle → Files \(auto-filed/);
+  assert.match(r.text, /^Filed to Sparcle ✓/);
   assert.match(r.text, /Open it: https:\/\/persona\.example\/vault\/s3cret\?file=/);
   let f = (await pinned(loadWorkspace)).files!.find((x) => x.filename === "sparcle-pilot-plan.md")!;
   assert.deepEqual([f.source, f.mime, f.note, f.destination], ["chat-text", "text/markdown", "v1 for Dana", "account:sparcle"]);
 
   r = await call("save_text_file", { filename: "Discovery call guide", content: "# Discovery call guide\n\n1. Ask about budget first.", destination: "playbook" });
-  assert.match(r.text, /^Saved Discovery call guide\.md to Team → Files → Playbook\./, "adds .md; explicit place");
+  assert.match(r.text, /^Filed to Playbook ✓/, "explicit place");
+  assert.ok((await pinned(loadWorkspace)).files!.some((x) => x.filename === "Discovery call guide.md"), "adds .md");
 
   // Same name, same place → version 2.
   r = await call("save_text_file", { filename: "Discovery call guide.md", content: "# Discovery call guide\n\n1. Ask about timing first.", destination: "playbook" });
-  assert.match(r.text, /^Saved version 2 of Discovery call guide\.md/);
+  assert.match(r.text, /^Filed to Playbook ✓ Version 2\./);
 
   // Unmatched → waits in the Inbox with a suggestion.
   r = await call("save_text_file", { filename: "ideas.txt", content: "random thoughts" });
-  assert.match(r.text, /Inbox holding space\. Suggested:/);
+  assert.match(r.text, /^Saved to Inbox ✓ Suggested:/);
 
   r = await call("save_text_file", { filename: "x.md", content: "# x", destination: "Sparkle Corp" });
   assert.equal(r.error, true);
@@ -164,7 +165,7 @@ test("the card's fallback (save_upload) saves through the chat app; read-only me
   const call = tools();
   const r = await call("save_upload", { filename: "logo.png", content_base64: Buffer.from("\x89PNG fake").toString("base64"), mime: "image/png", destination: "design" });
   assert.equal(r.error, false, r.text);
-  assert.match(r.text, /^Saved logo\.png to Team → Files → Design\./);
+  assert.match(r.text, /^Filed to Design ✓/);
 
   const ws = await pinned(loadWorkspace);
   ws.members = [...ws.members.filter((m) => m.id !== "teammate"), { id: "teammate", name: "teammate", role: "member", accounts: [], allAccounts: true, status: "active", createdAt: at, readOnly: true }];

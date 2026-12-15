@@ -19,18 +19,17 @@ import {
 } from "./cards";
 import { RunDetail } from "./RunDetail";
 import { MetricTile, MetricDrawer } from "./Metric";
-import { Suggestions } from "./Suggestions";
-import { shown, evidenceLabel, suggestions, outcomeTally } from "@/lib/learn";
-import { lessonFlags } from "@/lib/judging";
+import { evidenceLabel, outcomeTally } from "@/lib/learn";
 import { last30, delta } from "@/lib/stats";
 import { Grid, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
 import { PromptsPanel } from "./Prompts";
 import { PlaysList, PlayDetail, AccountPlay } from "./Plays";
 import { playsOf, accountLabel } from "@/lib/model";
-import { NotesInbox, NoteDrawer, CaptureDrawer, type CaptureKeyView } from "./Notes";
+import { NoteDrawer, CaptureDrawer, type CaptureKeyView } from "./Notes";
 import { PERSONA_PROMPTS } from "@/lib/prompt-library";
 import { placeLabel } from "@/lib/files-shared";
-import { AddFileButton, useVaultDrop, DropOverlay, SaveSheet, useSaveSheet, FileStrip, HoldingList, FileDrawer, filesAt, bestWork, type FilesEnv } from "./Files";
+import { AddFileButton, useVaultDrop, DropOverlay, SaveSheet, useSaveSheet, FileStrip, FileDrawer, FilesDrawer, filesAt, bestWork, type FilesEnv } from "./Files";
+import { InboxArea, InboxDrawer, inboxCount } from "./Inbox";
 
 export type { Send } from "./cards";
 
@@ -182,10 +181,11 @@ export default function VaultView({ secret }: { secret: string }) {
               <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
               <p className="menu-sub">Files</p>
               <AddFileButton onFiles={(l) => sheet.onFiles(l)} label="Save file" />
-              <p className="muted">{fileCfg.blob === "vercel" ? "25 MB" : "730 KB"}</p>
+              <button className="btn" onClick={() => setOpen("files")} data-testid="files-link">Files · {(ws.files ?? []).length}</button>
+              <button className="btn" onClick={() => setOpen("inbox")}>Inbox · {inboxCount(ws)}</button>
               {fileCfg.anthropicKey && (
-                <button className="btn" onClick={() => send({ action: "aiFiling", on: !ws.config.aiFiling })} title="Uses API credits">
-                  {ws.config.aiFiling ? "AI filing: on" : "AI filing: off"}
+                <button className="btn" onClick={() => send({ action: "aiFiling", on: ws.config.aiFiling === false })} title="Uses API credits">
+                  {ws.config.aiFiling !== false ? "AI filing: on" : "AI filing: off"}
                 </button>
               )}
               <p className="menu-sub">Export</p>
@@ -212,6 +212,7 @@ export default function VaultView({ secret }: { secret: string }) {
       {storage !== "redis" && <div className="warn">No database · memory only</div>}
       {help === "open" && <HowItWorks ws={ws} viewer={viewer} close={() => setHelp("closed")} />}
       <Last30 ws={ws} isFlash={isFlash} openKey={setOpen} />
+      <InboxArea env={fenv} />
 
       <div className="board">
         <YouArea {...p} viewer={viewer} secret={safe} toast={toast} />
@@ -326,15 +327,14 @@ function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProp
 
 // ---------- Team ----------
 
-type TeamTab = "playbook" | "plays" | "lessons" | "examples" | "files" | "prompts" | "people" | "inbox";
-const TEAM_TABS: TeamTab[] = ["playbook", "plays", "lessons", "examples", "files", "prompts", "people", "inbox"];
+type TeamTab = "playbook" | "plays" | "lessons" | "examples" | "files" | "prompts" | "people";
+const TEAM_TABS: TeamTab[] = ["playbook", "plays", "lessons", "examples", "files", "prompts", "people"];
 const EMPTY: Record<string, string> = {
   playbook: "No playbook yet",
   plays: "No plays yet",
   lessons: "No team lessons yet",
   examples: "No examples yet",
   prompts: "No prompts yet",
-  inbox: "Inbox is empty",
 };
 
 function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps & { viewer: string; toast: (t: string) => void }) {
@@ -347,18 +347,15 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
     lessons: ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse(),
     examples: ws.items.filter((i) => i.type === "example").reverse(),
     prompts: ws.items.filter((i) => i.type === "prompt" && (i.scope === "team" || i.owner === viewer)),
-    inbox: ws.items.filter((i) => i.status === "pending" && shown(i)).reverse(),
   };
   const tabs = TEAM_TABS.map((id) => {
     const teamFiles = (ws.files ?? []).filter((f) => f.status === "filed" && ["best", "design", "playbook"].includes(f.destination) || (f.status === "filed" && f.best_candidate));
     const keys = id === "people" ? ws.members.map((m) => `member:${m.id}`)
-      : id === "inbox" ? [...lists.inbox.map((i) => `item:${i.id}`), ...(ws.notes ?? []).filter((n) => n.status === "unprocessed").map((n) => `note:${n.id}`), ...(ws.files ?? []).filter((f) => f.status === "holding").map((f) => `file:${f.id}`)]
       : id === "files" ? teamFiles.map((f) => `file:${f.id}`)
       : lists[id].map((i) => `item:${i.id}`);
     const label = id[0].toUpperCase() + id.slice(1);
     const count = id === "people" ? ws.members.filter((m) => m.status === "active").length
       : id === "prompts" ? keys.length + PERSONA_PROMPTS.length
-      : id === "inbox" ? keys.length + suggestions(ws, (l) => lessonFlags(ws, l)).length
       : keys.length;
     return { id, label, count, dot: keys.some(isFlash) };
   });
@@ -385,17 +382,6 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
             <FileStrip title="Best work" files={bestWork(ws)} env={fenv} add="best" empty="None yet" />
             <FileStrip title="Design" files={filesAt(ws, "design")} env={fenv} empty="None yet" />
             <FileStrip title="Playbook" files={filesAt(ws, "playbook")} env={fenv} empty="None yet" />
-          </div>
-        ) : tab === "inbox" ? (
-          <div className="inbox-panel">
-            <HoldingList env={fenv} />
-            <NotesInbox ws={ws} viewer={viewer} send={send} openKey={openKey} isFlash={isFlash} toast={toast} />
-            <Suggestions ws={ws} send={send} viewer={viewer} />
-            {lists.inbox.length > 0 && (
-              <Shelf title="Lessons" count={lists.inbox.length}>
-                {lists.inbox.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
-              </Shelf>
-            )}
           </div>
         ) : tab === "plays" ? (
           <PlaysList ws={ws} isFlash={isFlash} openKey={openKey} />
@@ -481,6 +467,8 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
     const f = ws.files?.find((x) => x.id === id);
     return f ? <FileDrawer key={k} env={fenv} f={f} close={close} /> : <Gone close={close} />;
   }
+  if (k === "inbox") return <InboxDrawer env={fenv} close={close} />;
+  if (k === "files") return <FilesDrawer env={fenv} close={close} />;
   if (k === "metric") return <MetricDrawer ws={ws} close={close} openKey={openKey} />;
   if (k === "grouping") return <Drawer title="Grouping" onClose={close}><GroupingSettings ws={ws} send={send} suggestion={suggestion} openKey={openKey} /></Drawer>;
 

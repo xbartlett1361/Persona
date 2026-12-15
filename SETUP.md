@@ -279,7 +279,7 @@ I used **Postmark** rather than Resend. Postmark's inbound webhook sends the who
 4. Copy the **inbound address** shown there (something like `abc123@inbound.postmarkapp.com`). Save it as a contact called "Persona".
 5. Email it lessons. Each bullet line (`- …`) becomes one lesson; with no bullets, the subject does. They land as **Pending** in the vault's Lesson inbox. Approve each as Team, Only one person, or one account. Nothing pending ever reaches the AI.
 6. Add members' work emails in the vault so their emailed lessons are credited to them.
-7. **Files by email:** an email with attachments saves each attachment as a file instead (no lessons). The email's text becomes the note; a line `to: Sparcle` (or the subject `to: Sparcle`) says where they go, otherwise Persona files them as usual. Signature logos (inline images) are skipped. Files from someone who isn't a member wait in the Team → Inbox for anyone to file. Keep attachments under about 3 MB per email (a Vercel function takes 4.5 MB per request, and email encoding adds a third).
+7. **Files by email:** an email with attachments saves each attachment as a file instead (no lessons). The email's text becomes the note; a line `to: Sparcle` (or the subject `to: Sparcle`) says where they go, otherwise Persona files them as usual. Signature logos (inline images) are skipped. Files from someone who isn't a member wait in the Inbox for anyone to file. Keep attachments under about 3 MB per email (a Vercel function takes 4.5 MB per request, and email encoding adds a third).
 
 8. **Bcc it on emails you send** that the AI drafted: Persona learns from your edits (section 9). **Forward a client's email** to it: the client's words become an account lesson.
 
@@ -287,7 +287,7 @@ Any other service that POSTs JSON with `from`, `subject` and `text` (and `attach
 
 ### Capture notes and files from anywhere (Chrome extension, Mac, iPhone, email)
 
-Notes land in the vault's **Team → Inbox** as raw text with a link to where they came from. Nothing reaches the AI as a rule until it's processed: `get_context` only says *"N unprocessed notes"* (and shows the 5 newest, shortened) and offers `persona-process-notes` after the task.
+Notes land in the vault's **Inbox** (the first section, above You) as raw text with a link to where they came from. Nothing reaches the AI as a rule until it's processed: `get_context` only says *"N unprocessed notes"* (and shows the 5 newest, shortened) and offers `persona-process-notes` after the task.
 
 **iPhone and Mac: one prebuilt shortcut, 2 taps.** Open `https://YOUR-PROJECT.vercel.app/capture/YOUR_SECRET?user=xander` on the phone (or Mac). It shows one step at a time:
 
@@ -331,17 +331,21 @@ Every file gets a **text twin** (PDF and DOCX text, MD/TXT as is, PPTX slide tex
 | Name, note or text (2+ mentions) matches one account | That account's **Files** (deliverables) or **Brief** (research, notes) |
 | Proposal / plan / deck / one-pager | The matching account, and it's marked **Best work** (shows in Team → Files → Best work) |
 | Guide / playbook / SOP / system / prompt / process | Team → Files → Playbook |
-| Anything else, or a rule that isn't sure (below 70%) | **Team → Inbox → Files waiting**, with a suggestion: **Accept** or **Change** |
+| Anything else, or a rule that isn't sure (below 70%) | **Inbox** (top of the vault), with a suggestion: **✓** to accept, **⋯ → Move** to change |
 
 Auto-filed files show **Auto-filed · Undo** (Undo puts it back in the Inbox with the same suggestion). Nothing is regrouped silently.
 
-**Your AI files the rest, at no API cost:** the **Process my notes** prompt now also reads the waiting files (`read_file`; images come back as images), and the Persona card shows **Files to file** with **File it** / a place picker / **Skip**, next to the lessons it proposes. Optional: with `ANTHROPIC_API_KEY` set, vault **⋯ → Classify unsure files with Claude (API, paid)** asks Claude when the rules aren't sure. Off by default.
+**Your AI files the rest, at no API cost:** the **Process my notes** prompt now also reads the waiting files (`read_file`; images come back as images), and the Persona card shows **Files to file** with **File it** / a place picker / **Skip**, next to the lessons it proposes. With `ANTHROPIC_API_KEY` set, Persona also asks Claude when the rules aren't sure (API credits), on by default for every workspace; a file stays in the Inbox only when neither is confident. Turn it off at vault **⋯ → AI filing**.
 
 **From chat.** Say "save this to Persona": for a text file the AI made, it calls `save_text_file` (no upload). For a PDF, image or deck, it opens the **save box** (`open_save_box`), a card in the chat: drop a file or **choose files**, an optional note, a place (Auto by default, or the one the AI suggests), **Save** or Enter. The card uploads straight to Persona (its only allowed connect domain is this deployment) with a token that can only add files, for this person and workspace, for 30 minutes. If a chat app blocks that, the card sends the file through the chat app instead. Try it without a chat: `/cards/YOUR_SECRET` → card 4 really saves.
 
-**Versions.** Saving the same source URL again, or the same file name to the same place, makes version 2 (older versions stay downloadable in the viewer). The viewer has the note, the place, **Move to…**, versions, Download and Delete.
+**Versions.** Saving the same source URL again, or the same file name to the same place, makes version 2 (older versions stay downloadable in the viewer). The exact same bytes again make nothing new: the reply is "Already in Sparcle ✓". Screenshots and phone photos (`Image.png`, `IMG_…`, `Screenshot…`, or anything from the iPhone shortcut) never become versions: each is its own file, named from the note's first 5 words, or `Screenshot Dec 15, 1:07 AM` (time zone: `PERSONA_TIMEZONE`, default America/New_York). The viewer has the note, the place, **Move to…**, versions, Download and Delete.
 
-**Storage.** Originals go to **Vercel Blob** (private), one folder per workspace, up to 25 MB each. Until Blob is connected, files up to 730 KB are kept in the database so everything works; bigger ones are refused with the fix. Deleting a workspace deletes its blobs; **Reset demo** deletes files saved after the demo start.
+**What every save says** (≤ 12 words, the phone's notification): `Saved to Inbox ✓ Suggested: My files.` · `Filed to Sparcle ✓` · `Filed to Playbook ✓ Version 2.` · `Already in Sparcle ✓` · notes and links: `Saved to Inbox ✓` · a bad or old key: `Key not connected. Open Persona → Capture → Connect.` · storage trouble: `Couldn't save. Persona will retry.` (the owner sees the fix in /admin).
+
+**The vault Inbox.** While anything waits, **Inbox · N** is the first section, above You: one row each, with a thumbnail or title, where Persona suggests it goes, a big **✓** to file it there, and **⋯** for Move or Delete (notes: Copy prompt, Dismiss). 3 rows, then **All · N**. Empty, the section is gone; ⋯ → **Inbox** shows Save → Inbox → Filed → Lessons. ⋯ → **Files · N** lists every file by place.
+
+**Storage.** Originals go to **Vercel Blob** (private), one folder per workspace, up to 25 MB each. Until Blob is connected, files up to 4.4 MB are kept in the database (in chunks) so everything works; images over 600 KB are shrunk first (JPEG, 2000 px long edge), so screenshots always fit. Deleting a workspace deletes its blobs; **Reset demo** deletes files saved after the demo start.
 
 ```
 POST https://YOUR-PROJECT.vercel.app/api/capture/file
@@ -364,7 +368,7 @@ Persona's promise is that your team never makes the same correction twice. The v
 
 ## 9. Learning from everywhere
 
-Persona finds lessons nobody points out. Each one waits in **Team → Inbox → Lessons** with its evidence ("seen 3× · 2 people · 4 accounts") until someone approves it.
+Persona finds lessons nobody points out. Each one waits in the **Inbox** (top of the vault) with its evidence ("seen 3× · 2 people · 4 accounts") until someone approves it.
 
 - **What was sent (the strongest signal).** Bcc the Persona email-in address (section 7) when you send an email the AI drafted. Persona matches it to the draft (by the hidden run tag the AI adds when it writes the email in Gmail, otherwise by subject, body and the recipient's company, from the same person, within 30 days), compares the two and saves each real change as a lesson: "moved price up", "cut company history", "softer opener". Greetings, sign-offs, signatures, whitespace and the quoted thread are ignored. Nothing of the email itself is kept, only the change summaries on the run. The sender must be a member (Team → People → email). No match = nothing kept.
 - **Or tap it in Gmail.** Open the email in **Sent**, click the extension → **Learn from this** (or right-click → *Persona: learn from this sent email*). It sends only that email's body, only when tapped.

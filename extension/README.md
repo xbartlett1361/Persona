@@ -1,7 +1,7 @@
 # Persona capture (Chrome extension) · v1.2.1
 
 Save what you select on LinkedIn, Gmail or any web page to your Persona inbox
-(vault → Team → Inbox), and save files (links, pages, downloads, screenshots)
+(the vault's Inbox), and save files (links, pages, downloads, screenshots)
 to Persona, which files them for you. Later, ask your AI to process the notes with the
 `persona-process-notes` prompt.
 

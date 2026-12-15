@@ -47,7 +47,7 @@ test("Finder / share sheet: a note's \"to: Sparcle\" line picks the place; a sha
   const key = await setup();
   let res = await form(key, { note: "signed copy\nto: Sparcle", source: "mac-finder" }, { name: "SOW.pdf", type: "application/pdf", body: "%PDF-1.4 x" });
   assert.equal(res.status, 201);
-  assert.equal(await res.text(), "Saved SOW.pdf to Sparcle → Files.", "one line for the notification");
+  assert.equal(await res.text(), "Filed to Sparcle ✓", "one short line for the notification");
   let f = (await files()).find((x) => x.filename === "SOW.pdf")!;
   assert.deepEqual([f.destination, f.status, f.note, f.source], ["account:sparcle", "filed", "signed copy", "mac-finder"]);
 
@@ -141,7 +141,7 @@ printf '%s' "$CHOICE"
     let f = (await files()).find((x) => x.filename === "Sparcle, final proposal.pdf");
     assert.ok(f, "saved (a comma in the name is fine)");
     assert.deepEqual([f!.source, f!.destination], ["mac-downloads", "account:sparcle"]);
-    assert.match(readFileSync(notify, "utf8"), /^Saved Sparcle, final proposal\.pdf to Sparcle → Files/m);
+    assert.match(readFileSync(notify, "utf8"), /^Filed to Sparcle ✓/m);
 
     await run("Add note", "for new reps\nto: playbook", write("call guide.MD", "# Call guide"));
     f = (await files()).find((x) => x.filename === "call guide.MD");

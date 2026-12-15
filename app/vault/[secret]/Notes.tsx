@@ -1,8 +1,7 @@
 "use client";
-// Captured notes (Team → Inbox) and capture keys (You → Capture keys).
+// Captured notes (shown in the Inbox) and capture keys (You → Capture keys).
 import { maskKey } from "@/lib/capture-shared";
 import { useState } from "react";
-import { PERSONA_PROMPTS } from "@/lib/prompt-library";
 import type { Note, Workspace } from "@/lib/types";
 import type { Send } from "./cards";
 import { ago } from "./cards";
@@ -11,7 +10,6 @@ import { Drawer } from "./ui";
 export type CaptureKeyView = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number };
 
 const APP_LABEL: Record<Note["app"], string> = { browser: "Web", gmail: "Gmail", linkedin: "LinkedIn", mac: "Mac", iphone: "iPhone" };
-const PROCESS_PROMPT = PERSONA_PROMPTS.find((p) => p.id === "persona-process-notes")!.text({});
 
 async function copy(text: string, toast: (t: string) => void, what: string) {
   try { await navigator.clipboard.writeText(text); toast("Copied ✓"); }
@@ -52,31 +50,6 @@ export function NoteRow({ ws, n, send, openKey, isFlash, expanded }: { ws: Works
   );
 }
 
-export function NotesInbox({ ws, viewer, send, openKey, isFlash, toast }: {
-  ws: Workspace; viewer: string; send: Send; openKey: (k: string) => void; isFlash: (k: string) => boolean; toast: (t: string) => void;
-}) {
-  const [showDone, setShowDone] = useState(false);
-  const notes = [...(ws.notes ?? [])].reverse();
-  const open = notes.filter((n) => n.status === "unprocessed");
-  const done = notes.filter((n) => n.status !== "unprocessed");
-  return (
-    <div className="notes">
-      <div className="row tight notes-head">
-        <b>Notes</b> <span className="count">{open.length}</span>
-        <span className="spacer" />
-        <button className="btn small" onClick={() => copy(PROCESS_PROMPT, toast, "the process prompt")}>Copy prompt</button>
-      </div>
-      {open.length === 0 && <p className="tile-empty">No notes waiting</p>}
-      <ul className="note-list">{open.map((n) => <NoteRow key={n.id} ws={ws} n={n} send={send} openKey={openKey} isFlash={isFlash} />)}</ul>
-      {done.length > 0 && (
-        <>
-          <button className="link small" onClick={() => setShowDone(!showDone)}>{showDone ? "Less" : `Done · ${done.length}`}</button>
-          {showDone && <ul className="note-list">{done.map((n) => <NoteRow key={n.id} ws={ws} n={n} send={send} openKey={openKey} isFlash={isFlash} />)}</ul>}
-        </>
-      )}
-    </div>
-  );
-}
 
 export function NoteDrawer({ ws, n, send, openKey, close, isFlash }: { ws: Workspace; n: Note; send: Send; openKey: (k: string) => void; close: () => void; isFlash: (k: string) => boolean }) {
   return (
