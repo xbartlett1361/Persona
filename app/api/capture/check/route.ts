@@ -27,7 +27,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const key = await findCaptureKey(bearer(req)).catch(() => undefined);
-  if (!key) return reply(401, { ok: false, message: `Not checked. ${INVALID_KEY}` });
+  if (!key) return reply(401, { ok: false, message: INVALID_KEY });
   return pinned(async () => {
     try {
       const b = (await req.json().catch(() => ({}))) as { text?: unknown; subject?: unknown; to?: unknown };

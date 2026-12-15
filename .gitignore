@@ -8,3 +8,4 @@ next-env.d.ts
 lib/cards-html.generated.ts
 lib/extension-files.generated.ts
 public/pdfjs
+lib/shortcut.generated.ts

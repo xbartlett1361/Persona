@@ -239,7 +239,7 @@ export type FileRecord = {
 
 // A raw note captured outside chat. Processed into lessons/skills with the
 // persona-process-notes prompt, or dismissed.
-export type NoteApp = "browser" | "gmail" | "linkedin" | "mac";
+export type NoteApp = "browser" | "gmail" | "linkedin" | "mac" | "iphone";
 export type Note = {
   id: string;
   workspace: string;

@@ -1,5 +1,6 @@
 "use client";
 // Captured notes (Team → Inbox) and capture keys (You → Capture keys).
+import { maskKey } from "@/lib/capture-shared";
 import { useState } from "react";
 import { PERSONA_PROMPTS } from "@/lib/prompt-library";
 import type { Note, Workspace } from "@/lib/types";
@@ -9,7 +10,7 @@ import { Drawer } from "./ui";
 
 export type CaptureKeyView = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number };
 
-const APP_LABEL: Record<Note["app"], string> = { browser: "Web", gmail: "Gmail", linkedin: "LinkedIn", mac: "Mac" };
+const APP_LABEL: Record<Note["app"], string> = { browser: "Web", gmail: "Gmail", linkedin: "LinkedIn", mac: "Mac", iphone: "iPhone" };
 const PROCESS_PROMPT = PERSONA_PROMPTS.find((p) => p.id === "persona-process-notes")!.text({});
 
 async function copy(text: string, toast: (t: string) => void, what: string) {
@@ -97,9 +98,9 @@ export function CaptureDrawer({ keys, viewer, viewerName, secret, send, close, t
       <ul className="key-list">
         {mine.length === 0 && <li className="muted">No keys yet</li>}
         {mine.map((k) => (
-          <li key={k.key} className={`key-row ${fresh === k.key ? "flash" : ""}`} data-key={k.key}>
+          <li key={k.key} className={`key-row ${fresh === k.key ? "flash" : ""}`} data-key={maskKey(k.key)}>
             <div><b>{k.label}</b> <span className="muted">{k.lastUsedAt ? `${ago(k.lastUsedAt)} · ${k.count ?? 0}` : "unused"}</span>
-              <code className="key-code">{k.key}</code></div>
+              <code className="key-code">{maskKey(k.key)}</code></div>
             <div className="row tight">
               <button className="btn small" onClick={() => copy(k.key, toast, "the capture key")}>Copy</button>
               <button className="btn small danger" onClick={() => { if (confirm(`Revoke "${k.label}"? The extension or shortcut using it stops saving.`)) send({ action: "capture.revoke", key: k.key }); }}>Revoke</button>

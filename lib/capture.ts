@@ -14,9 +14,9 @@ import type { Note, NoteApp } from "./types";
 const KEYS = "persona:capture-keys"; // one hash for every workspace: key -> CaptureKey
 export const MAX_NOTE = 20_000;
 
-export type CaptureKey = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number };
+export type CaptureKey = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number; pingAt?: string; device?: string };
 
-export const INVALID_KEY = "That capture key isn't valid (it may have been revoked). Make a new one in the Persona vault → You → Capture keys.";
+export const INVALID_KEY = "Key not connected. Open Persona → Capture → Connect.";
 export const WRITE_ONLY = "Capture keys can only add notes. They can't read anything in Persona.";
 
 export function newCaptureKey(): string {
@@ -46,6 +46,35 @@ export async function findCaptureKey(key: string | undefined | null): Promise<Ca
   return (await kv().hgetall<CaptureKey>(KEYS))[key];
 }
 
+export { maskKey } from "./capture-shared";
+
+// The phone's shortcut says hello once, right after Connect.
+export async function pingCaptureKey(k: CaptureKey, device = "ios-shortcut"): Promise<CaptureKey> {
+  const next = { ...k, pingAt: now(), device: device.slice(0, 40) };
+  await kv().hset(KEYS, k.key, next);
+  return next;
+}
+
+// Connect: /capture opens the shortcut with the key, then /capture/connected
+// asks with this one-time code whether the phone's ping arrived. The code says
+// only yes or no; it never reveals the key. Lives 15 minutes.
+const CONNECTS = "persona:capture-connect";
+const CONNECT_MS = 15 * 60_000;
+export async function startConnect(key: string): Promise<string> {
+  const code = randomBytes(18).toString("base64url");
+  const all = await kv().hgetall<{ key: string; at: string }>(CONNECTS);
+  for (const [c, v] of Object.entries(all)) if (Date.parse(v.at) < Date.now() - CONNECT_MS) await kv().hdel(CONNECTS, c);
+  await kv().hset(CONNECTS, code, { key, at: now() });
+  return code;
+}
+export async function connectStatus(code: string | null | undefined): Promise<"connected" | "waiting" | "unknown"> {
+  if (!code || !/^[A-Za-z0-9_-]{20,40}$/.test(code)) return "unknown";
+  const c = await kv().hget<{ key: string; at: string }>(CONNECTS, code);
+  if (!c || Date.parse(c.at) < Date.now() - CONNECT_MS) return "unknown";
+  const k = (await kv().hgetall<CaptureKey>(KEYS))[c.key];
+  return k?.pingAt && k.pingAt >= c.at ? "connected" : "waiting";
+}
+
 // A short fingerprint of the key that sent a note (never the key itself).
 export const keyPrint = (key: string) => createHash("sha256").update(key).digest("hex").slice(0, 16);
 
@@ -55,8 +84,9 @@ export function bearer(req: Request): string | undefined {
   return m?.[1];
 }
 
-const APPS: NoteApp[] = ["browser", "gmail", "linkedin", "mac"];
-export type CaptureInput = { text?: unknown; source_url?: unknown; source_title?: unknown; app?: unknown; hint?: unknown };
+const APPS: NoteApp[] = ["browser", "gmail", "linkedin", "mac", "iphone"];
+// From the iPhone shortcut: {url | text, note, source: "ios-share"}.
+export type CaptureInput = { text?: unknown; source_url?: unknown; source_title?: unknown; app?: unknown; hint?: unknown; url?: unknown; note?: unknown; source?: unknown };
 
 const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
 
@@ -71,14 +101,19 @@ export function appOf(app: unknown, url?: string): NoteApp {
 }
 
 export async function captureNote(k: CaptureKey, input: CaptureInput): Promise<Note> {
-  const text = str(input.text, MAX_NOTE);
+  const phone = input.source === "ios-share";
+  const said = str(input.note, 2000);
+  const shared = str(input.url, 2000);
+  // A shared link with no text: the note (or the link itself) is the text.
+  const text = str(input.text, MAX_NOTE) ?? (shared ? said ?? shared : undefined);
   if (!text) throw new Error("nothing to save: the note's text is empty. Select some text first.");
-  const url = str(input.source_url, 2000);
+  const url = str(input.source_url, 2000) ?? shared;
   const safeUrl = url && /^https?:\/\//i.test(url) ? url : undefined;
   const hint = str(input.hint, 10);
   const note: Note = {
     id: newId("n-"), workspace: await currentId(), user: k.user, text,
-    source_url: safeUrl, source_title: str(input.source_title, 300), app: appOf(input.app, safeUrl),
+    source_url: safeUrl, source_title: str(input.source_title, 300), app: phone ? "iphone" : appOf(input.app, safeUrl),
+    comment: said && text !== said ? said : undefined,
     created_at: now(), status: "unprocessed", hint: hint === "me" || hint === "team" || hint === "account" ? hint : undefined,
     key: keyPrint(k.key),
   };

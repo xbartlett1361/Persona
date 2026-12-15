@@ -11,7 +11,7 @@ import { parseDestination } from "@/lib/files-shared";
 import { blobMode } from "@/lib/blobstore";
 import { hasKey } from "@/lib/llm";
 import { createSkill, automationBody } from "@/lib/skills";
-import { createCaptureKey, revokeCaptureKey, listCaptureKeys } from "@/lib/capture";
+import { createCaptureKey, startConnect, revokeCaptureKey, listCaptureKeys } from "@/lib/capture";
 import { accountsCsv, markdownZip, memberExport, parseImport } from "@/lib/exchange";
 import { storageMode } from "@/lib/kv";
 import { isValidSecret, WRONG_SECRET, newId, now, normalizeUser } from "@/lib/util";
@@ -57,6 +57,7 @@ type Body =
   | { action: "item.delete"; id: string }
   | { action: "note.dismiss" | "note.restore"; id: string }
   | { action: "capture.create"; user: string; label?: string }
+  | { action: "capture.connect"; user: string }
   | { action: "capture.revoke"; key: string }
   | { action: "prompt.add"; title: string; description?: string; body: string; scope: "team" | "me"; owner: string }
   | { action: "account.update"; slug: string; patch: Partial<Account> }
@@ -120,6 +121,14 @@ async function postImpl(req: Request, { params }: Ctx) {
         const k = await createCaptureKey(body.user, body.label);
         const ws = await loadWorkspace();
         return Response.json({ ...(await payload(ws)), created: k });
+      }
+      // Connect (iPhone and Mac): the person's newest key (made if there's none) and a one-time code for /capture/connected.
+      case "capture.connect": {
+        const user = normalizeUser(body.user ?? "") || "xander";
+        const k = (await listCaptureKeys(user)).at(-1) ?? await createCaptureKey(user, "iPhone and Mac");
+        const code = await startConnect(k.key);
+        const ws = await loadWorkspace();
+        return Response.json({ ...(await payload(ws)), connect: { key: k.key, code } });
       }
       case "capture.revoke": await revokeCaptureKey(body.key); break;
       case "prompt.add": {

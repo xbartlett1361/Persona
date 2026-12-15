@@ -9,7 +9,8 @@ app/
   page.tsx                          Home: health check (secret, database, MCP self-test, keys, last 5 errors)
   admin/[secret]/                   Workspaces: yours + one per prospect; make active, clone, reset, delete
   cards/[secret]/                   Preview of the in-chat cards with sample data
-  capture/[secret]/                 Capture setup: capture key, Chrome extension download, Mac shortcut steps
+  capture/[secret]/                 Capture setup: Add to iPhone / Mac → Connect, Chrome extension, by-hand steps behind ⋯
+  capture/connected/                "Phone connected ✓" once the shortcut's ping arrives
   vault/[secret]/                   The vault dashboard: You · Team (tabs) · Accounts (group by), Runs, side drawer
   start/[secret]/                   Onboarding: free in-chat path (connect + paste a prompt); optional paid upload path
   api/[secret]/[user]/mcp/          The MCP endpoint Claude/ChatGPT connect to
@@ -288,18 +289,24 @@ Any other service that POSTs JSON with `from`, `subject` and `text` (and `attach
 
 Notes land in the vault's **Team → Inbox** as raw text with a link to where they came from. Nothing reaches the AI as a rule until it's processed: `get_context` only says *"N unprocessed notes"* (and shows the 5 newest, shortened) and offers `persona-process-notes` after the task.
 
-1. Vault → **You** → **⚙** → **Capture keys** → **Make key**. One key per person per device is fine; **Revoke** kills it at once.
-2. Open the setup page it links to: `https://YOUR-PROJECT.vercel.app/capture/YOUR_SECRET?user=xander`. It shows the key first; once there is one, pick a device and follow its steps one at a time (the key is filled in).
-3. **Chrome extension** (LinkedIn, Gmail, any page): on that page, **Make key**, pick **Chrome** in the menu → **Download**, unzip, `chrome://extensions` → **Developer mode** → **Load unpacked** → pick the folder → pin it → click it → paste the key → **Save and test**. Then select text → right-click → **Save to Persona**, or **Alt+Shift+S** (**Option+Shift+S** on a Mac). **Files:** right-click a link → **Save link to Persona** (PDFs, GitHub files as the raw file, Google Docs as PDF plus text); right-click the page or **Alt+Shift+P** → **Save this page to Persona** (a PDF/GitHub/Doc as the file, anything else as its text plus a full-page screenshot); **Alt+Shift+X** → drag a box for a region screenshot (default: the Inbox). Each opens a small save window: note, place (Auto by default, last choice remembered), Save. Download prompts (a notification "Save [name] to Persona?" with Save / Add note) are in the popup: Only PDF, DOCX, MD (default) / every download / Off; Chrome asks for the `downloads` and `notifications` permissions when you turn them on. A notice confirms it on the page and the icon counts today's saves. The popup adds a note or **Me / Team / An account** to the last capture and lists the last 5. On Gmail it sends only the open email's subject and sender, never the email. Details: `extension/README.md`.
-4. **Mac shortcut** (any app): pick **Mac text** on the same page and follow the steps, one at a time (about 5 minutes).
+**iPhone and Mac: one prebuilt shortcut, 2 taps.** Open `https://YOUR-PROJECT.vercel.app/capture/YOUR_SECRET?user=xander` on the phone (or Mac). It shows one step at a time:
 
-**Files from your Mac, iPhone and email** (no app to install; steps on the capture page, key pre-filled):
+1. **Add to iPhone** → the Shortcuts app opens → **Add Shortcut**.
+2. **Connect** → runs the shortcut once with your capture key (made for you if you have none). It saves the key to iCloud Drive → Shortcuts/Persona/key.txt, pings Persona and comes back to `/capture/connected`, which says **Phone connected ✓** only once the ping has arrived. iOS asks twice the first time: *"Allow Save to Persona to access …?"* → **Always Allow**, and file access → **Allow**.
+3. Done: share any screenshot → **Save to Persona**. Optional: Back Tap (Settings → Accessibility → Touch → Back Tap → Double Tap → Save to Persona) saves a screenshot with no share step.
 
-- **Finder:** a Shortcuts Quick Action, **Save file to Persona**: right-click files → Quick Actions → it asks for an optional note and uploads each file to `/api/capture/file`, then shows where it went.
-- **Downloads folder:** an Automator Folder Action on Downloads runs a short script (on the capture page, with your key): for each new PDF, DOCX or MD it asks **Save NAME to Persona?** (**Save** / **Add note** / **Skip**) and shows the answer as a notification.
-- **iPhone share sheet:** a Shortcut, **Save to Persona**, for files, PDFs, images and links (Persona fetches a link's file).
-- In any note, a line `to: Sparcle` (or `to: playbook`, `to: me`…) picks the place.
-- **Install links:** after building a shortcut once, share its iCloud link (with the key as a Setup question) and paste it on the capture page; teammates then get an **Install** button.
+A new key (⋯ → New key) shows **Connect** again; tapping it overwrites key.txt. Keys are always shown masked (`pcap_••••••Q_-`); Copy copies the whole key. The hand-built steps are behind ⋯ → **Set up by hand** for when Add doesn't work.
+
+**Owner, once: make "Add to iPhone" work.** The shortcut is built from source (`capture/ios/shortcut.mjs` → `capture/ios/save-to-persona.plist`, no key inside), but Apple only installs signed shortcuts, and signing needs a Mac. Either:
+
+- **Sign it (best):** on a Mac signed in to iCloud, in the repo: `scripts/sign-shortcut.sh`, then commit and push `public/capture/Save to Persona.shortcut`. Add to iPhone and Add to Mac then download it.
+- **Or share an iCloud link:** open the signed file (or rebuild it by hand with ⋯ → Set up by hand) on your iPhone → Share → **Copy iCloud Link** → paste it in Vercel → Settings → Environment Variables as `IOS_SHORTCUT_URL` (and `MAC_SHORTCUT_URL` if you want a separate Mac link) → redeploy. Or paste it on the capture page under ⋯ → Shortcut link.
+
+Until one of those is done, Add to iPhone shows **Set up by hand** instead.
+
+**Chrome extension** (LinkedIn, Gmail, any page): pick **Chrome** on the same page → **Download**, unzip, `chrome://extensions` → **Developer mode** → **Load unpacked** → pick the folder → pin it → click it → paste the key → **Save and test**. Then select text → right-click → **Save to Persona**, or **Alt+Shift+S** (**Option+Shift+S** on a Mac). **Files:** right-click a link → **Save link to Persona**; right-click the page or **Alt+Shift+P** → **Save this page to Persona**; **Alt+Shift+X** → drag a box for a region screenshot. On Gmail it sends only the open email's subject and sender, never the email. Details: `extension/README.md`.
+
+**By hand on a Mac** (⋯ → Set up by hand): Finder Quick Action for files, a Services action for text, and an Automator Folder Action on Downloads that asks **Save NAME to Persona?**. In any note, a line `to: Sparcle` (or `to: playbook`, `to: me`…) picks the place.
 
 Capture keys are **write-only**: they can add a note and add a comment to a note they added. They can't read the vault, the context or any other note. The extension and the shortcut never hold the master secret.
 
@@ -307,9 +314,10 @@ Capture keys are **write-only**: they can add a note and add a comment to a note
 POST https://YOUR-PROJECT.vercel.app/api/capture
 Authorization: Bearer pcap_...
 {"text": "...", "source_url": "https://...", "source_title": "...", "app": "browser|gmail|linkedin|mac", "hint": "me|team|account"}
+{"url": "https://...", "note": "...", "source": "ios-share"}   (the iPhone shortcut: a shared link)
 ```
 
-Plain text bodies work too. Add `?reply=text` to get a plain "Saved to Persona" back (what the Mac shortcut shows). A bad key answers 401 *"Not saved. This capture key isn't valid (it may have been revoked)…"*.
+Plain text bodies work too. Add `?reply=text` to get a plain one-line answer back (what the shortcuts show). A bad key answers 401 *"Key not connected. Open Persona → Capture → Connect."*. `POST /api/capture/ping` with a key answers *"Connected ✓"* and saves nothing.
 
 ### Files (save once, Persona files it)
 
@@ -415,7 +423,8 @@ It sends once per week per workspace, has no links (a vault link would carry the
 - **Links Chrome can't fetch are fetched by Persona.** Fetching a file from another site needs that site's permission in Chrome. Instead of asking for every site at install, the extension tries itself first; if Chrome refuses, Persona's server fetches public files (public addresses only, no localhost or private networks, checked on each redirect). Only a file that needs you signed in asks for permission for that one site, with an **Allow** button in the save window. Google Docs ask once for docs.google.com.
 - **The extension's default install has the same 4 permissions as before.** `downloads` and `notifications` are optional, asked when you turn on download prompts; site permissions are optional, asked on first use.
 - **Download prompts refetch the file.** Chrome doesn't let an extension read a downloaded file from disk, so **Save** fetches the download's address again (signed in if you allowed that site). Files the page made in the browser (`blob:`/`data:`) can't be fetched again: the notification says *Drag it into the vault or the chat save box*, and has no Save button that could fail.
-- **No ready-made install link for the Mac and iPhone shortcuts.** An iCloud shortcut link can only be made on an Apple device, and the key must not be baked into a shared one. So the capture page has click-by-click steps with your key filled in, plus a place to paste your own iCloud link (with the key as a Setup question) so teammates get an Install button.
+- **One prebuilt shortcut, signed once by the owner.** Shortcuts can only be signed on a Mac, so the repo builds the shortcut from source and `scripts/sign-shortcut.sh` signs it; an iCloud link (`IOS_SHORTCUT_URL`) is the fallback. No key is ever inside it: Connect hands the key over once and it lives in the person's own iCloud Drive. The shortcut posts to the address it was built for (`PERSONA_SITE`, default persona-demo-tau.vercel.app).
+- **Capture keys still can't read files.** `/api/files/ID` opens a file with the vault secret only; a capture key gets 403, because capture keys are write-only.
 - **The Mac Downloads prompt is an Automator Folder Action with a shell script,** because Shortcuts can't watch a folder without a third-party app. It only asks for PDF, DOCX and MD. Browsers write a temporary file and then rename it; if a download doesn't trigger the prompt on your Mac, the Chrome extension's download prompt covers Chrome. Use one or the other so you aren't asked twice.
 - **"to: NAME" in a note picks the place** (Mac, iPhone, email), so the shortcuts need no menu. An unknown name is left in the note and Persona files the file as usual.
 - **Email attachments replace lessons for that email.** With attachments, the email's text is the files' note, not lessons. Without attachments, it works as before.

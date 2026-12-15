@@ -80,7 +80,7 @@ export async function POST(req: Request) {
   const upload = token?.startsWith("pup_") ? readUploadToken(token) : undefined;
   if (upload === "expired") return reply(req, 401, { ok: false, message: `Not saved. ${EXPIRED_TOKEN}` });
   const key = upload ? { key: token!, user: upload.user } : await findCaptureKey(token).catch(() => undefined);
-  if (!key) return reply(req, 401, { ok: false, message: `Not saved. ${INVALID_KEY}` });
+  if (!key) return reply(req, 401, { ok: false, message: INVALID_KEY });
   // A save box's token is tied to the workspace it was opened in; a capture key follows the active one.
   const scoped = <T,>(fn: () => Promise<T>) => (upload ? inWorkspace(upload.ws, fn) : pinned(fn));
   const len = Number(req.headers.get("content-length") ?? 0);

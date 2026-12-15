@@ -156,7 +156,7 @@ printf '%s' "$CHOICE"
     // A revoked or wrong key: the notification says so.
     writeFileSync(script, downloadsScript(`http://127.0.0.1:${port}/api/capture/file`, "pcap_" + "x".repeat(32)));
     await run("Save", "", write("x.pdf", "%PDF-1.4"));
-    assert.match(readFileSync(notify, "utf8").trim().split("\n").pop()!, /^Not saved\. That capture key isn't valid/);
+    assert.match(readFileSync(notify, "utf8").trim().split("\n").pop()!, /^Key not connected\. Open Persona → Capture → Connect\.$/);
   } finally {
     server.close();
   }

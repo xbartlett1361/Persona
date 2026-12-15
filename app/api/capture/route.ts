@@ -49,7 +49,7 @@ async function readBody(req: Request): Promise<CaptureInput & { id?: unknown; co
 
 export async function POST(req: Request) {
   const key = await findCaptureKey(bearer(req)).catch(() => undefined);
-  if (!key) return reply(req, 401, { ok: false, message: `Not saved. ${INVALID_KEY}` });
+  if (!key) return reply(req, 401, { ok: false, message: INVALID_KEY });
   return pinned(async () => {
     try {
       const body = await readBody(req);

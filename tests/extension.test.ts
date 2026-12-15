@@ -96,12 +96,12 @@ test("extension: an invalid key gives a clear error, never a silent failure", as
   const bad = await pinned(() => sendCapture({ address: ADDRESS, key: "pcap_" + "x".repeat(32) }, payload, viaRoute));
   assert.equal(bad.ok, false);
   assert.equal(bad.status, 401);
-  assert.match(bad.message, /^Not saved\. That capture key isn't valid \(it may have been revoked\)\. Make a new one in the Persona vault → You → Capture keys\.$/);
+  assert.equal(bad.message, "Key not connected. Open Persona → Capture → Connect.");
 
   await revokeCaptureKey(k.key);
   const revoked = await pinned(() => sendCapture({ address: ADDRESS, key: k.key }, { check: true }, viaRoute));
   assert.equal(revoked.ok, false);
-  assert.match(revoked.message, /isn't valid/);
+  assert.match(revoked.message, /Key not connected/);
   assert.equal((await loadWorkspace()).notes?.length ?? 0, 0);
 
   // Not set up, unreachable, not Persona, timed out: each says what to fix.

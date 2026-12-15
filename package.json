@@ -3,13 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "cards": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs",
-    "predev": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs",
+    "cards": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs && node scripts/build-shortcut.mjs",
+    "predev": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs && node scripts/build-shortcut.mjs",
     "dev": "next dev",
-    "prebuild": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs",
+    "prebuild": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs && node scripts/build-shortcut.mjs",
     "build": "next build",
     "start": "next start",
-    "pretest": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs",
+    "pretest": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs && node scripts/build-shortcut.mjs",
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {

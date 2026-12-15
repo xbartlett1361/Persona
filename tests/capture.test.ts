@@ -63,10 +63,10 @@ test("a capture key gets 401 when invalid or revoked, and 403 on every read or v
   const k = await createCaptureKey("xander");
   const bad = await capture("pcap_not-a-real-key-000000000000", { text: "x" });
   assert.equal(bad.status, 401);
-  assert.match((await bad.json()).message, /Not saved\. That capture key isn't valid/);
+  assert.equal((await bad.json()).message, "Key not connected. Open Persona → Capture → Connect.");
   assert.equal((await capture(null, { text: "x" })).status, 401);
   const shortcut = await capture("pcap_nope-nope-nope-nope-nope-nope", { text: "x" }, "application/json", "?reply=text");
-  assert.match(await shortcut.text(), /^Not saved\./, "the Mac notification shows what went wrong");
+  assert.equal(await shortcut.text(), "Key not connected. Open Persona → Capture → Connect.", "the notification says the fix in plain words");
 
   // Reads: 403 on the capture endpoint, and the key never works as the vault secret.
   const get = await captureGET(new Request("http://localhost/api/capture", { headers: { Authorization: `Bearer ${k.key}` } }));
