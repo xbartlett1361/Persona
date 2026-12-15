@@ -42,8 +42,8 @@ export default function CaptureView({ secret, initialUser, version, install }: {
   const [user, setUser] = useState(initialUser);
   const [keys, setKeys] = useState<Key[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
-  const [links, setLinks] = useState<{ mac?: string; ios?: string }>({});
-  const [linkDraft, setLinkDraft] = useState<{ mac?: string; ios?: string }>({});
+  const [links, setLinks] = useState<{ mac?: string; ios?: string; chrome?: string }>({});
+  const [linkDraft, setLinkDraft] = useState<{ mac?: string; ios?: string; chrome?: string }>({});
   const [origin, setOrigin] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [dev, setDev] = useState<Dev>("iphone");
@@ -155,9 +155,21 @@ export default function CaptureView({ secret, initialUser, version, install }: {
                 </select>
               </label>
               {key && <button className="btn" onClick={() => make("Another device")}>New key</button>}
-              <p className="menu-sub">Shortcut link</p>
-              <input type="url" aria-label="Shortcut link" placeholder="https://www.icloud.com/shortcuts/…" value={linkDraft.ios ?? links.ios ?? ""} onChange={(e) => setLinkDraft({ ...linkDraft, ios: e.target.value })} />
-              <button className="btn" onClick={saveLinks}>Save link</button>
+              {dev === "chrome" ? (
+                <>
+                  <p className="menu-sub">Chrome Web Store</p>
+                  <a className="btn" href={`/api/${encodeURIComponent(secret)}/extension?store=1`} download>Store zip</a>
+                  {links.chrome && <button className="btn" onClick={(e) => { setByHand(!byHand); e.currentTarget.closest("details")?.removeAttribute("open"); }}>{byHand ? "Store install" : "Set up by hand"}</button>}
+                  <input type="url" aria-label="Store link" placeholder="https://chromewebstore.google.com/detail/…" value={linkDraft.chrome ?? links.chrome ?? ""} onChange={(e) => setLinkDraft({ ...linkDraft, chrome: e.target.value })} />
+                  <button className="btn" onClick={saveLinks}>Save link</button>
+                </>
+              ) : (
+                <>
+                  <p className="menu-sub">Shortcut link</p>
+                  <input type="url" aria-label="Shortcut link" placeholder="https://www.icloud.com/shortcuts/…" value={linkDraft.ios ?? links.ios ?? ""} onChange={(e) => setLinkDraft({ ...linkDraft, ios: e.target.value })} />
+                  <button className="btn" onClick={saveLinks}>Save link</button>
+                </>
+              )}
             </div>
           </details>
         </div>
@@ -258,10 +270,20 @@ End Repeat`}</pre>
           script={downloadsScript(fileEndpoint, key || "YOUR_CAPTURE_KEY")} maskedScript={downloadsScript(fileEndpoint, masked || "YOUR_CAPTURE_KEY")} copy={copy} />
       )}
 
-      {dev === "chrome" && (
+      {dev === "chrome" && links.chrome && !byHand && (
         <section className="ws" id="chrome">
           <h2>Chrome</h2>
-          <Steps label="Chrome">
+          <Steps label="Chrome" key="store">
+            <li><a className="btn wide primary" href={links.chrome} target="_blank" rel="noreferrer">Add to Chrome</a><Right>&quot;Persona capture&quot; added, its icon by the address bar.</Right></li>
+            <li>Click the puzzle piece → pin <b>Persona capture</b> → click its icon → paste your key <KeyValue what="the capture key" /> → <b>Save and test</b>.<Right>&quot;Connected: notes go to {user}&apos;s Persona inbox.&quot;</Right></li>
+            <li>Select a line on any page → right-click → <b>Save to Persona</b>.<Right>&quot;Saved ✓&quot; in the corner.</Right></li>
+          </Steps>
+        </section>
+      )}
+      {dev === "chrome" && (!links.chrome || byHand) && (
+        <section className="ws" id="chrome">
+          <h2>Chrome</h2>
+          <Steps label="Chrome" key="zip">
             <li><a className="btn wide primary" href={`/api/${encodeURIComponent(secret)}/extension`} download>Download v{version}</a><Right>persona-extension-{version}.zip in Downloads.</Right></li>
             <li>Double-click the zip. Move the <b>persona-extension</b> folder to <b>Documents</b>: Chrome runs it from there.<Right>a folder with manifest.json inside.</Right></li>
             <li>Open <code>chrome://extensions</code> <Copy text="chrome://extensions" what="the address" /> → turn on <b>Developer mode</b> (top right) → <b>Load unpacked</b> → pick the folder.<Right>&quot;Persona capture {version}&quot; in the list.</Right><Wrong>Picked the zip? Pick the folder inside it instead.</Wrong></li>

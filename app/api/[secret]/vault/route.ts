@@ -89,7 +89,7 @@ type Body =
   | { action: "file.update"; id: string; patch: { note?: string; best_candidate?: boolean; pinned?: boolean; role?: "deliverable" | "research"; filename?: string } }
   | { action: "file.thumb"; id: string; dataUrl: string }
   | { action: "aiFiling"; on: boolean }
-  | { action: "shortcuts"; mac?: string; ios?: string }
+  | { action: "shortcuts"; mac?: string; ios?: string; chrome?: string }
   | { action: "refresh" };
 
 async function postImpl(req: Request, { params }: Ctx) {
@@ -325,7 +325,14 @@ async function postImpl(req: Request, { params }: Ctx) {
           if (!/^https:\/\/www\.icloud\.com\/shortcuts\/[A-Za-z0-9]{16,64}(#.*)?$/.test(t)) throw new Error("That isn't an iCloud shortcut link (it starts with https://www.icloud.com/shortcuts/). In Shortcuts: right-click the shortcut → Share → Copy iCloud Link.");
           return t;
         };
-        await setConfig({ shortcutLinks: { mac: link(body.mac), ios: link(body.ios) } });
+        // The extension's Chrome Web Store page (unlisted is fine).
+        const store = (v: unknown) => {
+          const t = typeof v === "string" ? v.trim() : "";
+          if (!t) return undefined;
+          if (!/^https:\/\/(chromewebstore\.google\.com\/detail|chrome\.google\.com\/webstore\/detail)\/([^/?#]+\/)?[a-p]{32}([/?#].*)?$/.test(t)) throw new Error("That isn't a Chrome Web Store link (it starts with https://chromewebstore.google.com/detail/). Copy it from the item's page in the developer dashboard.");
+          return t;
+        };
+        await setConfig({ shortcutLinks: { mac: link(body.mac), ios: link(body.ios), chrome: store(body.chrome) } });
         break;
       }
       case "import": {

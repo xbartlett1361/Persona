@@ -184,3 +184,52 @@ test("extension zip: this deployment's address only, no secret, versions match",
   const wrong = await extensionGET(new Request("https://persona.example/api/nope/extension"), { params: Promise.resolve({ secret: "nope" }) });
   assert.equal(wrong.status, 403);
 });
+
+test("Chrome Web Store kit: a root-level zip with no key or secret, the listing files, a public privacy page, and only store links are kept", async () => {
+  const res = await extensionGET(new Request("https://persona.example/api/master-secret-for-tests/extension?store=1"), { params: Promise.resolve({ secret: "master-secret-for-tests" }) });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-disposition")!, /persona-extension-\d+\.\d+\.\d+-store\.zip/);
+  const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
+  assert.ok(files["manifest.json"], "manifest.json at the zip's root");
+  assert.ok(!Object.keys(files).some((n) => n.startsWith("persona-extension/")));
+  assert.ok(!files["README.md"], "only the extension");
+  const manifest = JSON.parse(strFromU8(files["manifest.json"]));
+  assert.deepEqual(manifest.host_permissions, ["https://persona.example/*"]);
+  assert.ok(manifest.description.length <= 132, "store summary limit");
+  assert.ok(files["icons/icon128.png"]?.length > 100);
+  for (const [name, bytes] of Object.entries(files)) {
+    if (/\.png$/.test(name)) continue;
+    const t = strFromU8(bytes);
+    assert.ok(!t.includes("master-secret-for-tests"), `${name}: no secret`);
+    assert.ok(!/pcap_[A-Za-z0-9_-]{10,}/.test(t), `${name}: no capture key`);
+  }
+  // The listing: every permission is justified, the privacy page is linked, the images exist at store sizes.
+  const listing = readFileSync("store/chrome/LISTING.md", "utf8");
+  for (const p of [...manifest.permissions, ...manifest.optional_permissions]) assert.ok(listing.includes(`\`${p}\``), `justifies ${p}`);
+  assert.match(listing, /Unlisted/);
+  assert.match(listing, /\/privacy/);
+  assert.match(listing, /\$5/);
+  const sharp = (await import("sharp")).default;
+  assert.deepEqual(await sharp("store/chrome/screenshot-1280x800.png").metadata().then((m) => [m.width, m.height]), [1280, 800]);
+  assert.deepEqual(await sharp("store/chrome/promo-440x280.png").metadata().then((m) => [m.width, m.height]), [440, 280]);
+  assert.deepEqual(await sharp("store/chrome/icon-128.png").metadata().then((m) => [m.width, m.height]), [128, 128]);
+  // The privacy page says what's sent, and that the thread and private chats never are.
+  const { default: Privacy } = await import("../app/privacy/page");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const html = renderToStaticMarkup(Privacy());
+  assert.match(html, /subject and sender when you save it, never the thread/);
+  assert.match(html, /Personal accounts and private chats/);
+  assert.match(html, /can&#x27;t read anything back/);
+
+  // Only a Chrome Web Store link is kept as the "Add to Chrome" link.
+  const { POST: vaultPOST } = await import("../app/api/[secret]/vault/route");
+  useKV(new MemoryKV());
+  await writeWorkspace(realWs());
+  const save = (chrome: string) => vaultPOST(new Request("http://localhost/x", { method: "POST", body: JSON.stringify({ action: "shortcuts", chrome }) }), { params: Promise.resolve({ secret: "master-secret-for-tests" }) });
+  const bad = await save("https://evil.example/detail/x");
+  assert.notEqual(bad.status, 200);
+  assert.match((await bad.json()).error, /isn't a Chrome Web Store link/);
+  const ok = await save("https://chromewebstore.google.com/detail/persona-capture/abcdefghijklmnopabcdefghijklmnop");
+  assert.equal(ok.status, 200);
+  assert.equal((await pinned(loadWorkspace)).config.shortcutLinks?.chrome, "https://chromewebstore.google.com/detail/persona-capture/abcdefghijklmnopabcdefghijklmnop");
+});

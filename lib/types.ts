@@ -179,7 +179,7 @@ export type Config = {
   axes: Axis[];
   dismissedGroupings?: string[]; // grouping suggestions the user rejected
   aiFiling?: boolean; // classify files with the Anthropic API on save (on unless set to false; needs ANTHROPIC_API_KEY, costs API credits)
-  shortcutLinks?: { mac?: string; ios?: string }; // iCloud links to the team's Persona file shortcuts (capture page "Install")
+  shortcutLinks?: { mac?: string; ios?: string; chrome?: string }; // iCloud shortcut links and the Chrome Web Store link (capture page "Add to …")
   dismissed?: string[]; // suggestions the user said no to (repeated instructions, team-lesson merges, gaps)
   reportSent?: string; // the week (Monday) the last Monday report email went out
   segments?: Segments; // set by onboarding; until then the kit's starter segments apply

@@ -20,7 +20,8 @@ app/
   api/[secret]/email-in/            Lessons by email (Postmark inbound)
   api/[secret]/slack/               Placeholder (Slack app not built)
   api/[secret]/admin/               Admin page's server side
-  api/[secret]/extension/           The Chrome extension as a zip, with this deployment's address filled in
+  api/[secret]/extension/           The Chrome extension as a zip, with this deployment's address filled in (?store=1: laid out for the Chrome Web Store)
+  privacy/                          Public privacy page (the Chrome Web Store listing links here)
   api/capture/                      Where the extension and the Mac shortcut send notes (capture key, write-only)
   api/capture/file/                 Where every save path sends files (capture key, write-only, 4.4 MB per request)
   api/[secret]/files/               The vault's uploads (drag and drop; big files go straight to Vercel Blob)
@@ -62,6 +63,7 @@ lib/
   setup.ts        save_onboarding's checks: level, kit pick, divergence test, conflicts
 cards/            The card script and styles (bundled by scripts/build-cards.mjs before build/test)
 extension/        The Chrome extension (Manifest V3); see extension/README.md. Packed by scripts/build-extension.mjs
+store/chrome/      Chrome Web Store listing: LISTING.md (text, permission reasons, submit steps), icon, screenshot, promo tile
 tests/            npm test (no test calls the real Claude API)
 ```
 
@@ -305,6 +307,8 @@ A new key (⋯ → New key) shows **Connect** again; tapping it overwrites key.t
 Until one of those is done, Add to iPhone shows **Set up by hand** instead.
 
 **Chrome extension** (LinkedIn, Gmail, any page): pick **Chrome** on the same page → **Download**, unzip, `chrome://extensions` → **Developer mode** → **Load unpacked** → pick the folder → pin it → click it → paste the key → **Save and test**. Then select text → right-click → **Save to Persona**, or **Alt+Shift+S** (**Option+Shift+S** on a Mac). **Files:** right-click a link → **Save link to Persona**; right-click the page or **Alt+Shift+P** → **Save this page to Persona**; **Alt+Shift+X** → drag a box for a region screenshot. On Gmail it sends only the open email's subject and sender, never the email. Details: `extension/README.md`.
+
+**Chrome Web Store (unlisted).** Everything for the listing is in `store/chrome/LISTING.md`: the description, the permission reasons, the data answers, the images, and the submit steps ($5 one-time developer fee; review usually takes 1 to 3 days). Get the package from Capture → Chrome → ⋯ → **Store zip** (`/api/YOUR_SECRET/extension?store=1`, manifest at the zip's root, your address built in, no key). The privacy policy is the public page `/privacy`; set `PRIVACY_CONTACT` in Vercel so it shows a contact. Once approved, paste the item's link in Capture → Chrome → ⋯ → **Store link**: the Chrome setup becomes 3 steps (Add to Chrome → paste key → try it). The zip steps stay behind ⋯ → **Set up by hand**.
 
 **By hand on a Mac** (⋯ → Set up by hand): Finder Quick Action for files, a Services action for text, and an Automator Folder Action on Downloads that asks **Save NAME to Persona?**. In any note, a line `to: Sparcle` (or `to: playbook`, `to: me`…) picks the place.
 

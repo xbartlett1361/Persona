@@ -688,3 +688,9 @@ table.model tr + tr { border-top: 1px solid var(--line); }
 .area.inbox .btn.all { margin-top: 8px; align-self: flex-start; }
 .drawer .inbox-list { margin-bottom: 14px; }
 .drawer table.model { margin: 8px 0 16px; }
+
+/* /privacy */
+.privacy { max-width: 680px; margin: 0 auto; padding: 32px 20px 64px; font-size: 17px; line-height: 1.55; }
+.privacy h1 { font-size: 28px; }
+.privacy h2 { font-size: 20px; margin-top: 28px; }
+.privacy li { margin: 6px 0; }

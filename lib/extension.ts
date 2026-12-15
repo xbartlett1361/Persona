@@ -12,9 +12,13 @@ export function hostPattern(origin: string) {
   return `${u.protocol}//${u.hostname}/*`;
 }
 
-export function extensionFiles(origin: string): Record<string, Uint8Array> {
+// The Chrome Web Store wants manifest.json at the zip's root, and nothing that isn't the extension.
+const NOT_FOR_STORE = new Set(["README.md", "lib.d.ts"]);
+
+export function extensionFiles(origin: string, opts: { store?: boolean } = {}): Record<string, Uint8Array> {
   const out: Record<string, Uint8Array> = {};
   for (const [path, f] of Object.entries(EXTENSION_FILES)) {
+    if (opts.store && NOT_FOR_STORE.has(path)) continue;
     let text = f.text;
     if (path === "manifest.json" && text) {
       const m = JSON.parse(text);
@@ -24,11 +28,11 @@ export function extensionFiles(origin: string): Record<string, Uint8Array> {
     if (path === "config.js" && text) {
       text = text.replace(/export const DEFAULT_ADDRESS = ".*";/, `export const DEFAULT_ADDRESS = ${JSON.stringify(new URL(origin).origin)};`);
     }
-    out[`${EXTENSION_FOLDER}/${path}`] = text !== undefined ? strToU8(text) : Uint8Array.from(Buffer.from(f.b64 ?? "", "base64"));
+    out[opts.store ? path : `${EXTENSION_FOLDER}/${path}`] = text !== undefined ? strToU8(text) : Uint8Array.from(Buffer.from(f.b64 ?? "", "base64"));
   }
   return out;
 }
 
-export function extensionZip(origin: string): Uint8Array {
-  return zipSync(extensionFiles(origin), { level: 6 });
+export function extensionZip(origin: string, opts: { store?: boolean } = {}): Uint8Array {
+  return zipSync(extensionFiles(origin, opts), { level: 6 });
 }
