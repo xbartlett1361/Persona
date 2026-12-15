@@ -27,17 +27,24 @@ const axes = [
   { id: "deal_size", name: "Deal size" },
 ];
 
-test("'draft a proposal for Acme' links the run to Acme, creating the account if needed", async () => {
+test("'draft a proposal for Acme' asks before creating Acme, then links the run to it", async () => {
   useKV(new MemoryKV());
   await writeWorkspace(realWs());
   const call = tools();
   const r = await call("get_context", { task: "Draft a proposal for Acme" });
   assert.equal(r.error, false, r.text);
-  assert.match(r.text, /New account: Persona created "Acme"/);
-  assert.match(r.text, /save_client_brief/);
+  assert.match(r.text, /needs_confirmation: "Acme" isn't in Persona yet/);
+  assert.match(r.text, /New account: Acme\? Account \/ Project \/ Neither/);
   let ws = await loadWorkspace();
+  assert.ok(!ws.accounts.some((a) => a.name === "Acme"), "nothing created silently");
+  assert.equal(ws.runs.at(-1)?.account, undefined);
+  assert.equal(ws.config.placeQuestions?.[0]?.name, "Acme", "the question waits in the vault Inbox");
+  assert.match((await call("add_place", { name: "Acme", kind: "account" })).text, /Account Acme added/);
+  await call("get_context", { task: "Draft a proposal for Acme" });
+  ws = await loadWorkspace();
   const acme = ws.accounts.find((a) => a.name === "Acme");
-  assert.ok(acme, "account created");
+  assert.ok(acme, "account created after the answer");
+  assert.equal(ws.config.placeQuestions?.length, 0);
   assert.equal(ws.runs.at(-1)?.account, acme.slug, "run linked");
 
   // A second run finds the same account, without creating another.
@@ -189,7 +196,8 @@ test("teammate (ChatGPT): reading works, and a refused save returns the friendly
   const r = await call("get_context", { task: "Draft a proposal for Umbrella Labs" });
   assert.equal(r.error, false);
   assert.match(r.text, /Run ID:/);
-  assert.doesNotMatch(r.text, /New account/, "read-only never creates accounts");
+  assert.doesNotMatch(r.text, /New account/, "read-only is never asked (it can't answer)");
+  assert.ok(!(await loadWorkspace()).accounts.some((a) => a.name === "Umbrella Labs"), "read-only never creates accounts");
   const before = (await loadWorkspace()).items.length;
   const save = await call("save_lesson", { rule: "Always lead with price", scope: "team" });
   assert.equal(save.text, READ_ONLY);

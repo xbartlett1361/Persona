@@ -401,22 +401,41 @@ function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps
 
 function AccountsArea({ ws, isFlash, openKey, suggestion }: AreaProps) {
   const axes = effectiveAxes(ws);
-  const hasGroups = ws.accounts.some((a) => a.group);
+  const [kindPref, setKind] = useStored<"account" | "project">("persona:placeKind", "account");
+  const projects = ws.accounts.filter((a) => a.kind === "project");
+  const kind = projects.length ? kindPref : "account";
+  const accounts = ws.accounts.filter((a) => a.kind !== "project");
+  const hasGroups = accounts.some((a) => a.group);
   const [byPref, setBy] = useStored<string>("persona:groupBy", "");
   const options = [{ id: GROUP, name: "Learned group" }, ...axes.map((a) => ({ id: a.id, name: a.name }))];
   const by = options.some((o) => o.id === byPref) ? byPref : hasGroups || !axes.length ? GROUP : axes[0].id;
-  const buckets = bucketAccounts(ws.accounts, by);
+  const buckets = bucketAccounts(accounts, by);
 
   return (
     <section className="area accounts">
       <div className="area-head">
-        <h2>{accountLabel(ws)}s <span className="count">{ws.accounts.length}</span></h2>
-        {ws.accounts.length > 0 && (
+        {projects.length ? (
+          <label className="team-pick kind-pick">
+            <span className="sr-only">Accounts or projects</span>
+            <select value={kind} onChange={(e) => setKind(e.target.value as "account" | "project")} aria-label="Accounts · Projects">
+              <option value="account">{accountLabel(ws)}s · {accounts.length}</option>
+              <option value="project">Projects · {projects.length}</option>
+            </select>
+          </label>
+        ) : <h2>{accountLabel(ws)}s <span className="count">{accounts.length}</span></h2>}
+        {kind === "account" && accounts.length > 0 && (
           <select className="groupby" value={by} onChange={(e) => setBy(e.target.value)} aria-label="Group by">
             {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
         )}
       </div>
+      {kind === "project" ? (
+        <div className="area-body">
+          <Grid label="Projects" empty="No projects yet">
+            {projects.map((a) => <Tile key={a.slug} t={accountTile(ws, a)} flash={isFlash(`account:${a.slug}`)} onOpen={() => openKey(`account:${a.slug}`)} />)}
+          </Grid>
+        </div>
+      ) : (
       <div className="area-body">
         {suggestion && (
           <button className="suggest-row" onClick={() => openKey("grouping")}>
@@ -429,6 +448,7 @@ function AccountsArea({ ws, isFlash, openKey, suggestion }: AreaProps) {
           </Shelf>
         )) : <p className="tile-empty">No accounts yet</p>}
       </div>
+      )}
     </section>
   );
 }
@@ -490,13 +510,25 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
     const lessons = ws.items.filter((i) => i.type === "lesson" && i.status !== "pending" && (i.scope === `account:${a.slug}` || i.account === a.slug));
     const examples = ws.items.filter((i) => i.type === "example" && i.account === a.slug);
     const runs = ws.runs.filter((r) => r.account === a.slug).reverse();
+    const toProject = a.kind !== "project";
+    const move = async () => {
+      const signals = Object.values(a.signals ?? {}).filter((v) => v?.trim()).length;
+      if (toProject && (signals || a.group) && !confirm(`Move ${a.name} to Projects? It drops ${signals} signal${signals === 1 ? "" : "s"}${a.group ? ` and the "${a.group}" play` : ""}. Files, lessons and examples stay.`)) return;
+      if (await send({ action: "account.kind", slug: a.slug, kind: toProject ? "project" : "account" })) toast(toProject ? "Moved to Projects ✓" : "Moved to Accounts ✓");
+    };
     return (
       <Drawer title={a.name} onClose={close}>
+        <details className="menu drawer-more">
+          <summary className="btn icon" aria-label="More" title="More">⋯</summary>
+          <div className="menu-body" onClick={closeMenu}>
+            <button className="btn" onClick={move} data-testid="move-kind">{toProject ? "Move to Projects" : "Move to Accounts"}</button>
+          </div>
+        </details>
         <Card key={k} c={accountCard(ws, a, effectiveAxes(ws), send)} flash={flash} />
-        <AccountPlay ws={ws} a={a} openKey={openKey} />
+        {a.kind !== "project" && <AccountPlay ws={ws} a={a} openKey={openKey} />}
         {filesAt(ws, `account:${a.slug}`, { role: "research" }).length > 0 && <FileStrip title="Brief files (research)" files={filesAt(ws, `account:${a.slug}`, { role: "research" })} env={fenv} />}
         <FileStrip title="Files" files={filesAt(ws, `account:${a.slug}`, { role: "deliverable" })} env={fenv} add={`account:${a.slug}`} empty={<>Proposals, decks and notes for {a.name}. Drag a file anywhere: if its name or text mentions {a.name}, it lands here.</>} />
-        {lessons.length > 0 && <h3>Lessons for this account</h3>}
+        {lessons.length > 0 && <h3>Lessons for this {a.kind === "project" ? "project" : "account"}</h3>}
         {lessons.map((l) => <Card key={l.id} c={lessonCard(ws, l, send)} flash={isFlash(`item:${l.id}`)} />)}
         {examples.length > 0 && <h3>Examples</h3>}
         {examples.map((e) => <Card key={e.id} c={exampleCard(ws, e, send)} flash={isFlash(`item:${e.id}`)} />)}

@@ -60,6 +60,7 @@ export function canPromote(ws: Workspace, lesson: Item): boolean {
 export function initialLessonStatus(ws: Workspace, accountSlug: string | undefined, standing: boolean): "active" | "trial" {
   if (standing || !accountSlug) return "active";
   const a = ws.accounts.find((x) => x.slug === accountSlug);
+  if (a?.kind === "project") return "active"; // projects have no groups to prove a rule across
   if (!a?.group) return "trial";
   return ws.accounts.some((x) => x.slug !== a.slug && x.group === a.group) ? "active" : "trial";
 }

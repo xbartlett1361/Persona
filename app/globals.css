@@ -98,8 +98,8 @@ input[type=checkbox] { min-height: 0; width: 18px; height: 18px; accent-color: v
 .tab-hint { margin: 6px 0 8px; }
 
 @media (min-width: 1100px) and (min-height: 640px) {
-  .vault.dash { height: 100vh; display: flex; flex-direction: column; padding: 12px 20px; overflow: hidden; }
-  .dash .board { flex: 1; min-height: 0; }
+  .vault.dash { height: 100vh; display: flex; flex-direction: column; padding: 12px 20px; overflow-x: hidden; overflow-y: auto; }
+  .dash .board { flex: 1 0 360px; min-height: 360px; }
   .dash .area { min-height: 0; overflow: hidden; }
   .dash .area-body { flex: 1; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
   .dash .area.runs { margin-top: 12px; flex: none; }
@@ -694,3 +694,14 @@ table.model tr + tr { border-top: 1px solid var(--line); }
 .privacy h1 { font-size: 28px; }
 .privacy h2 { font-size: 20px; margin-top: 28px; }
 .privacy li { margin: 6px 0; }
+.dest-group-label { margin: 8px 0 4px; font-size: 17px; font-weight: 700; color: var(--soft); }
+.inbox-row.place-row { grid-template-columns: minmax(0, 1fr); }
+.place-answers { display: flex; gap: 8px; flex-wrap: nowrap; }
+.place-answers .btn { min-height: 48px; flex: 1 1 0; padding: 0 8px; min-width: 0; }
+@media (min-width: 700px) {
+  .inbox-row.place-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .place-answers .btn { flex: none; width: 112px; }
+}
+.drawer-more { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
+.drawer-more > summary.btn.icon { width: 48px; height: 48px; min-height: 48px; padding: 0; display: inline-grid; place-items: center; font-size: 20px; }
+.kind-pick select { font-size: 22px; font-weight: 900; }

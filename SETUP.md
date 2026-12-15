@@ -151,11 +151,12 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 
 | Tool | What it does |
 |---|---|
-| `get_context` | Call first. Loads your voice, the playbook for this task type, lessons, the client brief, and pattern notes from similar past accounts. Records a run and returns its ID. The same task asked again within 12 hours counts as a redraft of the first run. Read-only for your data. |
+| `get_context` | Call first. Loads your voice, the playbook for this task type, lessons, the client brief, and pattern notes from similar past accounts. Records a run and returns its ID. The same task asked again within 12 hours counts as a redraft of the first run. Pass `client` for an account or `project` for a project. A name Persona doesn't know comes back as `needs_confirmation`: nothing is created until the user answers. Read-only for your data. |
+| `add_place` | The answer to `needs_confirmation`: `kind` is account, project or neither. Neither is remembered, so Persona won't ask about that name again. |
 | `diagnose_account` | An account's signals on the grouping axes, its group, the closest past account, and what's missing. |
 | `save_lesson` | Saves a correction as a rule for you or the team (optionally one client). A lesson for a new kind of account starts as a trial until it wins. |
 | `save_profile` | Saves a section of how you or the team write and work. |
-| `save_client_brief` | Saves a client's brief and signals. |
+| `save_client_brief` | Saves a client's or project's brief (and an account's signals). An unknown name asks first, the same as `get_context`. |
 | `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
 | `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
 | `save_onboarding` | Free onboarding (the persona-setup prompt). First call with only the inventory: Persona answers with the level (0–3), the starter kit it picked and what to ask for. Second call: standards, formulas, accounts with signals (known or guessed), segments, plays, conflicts, starter lessons. It enforces the checks itself: every rule, formula, play and lesson needs a source link; no client names, numbers or results in formulas, plays or standards; at most 5 formulas, 3 active axes, 10 starter lessons, 3 corrections. Rejected items come back with the reason. Segments need 5 accounts; with fewer, the kit's axes and plays apply. |
@@ -360,6 +361,15 @@ multipart/form-data: file, note?, destination? ("Sparcle", "playbook", "best", "
 `?reply=text` returns one line (for Shortcuts). JSON `{"url": "https://…", "note"?, "destination"?}` makes Persona fetch a public file itself (GitHub file pages become the raw file; public Google Docs become a PDF plus text; up to 25 MB; public addresses only, checked on every redirect). JSON `{"filename", "content"}` saves a text file; JSON `{"id", "note"}` adds a note to a file this key just saved. `GET` always answers 403: a capture key can add files, never read them.
 
 **Slack:** `/api/YOUR_SECRET/slack` exists as a placeholder (it answers Slack's URL check and nothing else). The Slack app isn't built yet.
+
+### Projects (school, personal and internal work)
+
+Accounts are clients. Projects are everything else you do with AI: a class (HIS 319), a side project, a move. A project has a brief, files, lessons and examples, and never signals, segments or plays.
+
+- **Nothing is created silently.** When a chat names something Persona doesn't know, the AI asks one question: "New account: HIS 319? Account / Project / Neither." The same question waits in the vault Inbox. Class codes and school or personal words suggest Project, but it still asks.
+- **Accounts · Projects** picker on the vault's Accounts area. Every account and project has ⋯ → Move to Projects / Move to Accounts. Files, lessons and examples always stay. Moving to Projects drops signals and the play, and asks first when there are any.
+- **One-time check:** accounts that look like school or personal work show up in the Inbox as "→ Projects" with ✓ to move or ⋯ → Keep as account. Each is asked once.
+- The save sheet's "Where" list groups Accounts and Projects.
 
 ## 8. The one number: corrections per draft
 

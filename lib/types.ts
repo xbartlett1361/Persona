@@ -109,7 +109,12 @@ export type Account = {
   sample?: boolean;
   guessed?: string[]; // axis ids whose value is a guess (the rest are known)
   sources?: string[]; // where the brief and signals came from
+  kind?: "project"; // a project (class, side project, personal work): brief, files, lessons, examples; no signals or plays
+  kindChecked?: boolean; // someone answered "account or project?" for it (the one-time check)
 };
+
+// A name Persona didn't know: asked once, never created silently.
+export type PlaceQuestion = { slug: string; name: string; suggested: "account" | "project"; why?: string; by: string; at: string; status: "pending" | "declined" };
 
 export type Member = {
   id: string; // the name used in the MCP URL
@@ -184,6 +189,7 @@ export type Config = {
   reportSent?: string; // the week (Monday) the last Monday report email went out
   segments?: Segments; // set by onboarding; until then the kit's starter segments apply
   conflicts?: Conflict[]; // playbook vs what was sent, from onboarding
+  placeQuestions?: PlaceQuestion[]; // "New account: X? Account / Project / Neither" (pending), or names the user said Neither to
   level?: 0 | 1 | 2 | 3; // what onboarding found: 0 almost nothing · 1 scattered work · 2 playbook or templates · 3 connected systems
   createdAt: string;
 };

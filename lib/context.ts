@@ -14,7 +14,7 @@ import { axesOf, closestAccount, similarity } from "./accounts";
 import { pickFiles, fileRunItems, filesMarkdown } from "./files-context";
 import { playFor, playLine, playMarkdown } from "./model";
 
-export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string };
+export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string; pending?: string }; // pending: a name waiting for "account or project?"
 export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run };
 
 const ORDER: Record<string, number> = { profile_section: 0, system: 1, skill: 2, prompt: 3 };
@@ -59,6 +59,8 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const allowed = !!found && canSeeAccount(ws, user, found.slug);
   const account = visible && allowed ? found : undefined;
   const accountSlug = account?.slug ?? (found && !allowed ? undefined : slug);
+  // A project (a class, a side project): its brief, files, lessons and examples; never signals, plays or look-alike accounts.
+  const project = account?.kind === "project";
 
   const live = ws.items.filter((i) => canSee(ws, i, user, accountSlug));
   // Routing: classify the task (or use the type the AI passed), then pick the
@@ -86,21 +88,21 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     .map((i) => {
       const src = ws.accounts.find((a) => a.slug === i.account);
       const sig = { signals: i.signals ?? src?.signals ?? {}, group: i.group ?? src?.group };
-      const score = account ? similarity(ws, account, sig) : 0;
+      const score = account && !project ? similarity(ws, account, sig) : 0;
       const taskHit = !!i.tasks?.some((t) => taskTypes.includes(t));
       return { i, score, taskHit, group: sig.group };
     })
-    .filter((x) => (account ? x.score > 0 : x.taskHit))
+    .filter((x) => (project ? false : account ? x.score > 0 : x.taskHit))
     .sort((a, b) => b.score - a.score || Number(b.taskHit) - Number(a.taskHit))
     .slice(0, 2);
 
   // Diagnosis and closest past account.
   const axes = axesOf(ws);
-  const sig = account ? axes.filter((a) => account.signals?.[a.id]).map((a) => `${a.name}: ${account.signals[a.id]}`) : [];
-  const diagnosis = account ? `${sig.join(" · ") || "no signals yet"}${account.group ? ` · Group: ${account.group}` : ""}` : "no account";
-  const match = account ? closestAccount(ws, account) : undefined;
+  const sig = account && !project ? axes.filter((a) => account.signals?.[a.id]).map((a) => `${a.name}: ${account.signals[a.id]}`) : [];
+  const diagnosis = project ? "project" : account ? `${sig.join(" · ") || "no signals yet"}${account.group ? ` · Group: ${account.group}` : ""}` : "no account";
+  const match = account && !project ? closestAccount(ws, account) : undefined;
   // The play for this account's group: which formula, which angle, and why.
-  const play = account ? playFor(ws, account) : undefined;
+  const play = account && !project ? playFor(ws, account) : undefined;
 
   const fileSet = pickFiles(ws, user, account?.slug, taskTypes, task);
   const used: RunItem[] = [
@@ -108,11 +110,11 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     ...playbook.map(({ i, r }) => ({ id: i.id, type: i.type, title: i.title, why: r.why })),
     ...lessons.map((i) => ({
       id: i.id, type: i.type, title: i.title,
-      why: i.scope === "team" ? "team lesson" : i.scope === "me" ? "your lesson" : "lesson for this account",
+      why: i.scope === "team" ? "team lesson" : i.scope === "me" ? "your lesson" : project ? "lesson for this project" : "lesson for this account",
     })),
-    ...(account ? [{ id: account.slug, type: "brief" as const, title: `${account.name} brief`, why: "the account" }] : []),
+    ...(account ? [{ id: account.slug, type: "brief" as const, title: `${account.name} brief`, why: project ? "the project" : "the account" }] : []),
     ...(play ? [{ id: play.play.id, type: "play" as const, title: playLine(play.play), why: `the play for "${play.group}"` }] : []),
-    ...own.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "approved work for this account" })),
+    ...own.map((i) => ({ id: i.id, type: i.type, title: i.title, why: project ? "approved work for this project" : "approved work for this account" })),
     ...general.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "approved general example" })),
     ...patterns.map((p) => ({
       id: p.i.id, type: p.i.type, title: `pattern notes from a past account${p.group ? ` in "${p.group}"` : ""}`,
@@ -150,7 +152,9 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   out.push(
     "",
     "## How to use this",
-    "1. Diagnose first: state the account's diagnosis in one line (its signals and group) before drafting.",
+    project
+      ? "1. This is a project, not a client: no signals, segments or plays apply. Use its brief, files and lessons."
+      : "1. Diagnose first: state the account's diagnosis in one line (its signals and group) before drafting.",
     "2. Reuse reasoning, never sentences: pattern notes from other clients show structure and angle only. Never copy their wording and never name them.",
     "3. Lessons are hard rules; they override the skills and your defaults. Lessons marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one.",
     "4. If a play is given below, use its formula and its angle, and say so in the rationale.",
@@ -173,10 +177,14 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   }
 
   out.push("");
-  if (!asked) {
+  if (!asked && req.pending) {
+    out.push(`## Client: ${req.pending}`, "Waiting for the user's answer to needs_confirmation (above). Nothing account-specific was loaded.");
+  } else if (!asked) {
     out.push("## Client", "No client given. If this task is for a specific client, call get_context again with the client's name.");
   } else if (found && !allowed && visible) {
     out.push(`## Client: ${asked}`, `${user} isn't assigned to this account, so Persona can't share its brief. Ask the account's owner to assign it in the Persona vault.`);
+  } else if (account && project) {
+    out.push(`## Project: ${account.name}`, account.brief || "(No brief yet. Ask the user what this project is, then call save_client_brief with a short brief; projects have no signals.)");
   } else if (account) {
     out.push(`## Client: ${account.name}`, account.brief || "(No brief text yet. Research them and call save_client_brief.)");
     out.push("", `Diagnosis: ${diagnosis}`);
@@ -208,7 +216,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   out.push(
     "",
     "## Persona rationale (send this as review_output's rationale, filled in)",
-    `- Account type: ${account ? diagnosis : "no account"}`,
+    `- Account type: ${project ? "project (no signals or plays)" : account ? diagnosis : "no account"}`,
     `- Matched past work: ${patterns.length ? patterns.map((p) => `a past account${p.group ? ` in "${p.group}"` : ""}`).join("; ") : match ? `closest is a past account${match.account.group ? ` in "${match.account.group}"` : ""} (no pattern notes yet)` : "none"}`,
     ...(play ? [`- Play: ${playLine(play.play)}`] : []),
     `- Rules applied: <list the lessons and playbook rules you actually used, each lesson as worded above>`,

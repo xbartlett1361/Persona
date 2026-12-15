@@ -150,6 +150,22 @@ export function ago(iso: string) {
 
 export function accountCard(ws: Workspace, a: Account, axes: Axis[], send: Send): CardData {
   const lessons = ws.items.filter((i) => i.type === "lesson" && (i.scope === `account:${a.slug}` || i.account === a.slug));
+  if (a.kind === "project") {
+    // A project: brief, files, lessons and examples. No group, no signals, no play.
+    return {
+      key: `account:${a.slug}`,
+      title: a.name,
+      body: a.brief || "(no brief yet)",
+      badges: [{ text: "Project", tone: "type" as const }, ...(a.sample ? [{ text: "SAMPLE", tone: "sample" as const }] : [])],
+      meta: lessons.length ? `${lessons.length} project lesson${lessons.length > 1 ? "s" : ""}` : undefined,
+      fields: [
+        { name: "name", label: "Name", value: a.name },
+        { name: "brief", label: "Brief", value: a.brief, multiline: true },
+      ],
+      onSave: async (d) => { await send({ action: "account.update", slug: a.slug, patch: { name: d.name, brief: d.brief } }); },
+      onDelete: () => send({ action: "account.delete", slug: a.slug }).then(() => undefined),
+    };
+  }
   const c: CardData = {
     key: `account:${a.slug}`,
     title: a.name,

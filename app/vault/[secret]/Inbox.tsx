@@ -5,7 +5,8 @@
 // ⋯ for Move or Delete. 3 rows, then "All · N" opens the full list. Empty: the
 // section is gone; the drawer shows Save → Inbox → Filed → Lessons.
 import { useState } from "react";
-import type { FileRecord, Item, Note, Workspace } from "@/lib/types";
+import type { Account, FileRecord, Item, Note, PlaceQuestion, Workspace } from "@/lib/types";
+import { projectCandidates, dropsOnMove } from "@/lib/projects-shared";
 import { shortPlace } from "@/lib/files-shared";
 import { shown, suggestions } from "@/lib/learn";
 import { lessonFlags } from "@/lib/judging";
@@ -22,13 +23,20 @@ const PROCESS_PROMPT = PERSONA_PROMPTS.find((p) => p.id === "persona-process-not
 type Row =
   | { kind: "file"; key: string; at: string; f: FileRecord }
   | { kind: "note"; key: string; at: string; n: Note }
-  | { kind: "lesson"; key: string; at: string; l: Item };
+  | { kind: "lesson"; key: string; at: string; l: Item }
+  | { kind: "place"; key: string; at: string; q: PlaceQuestion }
+  | { kind: "candidate"; key: string; at: string; a: Account; why: string };
 
 export function inboxRows(ws: Workspace): Row[] {
   const rows: Row[] = [
     ...(ws.files ?? []).filter((f) => f.status === "holding").map((f): Row => ({ kind: "file", key: `file:${f.id}`, at: f.updated_at || f.created_at, f })),
     ...(ws.notes ?? []).filter((n) => n.status === "unprocessed").map((n): Row => ({ kind: "note", key: `note:${n.id}`, at: n.created_at, n })),
     ...ws.items.filter((i) => i.status === "pending" && shown(i)).map((l): Row => ({ kind: "lesson", key: `item:${l.id}`, at: l.createdAt ?? "", l })),
+    // "New account: X?" for names Persona didn't know (never created silently)...
+    ...(ws.config.placeQuestions ?? []).filter((q) => q.status === "pending" && !ws.accounts.some((a) => a.slug === q.slug))
+      .map((q): Row => ({ kind: "place", key: `place:${q.slug}`, at: q.at, q })),
+    // ...and the one-time check: accounts that look like school or personal work.
+    ...projectCandidates(ws).map(({ a, why }): Row => ({ kind: "candidate", key: `account:${a.slug}`, at: a.updatedAt, a, why })),
   ];
   return rows.sort((a, b) => (b.at > a.at ? 1 : b.at < a.at ? -1 : 0));
 }
@@ -105,6 +113,50 @@ function InboxRow({ r, env }: { r: Row; env: FilesEnv }) {
             <button className="btn" onClick={(e) => { closeMenu(e); copy(); }}>Copy prompt</button>
             <button className="btn" onClick={(e) => { closeMenu(e); openKey(r.key); }}>Open</button>
             <button className="btn danger" onClick={(e) => { closeMenu(e); send({ action: "note.dismiss", id: n.id }); }}>Dismiss</button>
+          </div>
+        </details>
+      </li>
+    );
+  }
+
+  if (r.kind === "place") {
+    const q = r.q;
+    const answer = async (kind: "account" | "project" | "neither") => {
+      if (await send({ action: "place.add", name: q.name, kind, by: env.viewer })) toast(kind === "neither" ? "Won't ask again" : `${kind === "project" ? "Project" : "Account"} added ✓`, kind === "neither" ? undefined : `account:${q.slug}`);
+    };
+    return (
+      <li className={`inbox-row no-thumb place-row ${flash}`} data-row="place" data-place={q.slug}>
+        <div className="inbox-main">
+          <p className="inbox-title">New account: {q.name}?</p>
+          {q.why && <p className="inbox-to">Suggested: <b>{q.suggested === "project" ? "Project" : "Account"}</b></p>}
+        </div>
+        <div className="place-answers">
+          <button className={`btn ${q.suggested === "account" ? "primary" : ""}`} onClick={() => answer("account")}>Account</button>
+          <button className={`btn ${q.suggested === "project" ? "primary" : ""}`} onClick={() => answer("project")}>Project</button>
+          <button className="btn" onClick={() => answer("neither")}>Neither</button>
+        </div>
+      </li>
+    );
+  }
+
+  if (r.kind === "candidate") {
+    const a = r.a;
+    const move = async () => {
+      const d = dropsOnMove(a);
+      if ((d.signals || d.group) && !confirm(`Move ${a.name} to Projects? It drops ${d.signals} signal${d.signals === 1 ? "" : "s"}${d.group ? ` and the "${d.group}" play` : ""}. Files, lessons and examples stay.`)) return;
+      if (await send({ action: "account.kind", slug: a.slug, kind: "project" })) toast("Moved to Projects ✓", `account:${a.slug}`);
+    };
+    return (
+      <li className={`inbox-row no-thumb ${flash}`} data-row="candidate" data-account={a.slug}>
+        <div className="inbox-main">
+          <button className="link inbox-title" onClick={() => openKey(r.key)}>{a.name}</button>
+          <p className="inbox-to">→ <b>Projects</b> · {r.why}</p>
+        </div>
+        <button className="btn primary tick" onClick={move} aria-label={`Move ${a.name} to Projects`} title="Move to Projects">✓</button>
+        <details className="menu row-menu">
+          <summary className="btn icon" aria-label="More" title="More">⋯</summary>
+          <div className="menu-body">
+            <button className="btn" onClick={(e) => { closeMenu(e); send({ action: "account.keep", slug: a.slug }); }}>Keep as account</button>
           </div>
         </details>
       </li>

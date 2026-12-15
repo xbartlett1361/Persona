@@ -22,6 +22,7 @@ import { switchKit } from "@/lib/setup";
 import { activeWorkspace } from "@/lib/workspaces";
 import { pinned } from "@/lib/scope";
 import { findKit } from "@/lib/kits";
+import { addPlace, moveKind, keepAsAccount } from "@/lib/projects";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +63,9 @@ type Body =
   | { action: "prompt.add"; title: string; description?: string; body: string; scope: "team" | "me"; owner: string }
   | { action: "account.update"; slug: string; patch: Partial<Account> }
   | { action: "account.delete"; slug: string }
+  | { action: "account.kind"; slug: string; kind: "account" | "project" }
+  | { action: "account.keep"; slug: string }
+  | { action: "place.add"; name: string; kind: "account" | "project" | "neither"; by?: string }
   | { action: "axes.set"; axes: Axis[] }
   | { action: "kit.apply"; kit: string }
   | { action: "groups.propose" }
@@ -149,6 +153,14 @@ async function postImpl(req: Request, { params }: Ctx) {
         break;
       }
       case "account.delete": await deleteAccount(body.slug); break;
+      // Projects: move between Accounts and Projects (files, lessons, examples stay), keep as an account, or answer "New account: X?".
+      case "account.kind": await moveKind(body.slug, body.kind === "project" ? "project" : "account"); break;
+      case "account.keep": await keepAsAccount(body.slug); break;
+      case "place.add": {
+        if (!["account", "project", "neither"].includes(body.kind)) throw new Error("pick Account, Project or Neither");
+        await addPlace(body.name ?? "", body.kind, normalizeUser(body.by ?? "") || "xander");
+        break;
+      }
       case "axes.set": await setConfig({ axes: body.axes.filter((a) => a.name.trim()) }); break;
       case "kit.apply": {
         const kit = findKit(body.kit);

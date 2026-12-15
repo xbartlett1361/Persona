@@ -43,8 +43,9 @@ export function similarity(ws: Workspace, a: Pick<Account, "signals" | "group">,
 // The closest past account (never itself, never a sample one outside demo mode).
 export function closestAccount(ws: Workspace, target: Account): { account: Account; score: number } | undefined {
   let best: { account: Account; score: number } | undefined;
+  if (target.kind === "project") return undefined; // projects have no signals
   for (const a of ws.accounts) {
-    if (a.slug === target.slug || (a.sample && !ws.config.demoMode)) continue;
+    if (a.slug === target.slug || (a.sample && !ws.config.demoMode) || a.kind === "project") continue;
     const score = similarity(ws, target, a);
     if (score > 0 && (!best || score > best.score)) best = { account: a, score };
   }
@@ -94,7 +95,7 @@ const WIN = new Set(["won", "meeting", "replied"]);
 // Suggest groups from the accounts and outcomes so far. Never applied silently:
 // the vault shows it and the user confirms, renames or rejects.
 export function proposeGroupings(ws: Workspace): GroupingProposal | null {
-  const accounts = ws.accounts.filter((a) => !a.sample || ws.config.demoMode);
+  const accounts = ws.accounts.filter((a) => (!a.sample || ws.config.demoMode) && a.kind !== "project");
   const axes = axesOf(ws);
   const outcomes = outcomesByAccount(ws.runs);
   const scored = axes
@@ -143,7 +144,7 @@ export function suggestionKey(p: NonNullable<GroupingProposal>): string {
   return JSON.stringify(p.groups.map((g) => [g.label, [...g.accounts].sort()]).sort());
 }
 export function groupSuggestion(ws: Workspace): (NonNullable<GroupingProposal> & { key: string }) | null {
-  const visible = ws.accounts.filter((a) => !a.sample || ws.config.demoMode);
+  const visible = ws.accounts.filter((a) => (!a.sample || ws.config.demoMode) && a.kind !== "project");
   if (visible.length < SUGGEST_AT) return null;
   const p = proposeGroupings(ws);
   if (!p || !p.groups.length || p.groups.every((g) => g.accounts.length < 2)) return null;

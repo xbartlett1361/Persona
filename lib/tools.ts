@@ -6,6 +6,7 @@ import { buildContext, canSeeAccount } from "./context";
 import { loadWorkspace, putItem, putAccount, putRun, putNote, logError, setConfig, deleteItem } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
+import { askPlace, questionFor, needsConfirmation, addPlace, isProject } from "./projects";
 import { classifySection, classifyTask, TASK_TYPES } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT, KITS } from "./kits";
@@ -120,12 +121,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       description:
         "Call this FIRST, before starting any writing, research or planning task, every time. " +
         "Returns the user's voice, the team's skills, saved lessons (hard rules), the client brief and approved examples relevant to this task. " +
-        "Pass the client's name whenever the task is for a specific client. " +
+        "Pass the client's name whenever the task is for a specific client, or project for a class, side project or personal work. " +
+        "If it answers needs_confirmation, ask the user that one question (Account / Project / Neither), call add_place, then call get_context again. Persona never creates an account by itself. " +
         "Diagnose the account first, and reuse reasoning but never sentences from another client. " +
         "It returns a run ID: after the draft you MUST call review_output with it (and later record_outcome).",
       inputSchema: z.object({
         task: z.string().describe("What the user wants done, in a sentence, e.g. 'Draft a proposal for Acme'."),
         client: z.string().optional().describe("The client or prospect this task is for, if any."),
+        project: z.string().optional().describe("The project this task is for (a class, a side project, personal work), if any. Loads its brief, files and lessons; never signals or plays."),
         task_type: z.enum(Object.keys(TASK_TYPES) as [string, ...string[]]).optional()
           .describe("Optional. Persona detects the task type from the task text; pass this only to override it."),
         user_instructions: z.string().optional()
@@ -133,34 +136,48 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    async ({ task, client, task_type, user_instructions }) =>
+    async ({ task, client, project, task_type, user_instructions }) =>
       safely("get_context", "load your context", async () => {
-        let ws = await loadWorkspace();
-        // Every run links to an account: the client given, one named in the task,
-        // or a new account for a company named in the task.
-        const link = linkAccount(ws, task, client);
-        let created: Account | undefined;
+        const ws = await loadWorkspace();
+        // Every run links to an account or project: the one given, or one named in the task.
+        // A name Persona doesn't know is never created here: it becomes a question.
+        const asked = project?.trim() || client?.trim();
+        const link = linkAccount(ws, task, asked);
         const me = ws.members.find((m) => m.id === user);
-        if (link?.isNew && !me?.readOnly) {
-          const slug = resolveAccount(ws, link.name);
-          if (slug && !ws.accounts.some((a) => a.slug === slug)) {
-            created = { slug, name: link.name.replace(/\.+$/, ""), brief: "", signals: {}, owner: user, source: "chat", createdAt: now(), updatedAt: now() };
-            await putAccount(created);
-            ws = { ...ws, accounts: [...ws.accounts, created] };
+        let ask: string | undefined;
+        if (link?.isNew && !me?.readOnly) { // read-only members can't answer it (add_place saves)
+          const prefer = project?.trim() ? "project" as const : undefined;
+          const q = questionFor(ws, link.name, prefer);
+          if (!q.declined) {
+            await askPlace(link.name, user, prefer);
+            ask = needsConfirmation(q);
           }
         }
-        const r = buildContext(ws, { user, task, account: link?.name, taskType: task_type, vault: opts.vault });
+        const r = buildContext(ws, { user, task, account: link && !link.isNew ? link.name : undefined, pending: ask ? link?.name : undefined, taskType: task_type, vault: opts.vault });
         // The same task asked again soon after = a regeneration: it counts as a correction on the first run.
         const root = regenerationOf(ws, r.run);
         if (root) await putRun({ ...root, regenerations: (root.regenerations ?? 0) + 1 });
         const instr = user_instructions?.trim().slice(0, 4000);
         await putRun({ ...r.run, ...(root ? { regenOf: root.id } : {}), ...(instr ? { instructions: instr } : {}) });
         const md = r.markdown + notesBlock(ws.notes ?? [], user);
-        if (!created) return md;
-        const axes = axesOf(ws);
-        const note = `New account: Persona created "${created.name}" for this run. Before drafting, research ${created.name} and call save_client_brief with a short brief and every signal (${axes.map((a) => a.id).join(", ")}). Mark anything you can't confirm as a guess. diagnose_account shows what's still missing.`;
-        return md.replace(/^(Run ID: .*)$/m, `$1\n${note}`);
+        return ask ? md.replace(/^(Run ID: .*)$/m, (line) => `${line}\n${ask}`) : md;
       }),
+  );
+
+  server.registerTool(
+    "add_place",
+    {
+      title: "Add an account or project",
+      description:
+        "Answers needs_confirmation: after the user picks Account, Project or Neither for a name Persona didn't know, call this with their answer, then call get_context again. " +
+        "Accounts are clients and prospects (with signals and plays). Projects are classes, side projects and personal work (brief, files and lessons only). Never call it without asking the user.",
+      inputSchema: z.object({
+        name: z.string().describe("The name exactly as in needs_confirmation, e.g. 'HIS 319'."),
+        kind: z.enum(["account", "project", "neither"]).describe("The user's answer."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ name, kind }) => writing("add_place", "add that", user, async () => (await addPlace(name, kind, user)).text),
   );
 
   server.registerTool(
@@ -179,6 +196,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const slug = resolveAccount(ws, client);
         const a = ws.accounts.find((x) => x.slug === slug && (!x.sample || ws.config.demoMode));
         if (a && !canSeeAccount(ws, user, a.slug)) return notAssigned(user, a.name);
+        if (isProject(a)) return `${a!.name} is a project: it has a brief, files and lessons, but no signals, segments or plays to diagnose.`;
         return diagnoseText(ws, a, client.trim());
       }),
   );
@@ -291,7 +309,13 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         if (!slug) throw new Error("the client name is empty");
         const existing = ws.accounts.find((a) => a.slug === slug);
         if (existing && !canSeeAccount(ws, user, slug)) throw new Error(notAssigned(user, existing.name));
-        const name = existing?.name ?? client.trim().replace(/\.+$/, "");
+        // A name Persona doesn't know: ask first (add_place), never create it here.
+        if (!existing) {
+          await askPlace(client, user);
+          return needsConfirmation(questionFor(await loadWorkspace(), client));
+        }
+        if (isProject(existing) && Object.keys(signals ?? {}).length) signals = {}; // projects have no signals
+        const name = existing.name;
         const sig = { ...(existing?.signals ?? {}), ...normalizeSignals(ws, signals ?? {}) };
         const brief = content?.trim() || existing?.brief || "";
         const given = Object.keys(normalizeSignals(ws, signals ?? {}));
@@ -300,14 +324,11 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const marks = [...new Set([...known, ...guess.filter((id) => sig[id])])];
         const src = [...new Set([...(existing?.sources ?? []), ...(sources ?? []).map((x) => x.trim()).filter(Boolean)])];
         const extra = { guessed: marks.length ? marks : undefined, sources: src.length ? src : undefined };
-        await putAccount(
-          existing
-            ? { ...existing, brief, signals: sig, group: group?.trim() || existing.group, sample: undefined, ...extra }
-            : { slug, name, brief, signals: sig, group: group?.trim() || undefined, owner: user, source: "chat", createdAt: now(), updatedAt: now(), ...extra },
-        );
+        await putAccount({ ...existing, brief, signals: sig, group: isProject(existing) ? undefined : group?.trim() || existing.group, sample: undefined, ...extra });
         const axes = axesOf(ws);
         const missing = axes.filter((a) => !sig[a.id]).map((a) => a.name);
-        return `${existing ? "Updated" : "Saved"} ${name}: brief ${content ? "saved" : "unchanged"}, ${Object.keys(sig).length} signals${missing.length ? ` (still missing: ${missing.join(", ")})` : ""}. Shared with the team; only loads for tasks about ${name}.`;
+        if (isProject(existing)) return `Updated ${name}: brief ${content ? "saved" : "unchanged"}. It's a project, so it has no signals. Shared with the team; only loads for tasks about ${name}.`;
+        return `Updated ${name}: brief ${content ? "saved" : "unchanged"}, ${Object.keys(sig).length} signals${missing.length ? ` (still missing: ${missing.join(", ")})` : ""}. Shared with the team; only loads for tasks about ${name}.`;
       }),
   );
 

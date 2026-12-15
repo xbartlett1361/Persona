@@ -69,6 +69,7 @@ test("3 agency proposals in: a formula with source links, at least one play, and
   assert.equal(ws.config.kit, "growth-agency");
 
   // Step 8: this week's account, researched, drafted with the play.
+  await call("add_place", { name: "Northgate Clinics", kind: "account" });
   await call("save_client_brief", { client: "Northgate Clinics", content: "A fictional clinic group.", signals: { trust: "high-stakes", demand: "searching" }, guessed: ["demand"], sources: ["northgate.example/about"] });
   const ctx = await call("get_context", { task: "Draft a proposal for Northgate Clinics", client: "Northgate Clinics" });
   assert.match(ctx.text, /- Play: high-trust buyers → borrowed-trust intro/);

@@ -116,7 +116,9 @@ export function DropOverlay({ on }: { on: boolean }) {
 export function DestinationPicker({ ws, value, onChange, viewerName }: { ws: Workspace; value: Choice; onChange: (c: Choice) => void; viewerName: string }) {
   const [q, setQ] = useState("");
   const accounts = ws.accounts.filter((a) => !a.sample || ws.config.demoMode);
-  const matches = q.trim() ? accounts.filter((a) => a.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : accounts.slice(-4).reverse();
+  const hasProjects = accounts.some((a) => a.kind === "project");
+  const recent = (k: "account" | "project") => accounts.filter((a) => (a.kind === "project" ? "project" : "account") === k).slice(-4).reverse();
+  const matches = q.trim() ? accounts.filter((a) => a.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : [...recent("account"), ...recent("project")];
   const picked = value.startsWith("account:") ? accounts.find((a) => `account:${a.slug}` === value) : undefined;
   return (
     <div className="dest-picker" role="group" aria-label="Where it goes">
@@ -130,13 +132,23 @@ export function DestinationPicker({ ws, value, onChange, viewerName }: { ws: Wor
       </div>
       {accounts.length > 0 && (
         <div className="dest-accounts">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="An account… (type to search)" aria-label="Search accounts" />
-          <div className="chips">
-            {matches.map((a) => (
-              <button key={a.slug} type="button" className={`chip ${value === `account:${a.slug}` ? "on" : ""}`} onClick={() => { onChange(`account:${a.slug}`); setQ(""); }}>{a.name}</button>
-            ))}
-            {q.trim() && !matches.length && <span className="muted">No account called that.</span>}
-          </div>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={hasProjects ? "An account or project… (type to search)" : "An account… (type to search)"} aria-label="Search accounts and projects" />
+          {/* Accounts and Projects, each in its own group. */}
+          {(["account", "project"] as const).map((k) => {
+            const list = matches.filter((a) => (a.kind === "project" ? "project" : "account") === k);
+            if (!list.length) return null;
+            return (
+              <div key={k} className="dest-group" data-kind={k}>
+                {hasProjects && <p className="dest-group-label">{k === "project" ? "Projects" : "Accounts"}</p>}
+                <div className="chips">
+                  {list.map((a) => (
+                    <button key={a.slug} type="button" className={`chip ${value === `account:${a.slug}` ? "on" : ""}`} onClick={() => { onChange(`account:${a.slug}`); setQ(""); }}>{a.name}</button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+          {q.trim() && !matches.length && <span className="muted">Nothing called that.</span>}
         </div>
       )}
     </div>
