@@ -1,4 +1,4 @@
-# Persona capture (Chrome extension) · v1.2.0
+# Persona capture (Chrome extension) · v1.2.1
 
 Save what you select on LinkedIn, Gmail or any web page to your Persona inbox
 (vault → Team → Inbox), and save files (links, pages, downloads, screenshots)
