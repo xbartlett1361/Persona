@@ -38,16 +38,24 @@ export function classifyTask(text: string): string[] {
   // "cold email" also matches plain "email": both are kept (cold first, by list order).
   const hits = Object.entries(TASK_TYPES).filter(([k, v]) => v.keywords.test(t) || (k === "school" && COURSE.test(text))).map(([k]) => k);
   const lead = hits.filter((k) => DOMINANT.has(k));
-  return lead.length ? lead : hits;
+  if (lead.length) return lead;
+  let out = hits;
+  // A cold email is a first touch, not a reply: "email" (replies, follow-ups to a thread) stays out.
+  if (out.includes("cold_email")) out = out.filter((k) => k !== "email");
+  // Research is a step when something else is being made ("research each agency, then draft cold emails").
+  if (out.some((k) => k !== "research")) out = out.filter((k) => k !== "research");
+  return out;
 }
 
 // Should this item load for these task types? Always-items and untagged items: yes.
 // No task type recognised: only what has no task-type limit; get_context then asks for the type.
-export function routeItem(item: { always?: boolean; tasks?: string[] }, taskTypes: string[]): { ok: boolean; why: string } {
+export function routeItem(item: { always?: boolean; tasks?: string[]; title?: string; type?: string }, taskTypes: string[]): { ok: boolean; why: string } {
   if (item.always) return { ok: true, why: "always included (voice, design or hard rules)" };
-  if (!item.tasks?.length) return { ok: true, why: "not tagged to a task type, so always included" };
+  // An untagged skill or system named for a job ("Call prep") serves that job, not every task.
+  const tasks = item.tasks?.length ? item.tasks : (item.type === "skill" || item.type === "system") && item.title ? classifyTask(item.title) : [];
+  if (!tasks.length) return { ok: true, why: "not tagged to a task type, so always included" };
   if (!taskTypes.length) return { ok: false, why: "" };
-  const hit = item.tasks.find((t) => taskTypes.includes(t));
+  const hit = tasks.find((t) => taskTypes.includes(t));
   return hit ? { ok: true, why: `serves ${TASK_TYPES[hit]?.label.toLowerCase() ?? hit} tasks` } : { ok: false, why: "" };
 }
 

@@ -12,6 +12,7 @@ const emailish = (t: string) => t === "email" || t === "cold_email";
 // ---------- task types in plain words ----------
 
 const ALIAS: [RegExp, string][] = [
+  [/\b(dms?|direct messages?|inbound messages?|replies|reply)\b/, "email"],
   [/\b(build[ _-]?prompts?|prompts? for|claude code|system prompts?|agent prompts?)\b/, "build_prompt"],
   [/\b(code|coding|programming|scripts? \(code\))\b/, "code"],
   [/\b(internal|meeting notes|memo|sop|runbook)\b/, "internal_doc"],
@@ -84,6 +85,8 @@ function placeHit(spec: RuleSpec, ctx: RuleCtx): boolean {
   return want.some((w) => hay.has(w));
 }
 
+const REPLIES = /\b(repl(?:y|ies|ying)|respond(?:ing)?|inbound|dms?|direct messages?|ask(?:s|ed|ing)?\b|who (?:dm|message|messages|write|writes|wrote|email|emails|emailed|reach(?:es)? out))/i;
+export const forReplies = (spec: RuleSpec) => REPLIES.test(`${spec.applies_when.audience ?? ""} ${spec.applies_when.channel ?? ""}`);
 export function fit(spec: RuleSpec, ctx: RuleCtx): Fit {
   const tt = ctx.taskTypes.filter((t) => t && t !== "unclear");
   const types = spec.applies_when.task_types;
@@ -91,8 +94,9 @@ export function fit(spec: RuleSpec, ctx: RuleCtx): Fit {
   if (tt.length) {
     const blocked = tt.find((t) => never.has(t));
     if (blocked) return { fit: "no", why: `never for ${shortLabel(blocked)}` };
-    // An email rule covers cold emails (they're emails); a cold-email rule doesn't cover every reply.
-    const ok = types.includes("any") || tt.some((t) => types.includes(t) || (t === "cold_email" && types.includes("email")));
+    // An email rule covers cold emails (they're emails); a cold-email rule doesn't cover every reply. An email
+    // rule for replies to people who wrote first ("founders who DM asking for advice") isn't for a cold first touch.
+    const ok = types.includes("any") || tt.some((t) => types.includes(t) || (t === "cold_email" && types.includes("email") && !forReplies(spec)));
     if (!ok) return { fit: "no", why: `for ${types.map(shortLabel).join(", ")}; task is ${shortLabel(tt[0])}` };
   } else if (types.length && !types.includes("any")) {
     return { fit: "no", why: "task type unclear" };
@@ -170,18 +174,55 @@ export function selfTest(spec: RuleSpec): string | undefined {
   return undefined;
 }
 
+// AIs send specs in many shapes: the whole spec as a JSON string, applies_when as a sentence ("cold emails to
+// agency founders"), task_types as one string, or task_types and audience at the top level. Read them all.
+const asList = (v: unknown): string[] => Array.isArray(v) ? v.map(String) : typeof v === "string" && v.trim() ? v.split(/[,;|]/).map((x) => x.trim()).filter(Boolean) : [];
+export function normalizeSpec(input: unknown): SpecInput | undefined {
+  let x: unknown = input;
+  if (typeof x === "string") { try { x = JSON.parse(x); } catch { return undefined; } }
+  if (!x || typeof x !== "object") return undefined;
+  const o = x as Record<string, unknown>;
+  let aw: unknown = o.applies_when ?? o.appliesWhen ?? o.scope_of_rule ?? o.where;
+  if (typeof aw === "string") {
+    try { aw = JSON.parse(aw); } catch {
+      const text = aw as string;
+      const to = text.match(/\bto\s+(.+)$/i)?.[1]?.trim();
+      aw = { task_types: classifyTask(text), ...(to ? { audience: to } : {}) };
+    }
+  }
+  const a = (aw && typeof aw === "object" ? aw : {}) as Record<string, unknown>;
+  const pick = (k: string) => a[k] ?? o[k];
+  const out: SpecInput["applies_when"] = {
+    task_types: asList(pick("task_types") ?? pick("taskTypes") ?? pick("task_type")),
+    ...(typeof pick("audience") === "string" ? { audience: pick("audience") as string } : {}),
+    accounts_or_segments: asList(pick("accounts_or_segments") ?? pick("accounts") ?? pick("segments")),
+    ...(typeof pick("channel") === "string" ? { channel: pick("channel") as string } : {}),
+  };
+  const any = out.task_types!.length || out.audience || out.accounts_or_segments!.length || out.channel;
+  return { ...(o as SpecInput), never_applies_to: asList(o.never_applies_to), applies_when: any ? out : undefined };
+}
+
 // Validate and normalise what the AI wrote. Errors are plain sentences the AI can act on.
-export function parseSpec(input: SpecInput | undefined, opts: { source?: string } = {}): { spec?: RuleSpec; errors: string[] } {
+// runTypes: the task type of the run the lesson came from, used when applies_when names no task type.
+export function parseSpec(given: SpecInput | string | undefined, opts: { source?: string; runTypes?: string[] } = {}): { spec?: RuleSpec; errors: string[] } {
   const errors: string[] = [];
+  const input = normalizeSpec(given);
   const aw = input?.applies_when;
-  if (!input || !aw) return { errors: ["a lesson needs applies_when. If you can't tell where it applies, use only the task type and the account or segment of the run it came from; never everywhere"] };
+  if (!input) return { errors: [given === undefined ? "no spec was sent: a lesson needs its spec (why, applies_when, checks, both examples)" : "the spec couldn't be read: send it as an object with why, applies_when, checks and examples"] };
+  if (!aw) return { errors: ["the spec has no applies_when. Put task_types (and audience or accounts_or_segments if it's narrower) inside applies_when. If you can't tell where it applies, use the task type of the run it came from; never everywhere"] };
+  // No task type named: the channel or audience may name one ("DMs", "cold emails"), else the run's own type.
+  if (!aw.task_types?.length && !aw.accounts_or_segments?.length) {
+    const guess = [...new Set([aw.channel, aw.audience].map((x) => x?.trim() ? toType(x) : undefined).filter((t): t is string => !!t && t !== "any"))];
+    const run = (opts.runTypes ?? []).filter((t) => t && t !== "unclear");
+    aw.task_types = guess.length ? guess : run;
+  }
   const raw = (aw.task_types ?? []).map((t) => String(t));
   const types = [...new Set(raw.map(toType).filter((t): t is string => !!t))];
   const unknown = raw.filter((t) => !toType(t));
   if (unknown.length) errors.push(`unknown task_types ${unknown.map((u) => `"${u}"`).join(", ")}: use ${SPEC_TYPES.join(", ")}`);
   const where = (aw.accounts_or_segments ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
   const audience = aw.audience?.trim() || undefined;
-  if (!types.length && !where.length) errors.push("applies_when needs task_types (or accounts_or_segments)");
+  if (!types.length && !where.length) errors.push(`applies_when needs task_types (or accounts_or_segments); it had ${[aw.audience ? `audience "${aw.audience}"` : "", aw.channel ? `channel "${aw.channel}"` : ""].filter(Boolean).join(" and ") || "nothing"}. Add task_types, e.g. ["cold_email"]`);
   const never = [...new Set((input.never_applies_to ?? []).map(toType).filter((t): t is string => !!t && t !== "any"))];
   if (types.includes("any") && !never.length && !where.length && !audience) errors.push('"any" is everywhere: name the task types, or list never_applies_to (e.g. build_prompt, code, school)');
   const why = input.why?.trim();

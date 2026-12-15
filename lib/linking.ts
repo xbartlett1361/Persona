@@ -51,6 +51,8 @@ export function companyFromTask(task: string): string | undefined {
     const parts = m[1].replace(/[’']s$/, "").split(/\s+/);
     while (parts.length && /^(&|of|and)$/i.test(parts[parts.length - 1])) parts.pop();
     const name = parts.join(" ").replace(/[.,;:!?]+$/, "");
+    // "cold emails to 19 agencies": a number, a count or a time ("20-minute", "3pm") is never a company.
+    if (!/[a-z]/i.test(parts[0]) || /^\d+(-|(am|pm|k|m|x|st|nd|rd|th)$)/i.test(parts[0])) continue;
     if (name && !NOT_COMPANIES.has(name.toLowerCase()) && !NOT_COMPANIES.has(parts[0].toLowerCase())) return name;
   }
   return undefined;

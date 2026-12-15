@@ -110,14 +110,14 @@ export function notesBlock(notes: Note[], user: string): string {
 
 // The hidden spec behind every lesson. Fields are optional here so a missing one gets a plain answer from
 // parseSpec ("a lesson needs applies_when…") rather than a schema error; all but bends_when and strength are required.
-const specIn = z.object({
+const specObj = z.object({
   why: z.string().optional().describe("Required. Why the rule exists, in one line."),
-  applies_when: z.object({
-    task_types: z.array(z.string()).optional().describe(`Task types it applies to: ${SPEC_TYPES.join(", ")}. "any" = every type not in never_applies_to.`),
+  applies_when: z.union([z.object({
+    task_types: z.union([z.array(z.string()), z.string()]).optional().describe(`Task types it applies to: ${SPEC_TYPES.join(", ")}. "any" = every type not in never_applies_to.`),
     audience: z.string().optional().describe('Who it\'s for, e.g. "gym owners".'),
-    accounts_or_segments: z.array(z.string()).optional().describe('e.g. ["account: Acme"] or ["segment: Owner-led SMB"].'),
+    accounts_or_segments: z.union([z.array(z.string()), z.string()]).optional().describe('e.g. ["account: Acme"] or ["segment: Owner-led SMB"].'),
     channel: z.string().optional().describe('e.g. "email".'),
-  }).optional().describe("Required. Where it applies. If you can't tell, use only the task type and the account or segment of the run it came from. Never everywhere."),
+  }).passthrough(), z.string()]).optional().describe("Required. Where it applies. If you can't tell, use only the task type and the account or segment of the run it came from. Never everywhere."),
   never_applies_to: z.array(z.string()).optional().describe("Task types it must never fire on, e.g. build_prompt, code, internal_doc, school, personal, proposal."),
   checks: z.array(z.object({
     type: z.string().describe("word_limit, must_not_include, must_include (Persona checks these) or judgment (a question for you)."),
@@ -131,7 +131,9 @@ const specIn = z.object({
     fires_on: z.string().optional().describe("A short draft or situation it should fire on."),
     does_not_fire_on: z.string().optional().describe("Situations it must not fire on, separated by ;. Persona runs the rule on each and rejects the spec if it fires."),
   }).optional().describe("Required: both."),
-}).describe("The rule's hidden spec. The user sees only the rule; the AI and Persona read this.");
+}).passthrough();
+// A spec sent as a JSON string is read too (some apps send nested objects that way).
+const specIn = z.union([specObj, z.string()]).describe("The rule's hidden spec. The user sees only the rule; the AI and Persona read this.");
 
 const monthYear = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", year: "numeric" });
 
@@ -271,7 +273,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           const l = mine.get(lesson_id.trim());
           if (!l) { rejected.push({ rule: lesson_id, why: "no lesson with that id (use list_rules)" }); continue; }
           const run = l.runId ? ws.runs.find((r) => r.id === l.runId) : undefined;
-          const r = parseSpec(spec as SpecInput, { source: run ? `run ${run.id}, ${monthYear(run.createdAt)}` : `${l.source}, ${monthYear(l.createdAt)}` });
+          const r = parseSpec(spec as SpecInput | string, { source: run ? `run ${run.id}, ${monthYear(run.createdAt)}` : `${l.source}, ${monthYear(l.createdAt)}`, runTypes: run ? [run.taskType] : undefined });
           if (!r.spec) { rejected.push({ rule: l.title, why: r.errors.join("; ") }); continue; }
           const before = appliesTo(specOf(ws, l)), after = appliesTo(r.spec);
           if (before !== after) changed.push({ rule: l.title, before, after });
@@ -354,7 +356,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         // The spec: as sent, or the one proposed for this rule on this run's card.
         let spec: RuleSpec | undefined;
         if (specArg) {
-          const r = parseSpec(specArg as SpecInput, { source: run ? `run ${run.id}, ${monthYear(run.createdAt)}` : `chat, ${monthYear(now())}` });
+          const r = parseSpec(specArg as SpecInput | string, { source: run ? `run ${run.id}, ${monthYear(run.createdAt)}` : `chat, ${monthYear(now())}`, runTypes: run ? [run.taskType] : undefined });
           if (!r.spec) throw new Rejected(r.errors.join("; "));
           spec = r.spec;
         } else {

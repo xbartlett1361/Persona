@@ -47,7 +47,7 @@ export type ReviewInput = {
   rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[]; play?: string };
   taste_points?: string[];
   next_prompts?: string[];
-  proposed_lessons?: { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: SpecInput }[];
+  proposed_lessons?: { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: SpecInput | string | Record<string, unknown> }[];
   automation_ideas?: { title: string; what_it_saves: string; setup_questions: string[] }[];
   draft?: string;
   fixed?: boolean;
@@ -102,7 +102,7 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
   const lessons: ReviewData["lessons"] = [];
   const rejected: { text: string; why: string }[] = [];
   for (const l of (input.proposed_lessons ?? []).filter((x) => x.text.trim())) {
-    const r = parseSpec(l.spec, { source });
+    const r = parseSpec(l.spec as SpecInput | string | undefined, { source, runTypes: run ? [run.taskType] : undefined });
     if (r.spec) {
       // On a run that used a System, a lesson for that System's job proposes a System update instead.
       const fold = sysItem && (r.spec.applies_when.task_types.includes("any") || r.spec.applies_when.task_types.some((t) => sysItem.system!.trigger.task_types.includes(t)))

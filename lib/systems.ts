@@ -209,6 +209,9 @@ export function systemFor(ws: Workspace, user: string, taskTypes: string[], task
       // "An essay about proposals" is school work: a proposal System stays out unless it was built for school too.
       if (off.some((t) => !s.trigger.task_types.includes(t))) return false;
       if (s.trigger.task_types.some((t) => taskTypes.includes(t))) return true;
+      // A phrase or the name only picks a System when the task's type is unclear: a cold email that
+      // mentions a call doesn't load the Call prep System.
+      if (taskTypes.some((t) => t !== "unclear" && !NON_CLIENT.has(t))) return false;
       return [...s.trigger.phrases, s.name].some((p) => p.trim().length >= 4 && low.includes(p.toLowerCase()));
     })
     .sort((a, b) => rank(b) - rank(a) || b.updatedAt.localeCompare(a.updatedAt))[0];
