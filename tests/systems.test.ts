@@ -369,6 +369,43 @@ test("v7 8b. once a System runs, sections migrated into other Systems stay out; 
   assert.match(deck.markdown, /Offer beats copy every single time/, "no System for decks, so the old text still loads");
 });
 
+test("v7 8c. two migration cards: the newer replaces the older for the same sections; the older's Approve says why and saves nothing", async () => {
+  const ws = trustWs();
+  ws.items.push(item({ id: "sec-prop", type: "skill", title: "Proposal", tasks: ["proposal"], body: "- Put the price on page 1" }));
+  await seed(ws);
+  const call = tools("xander");
+  const sys = SYS({ decisions: [{ ...SYS().decisions[1], from: ["S1.R1"] }] });
+  const ids = async (r: { data?: unknown }) => (r.data as { drafts: { draft_id: string }[] }).drafts.map((d) => d.draft_id);
+  const older = await ids(await call("migrate_playbook", { systems: [{ system: sys, sections: ["sec-prop"] }] }));
+  const newer = await ids(await call("migrate_playbook", { systems: [{ system: { ...sys, name: "Proposal build" }, sections: ["sec-prop"] }] }));
+  const stale = await call("approve_systems", { draft_ids: older });
+  assert.ok(stale.error);
+  assert.match(stale.text, /replaced by the newer card below: tap that one\. Nothing was saved/);
+  assert.equal((await pinned(loadWorkspace)).items.filter((i) => i.type === "built_system").length, 0);
+  const ok = await call("approve_systems", { draft_ids: newer });
+  assert.match(ok.text, /^Saved 1 Systems: Proposal build v1/);
+  // Tapped twice: done, not an error. The older card still says why.
+  const twice = await call("approve_systems", { draft_ids: newer });
+  assert.ok(!twice.error, twice.text);
+  assert.match(twice.text, /^Already saved: Proposal build v1/);
+  assert.match((await call("approve_systems", { draft_ids: older })).text, /replaced/);
+  assert.equal((await pinned(loadWorkspace)).items.filter((i) => i.type === "built_system").length, 1, "no duplicate System");
+  // Approving one card retires an older one that overlaps it, with its own reason.
+  const a = await ids(await call("dry_run_system", { system: { ...sys, name: "Cold build" } }));
+  const b = await ids(await call("dry_run_system", { system: { ...sys, name: "Cold build", job: "A cold email plan." } }));
+  assert.match((await call("save_system", { draft_id: a[0] })).text, /replaced by the newer card/);
+  assert.match((await call("save_system", { draft_id: b[0] })).text, /^Saved: Cold build v1/);
+  assert.match((await call("save_system", { draft_id: b[0] })).text, /already/);
+});
+
+test("v7 2c. no suggestion for a quick job that only repeats", () => {
+  const ws = trustWs();
+  ws.runs = [1, 2, 3].map((k) => run({ id: `r-q${k}`, taskType: "email", task: "Reply to a founder", createdAt: ago(k), process: trace({ effort: { minutes: 5 } }) }));
+  assert.equal(suggestions(ws, "xander").filter((x) => x.task_type === "email").length, 0);
+  ws.runs[0] = { ...ws.runs[0], wantsSystem: true };
+  assert.equal(suggestions(ws, "xander").filter((x) => x.task_type === "email").length, 1, "asked for one: it's suggested");
+});
+
 test("scrub: client names and money become placeholders", () => {
   const ws = trustWs();
   assert.equal(scrub(ws, "Harbor Lane Bakery paid $12,500 for a 20% lift"), "[the client] paid [$X] for a [X%] lift");

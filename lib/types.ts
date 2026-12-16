@@ -278,7 +278,7 @@ export type Config = {
   placeQuestions?: PlaceQuestion[]; // "New account: X? Account / Project / Neither" (pending), or names the user said Neither to
   level?: 0 | 1 | 2 | 3; // what onboarding found: 0 almost nothing · 1 scattered work · 2 playbook or templates · 3 connected systems
   systemSkips?: Record<string, { at: string; runs: number }>; // "Make this a system?" skipped: held until 2 more runs of that task type
-  systemDrafts?: { id: string; by: string; at: string; system: SystemSpec; scope: Scope; dryRun: string; replaces?: string; migration?: boolean }[]; // dry-run, waiting for Save
+  systemDrafts?: { id: string; by: string; at: string; system: SystemSpec; scope: Scope; dryRun: string; replaces?: string; migration?: boolean; replacedBy?: string; savedAs?: string }[]; // dry-run, waiting for Save (replacedBy/savedAs: kept so an older card can say why it can't save)
   createdAt: string;
 };
 

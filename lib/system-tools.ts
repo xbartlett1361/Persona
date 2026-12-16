@@ -25,7 +25,7 @@ export type Helpers = {
   readOnly: (user: string) => Promise<boolean>;
 };
 
-const MAX_DRAFTS = 12;
+const MAX_DRAFTS = 30;
 const DRAFT_DAYS = 14;
 const types = Object.keys(TASK_TYPES) as [string, ...string[]];
 
@@ -94,7 +94,27 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     const all = mySystems(ws);
     return all.find((i) => i.id === ref.trim()) ?? all.find((i) => i.system!.name.toLowerCase() === r) ?? all.find((i) => i.system!.name.toLowerCase().includes(r));
   };
-  const freshDrafts = (ws: Workspace) => (ws.config.systemDrafts ?? []).filter((d) => Date.now() - Date.parse(d.at) < DRAFT_DAYS * 86_400_000);
+  type Draft = NonNullable<Workspace["config"]["systemDrafts"]>[number];
+  // Every draft of the last 14 days, including ones already saved or replaced (so an older card can say why).
+  const allDrafts = (ws: Workspace) => (ws.config.systemDrafts ?? []).filter((d) => Date.now() - Date.parse(d.at) < DRAFT_DAYS * 86_400_000);
+  // Drafts still waiting for Save or Approve.
+  const freshDrafts = (ws: Workspace) => allDrafts(ws).filter((d) => !d.replacedBy && !d.savedAs);
+  // Keep every waiting draft, then the newest finished ones, up to MAX_DRAFTS.
+  const keep = (list: Draft[]) => {
+    const live = list.filter((d) => !d.replacedBy && !d.savedAs);
+    const done = list.filter((d) => d.replacedBy || d.savedAs);
+    return [...done.slice(-Math.max(0, MAX_DRAFTS - live.length)), ...live].sort((a, b) => a.at.localeCompare(b.at));
+  };
+  const sectionsOf = (d: Draft) => d.system.provenance.migrated_from ?? [];
+  const overlaps = (a: Draft, ids: string[]) => sectionsOf(a).some((x) => ids.includes(x));
+  // Why a card can't save any more, in words for the person.
+  const gone = (ws: Workspace, d: Draft | undefined, what: string) => {
+    if (!d) return `that ${what} is more than ${DRAFT_DAYS} days old or was never made: ask for it again`;
+    const saved = ws.items.find((i) => i.id === d.savedAs);
+    if (saved) return `already saved as ${saved.system?.name ?? saved.title} v${saved.system?.version ?? 1}`;
+    if (d.replacedBy === "approved") return "replaced: you approved another card that covers the same sections, so nothing was saved from this one";
+    return "replaced by the newer card below: tap that one. Nothing was saved from this one";
+  };
   const runsSeen = (ws: Workspace, t: string) => tracedRuns(ws, t).filter((r) => r.user === user || (r.account && canSeeAccount(ws, user, r.account)) || !r.account);
 
   // ---------- 1. the inputs: traces, deliverables, outcomes, lessons, examples, attributes ----------
@@ -234,7 +254,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
         const sc: Scope = scope === "me" ? "me" : scope === "account" && a.slug !== "fixture-brightline" ? `account:${a.slug}` : (prev?.scope ?? "team");
         const id = newId("sd-");
         const { text } = dryRunText(ws, r.system, a);
-        const drafts = [...freshDrafts(ws).filter((d) => d.by !== user || d.system.name !== r.system!.name), { id, by: user, at: now(), system: r.system, scope: sc, dryRun: text, ...(prev ? { replaces: prev.id } : {}) }].slice(-MAX_DRAFTS);
+        const drafts = keep([...allDrafts(ws).map((d) => d.by === user && d.system.name === r.system!.name && !d.savedAs && !d.replacedBy ? { ...d, replacedBy: id } : d), { id, by: user, at: now(), system: r.system, scope: sc, dryRun: text, ...(prev ? { replaces: prev.id } : {}) }]);
         await setConfig({ systemDrafts: drafts });
         const data: SystemCardData = { kind: "system", vault: opts.vault, drafts: [preview(ws, r.system, id, sc, a)] };
         return { text: systemCardText(data), data };
@@ -268,10 +288,12 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     async ({ draft_id }) =>
       H.writing("save_system", "save the System", user, async () => {
         const ws = await loadWorkspace();
+        const any = allDrafts(ws).find((x) => x.id === draft_id.trim());
         const d = freshDrafts(ws).find((x) => x.id === draft_id.trim());
-        if (!d) throw H.reject(`no dry run "${draft_id}": call dry_run_system first (dry runs last ${DRAFT_DAYS} days)`);
+        if (!d && any?.savedAs) return `Saved: ${gone(ws, any, "dry run").replace(/^already saved as /, "")} (already).`;
+        if (!d) throw H.reject(any ? gone(ws, any, "dry run") : `no dry run "${draft_id}": call dry_run_system first (dry runs last ${DRAFT_DAYS} days)`);
         const item = await saveDraft(ws, d);
-        await setConfig({ systemDrafts: (ws.config.systemDrafts ?? []).filter((x) => x.id !== d.id) });
+        await setConfig({ systemDrafts: keep((ws.config.systemDrafts ?? []).map((x) => x.id === d.id ? { ...x, savedAs: item.id } : x)) });
         const s = item.system!;
         return `Saved: ${s.name} v${s.version} · ${scopeLabel(ws, item.scope)}. It loads in get_context for ${s.trigger.task_types.map((t) => typeLabel(t).toLowerCase()).join(", ")}, resolved for each account. id ${item.id}`;
       }),
@@ -452,7 +474,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
       title: "Persona: make Systems from the playbook",
       description:
         "For persona-migrate-playbook: one System per job, each with the section ids it came from. Persona checks the diff (every numbered rule line must be in some element's from), links lessons into decisions by their specs, " +
-        "dry-runs each and shows one approval card. The old sections stay, read-only, until the user deletes them.",
+        "dry-runs each and shows one approval card. The old sections stay, read-only, until the user deletes them. Send the whole plan in one call: a newer call replaces older cards for the same sections, so show the user only the newest card.",
       inputSchema: z.object({
         systems: z.array(z.object({ system: systemIn, sections: z.array(z.string()).min(1).describe("The ids of the sections it replaces.") })).min(1).max(10),
       }),
@@ -494,7 +516,8 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
         const fixture = (s: SystemSpec) => fixtureAccount(s);
         const at = now();
         const drafts = built.map((b) => ({ id: newId("sd-"), by: user, at, system: b.system, scope: "team" as Scope, dryRun: dryRunText(ws, b.system, fixture(b.system)).text, migration: true }));
-        await setConfig({ systemDrafts: [...freshDrafts(ws).filter((d) => !d.migration || d.by !== user), ...drafts].slice(-MAX_DRAFTS) });
+        // A newer plan replaces older cards that convert any of the same sections; their Approve then says so.
+        await setConfig({ systemDrafts: keep([...allDrafts(ws).map((d) => d.migration && !d.savedAs && !d.replacedBy && overlaps(d, ids) ? { ...d, replacedBy: drafts[0].id } : d), ...drafts]) });
         const rules = ids.reduce((n, id) => n + ruleLines(secs.find((s) => s.id === id)!, secs.findIndex((s) => s.id === id) + 1).length, 0);
         const data: SystemCardData = {
           kind: "system", vault: opts.vault,
@@ -517,13 +540,26 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     async ({ draft_ids }) =>
       H.writing("approve_systems", "save the Systems", user, async () => {
         const ws = await loadWorkspace();
-        const ds = freshDrafts(ws).filter((d) => draft_ids.includes(d.id));
-        if (!ds.length) throw H.reject("those dry runs are gone: call migrate_playbook again");
+        const asked = allDrafts(ws).filter((d) => draft_ids.includes(d.id));
+        const ds = asked.filter((d) => !d.replacedBy && !d.savedAs);
+        if (!ds.length) {
+          // Tapped twice: it's done. Replaced or expired: say why, plainly.
+          if (asked.length && asked.every((d) => d.savedAs)) return `Already saved: ${asked.map((d) => gone(ws, d, "plan").replace(/^already saved as /, "")).join(", ")}.`;
+          throw H.reject(gone(ws, asked.find((d) => !d.savedAs), "plan"));
+        }
+        // A section another approved card already turned into a System isn't converted twice.
+        const done = ds.filter((d) => sectionsOf(d).some((x) => ws.items.some((i) => i.id === x && i.readOnly)));
+        if (done.length) throw H.reject(`replaced: ${done.map((d) => d.system.name).join(", ")} covers sections you already approved in another card, so nothing was saved from this one. Ask for a new plan if you want them rebuilt`);
         const saved: Item[] = [];
         for (const d of ds) saved.push(await saveDraft(ws, d));
-        const sectionIds = new Set(ds.flatMap((d) => d.system.provenance.migrated_from ?? []));
+        const sectionIds = new Set(ds.flatMap(sectionsOf));
         for (const s of ws.items.filter((i) => sectionIds.has(i.id))) await putItem({ ...s, readOnly: true });
-        await setConfig({ systemDrafts: (ws.config.systemDrafts ?? []).filter((x) => !draft_ids.includes(x.id)) });
+        const ids = [...sectionIds];
+        await setConfig({ systemDrafts: keep((ws.config.systemDrafts ?? []).map((x) => {
+          const k = ds.findIndex((d) => d.id === x.id);
+          if (k >= 0) return { ...x, savedAs: saved[k].id };
+          return x.migration && !x.savedAs && !x.replacedBy && overlaps(x, ids) ? { ...x, replacedBy: "approved" } : x;
+        })) });
         return `Saved ${saved.length} Systems: ${saved.map((i) => `${i.system!.name} v${i.system!.version}`).join(", ")}. ${sectionIds.size} old sections kept read-only in the vault until you delete them.`;
       }),
   );

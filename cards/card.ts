@@ -371,8 +371,15 @@ function systemCard(d: SystemCardData) {
       flash(root);
       tell(d.migration ? `approved ${ids.length} Systems from the playbook` : `saved the System ${d.drafts[0].name}`);
     } catch (e) {
-      save.disabled = false;
-      status.replaceChildren(h("span", { class: "err" }, (e as Error).message));
+      const msg = (e as Error).message.replace(/^Rejected:\s*/, "");
+      // A card that was replaced or already saved can't save: say why and remove the button instead of inviting a retry.
+      if (/^(replaced|already saved)/i.test(msg)) {
+        save.remove();
+        status.replaceChildren(h("span", {}, msg.charAt(0).toUpperCase() + msg.slice(1)));
+      } else {
+        save.disabled = false;
+        status.replaceChildren(h("span", { class: "err" }, msg));
+      }
     }
   }, "primary wide");
   save.setAttribute("data-save", "");

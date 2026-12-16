@@ -486,6 +486,7 @@ const each = (mins: number[]) => {
 // Every time the thresholds are met (no cap): it repeats (2+ runs in 30 days), one run was heavy, or the
 // user said so. One per task type; never for a type that already has a System; a skip holds for 2 more runs;
 // only when the dry run is ready.
+const MIN_MINUTES = 15;
 export function suggestions(ws: Workspace, user: string, now = Date.now()): Suggestion[] {
   const out: Suggestion[] = [];
   const has = new Set(visibleSystems(ws, user).flatMap((i) => i.system!.trigger.task_types));
@@ -495,8 +496,11 @@ export function suggestions(ws: Workspace, user: string, now = Date.now()): Sugg
     const all = ws.runs.filter((r) => r.taskType === t && isDraft(r));
     const recent = all.filter((r) => now - Date.parse(r.createdAt) <= 30 * DAY);
     const said = all.some((r) => r.wantsSystem);
-    const why = recent.length >= 2 ? "repeats" : all.some((r) => heavy(ws, r)) ? "heavy" : said ? "asked" : undefined;
+    const why = said ? "asked" : all.some((r) => heavy(ws, r)) ? "heavy" : recent.length >= 2 ? "repeats" : undefined;
     if (!why) continue;
+    // Repeats alone aren't worth a System when each run is quick: a 5-minute reply doesn't need one.
+    const mins = all.map(minutesOf).filter((m): m is number => !!m).sort((a, b) => a - b);
+    if (why === "repeats" && mins.length && mins[Math.floor(mins.length / 2)] < MIN_MINUTES) continue;
     const skip = ws.config.systemSkips?.[t];
     if (skip && all.length < skip.runs + 2 && !all.some((r) => r.wantsSystem && Date.parse(r.createdAt) > Date.parse(skip.at))) continue;
     const draft = draftSystem(ws, t);
