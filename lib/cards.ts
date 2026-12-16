@@ -1,7 +1,7 @@
 // Persona cards (MCP Apps): the HTML resources, what each card shows, and the
 // plain-text version every card tool also returns (so nothing depends on the
 // card rendering).
-import { CARD_JS, CARD_CSS } from "./cards-html.generated";
+import { CARD_JS, CARD_CSS, CARD_VERSION } from "./cards-html.generated";
 import type { Workspace, Item, Run, Review } from "./types";
 import { axesOf } from "./accounts";
 import { bucketAccounts, GROUP } from "./grouping-shared";
@@ -19,15 +19,13 @@ import { MAX_CORRECTIONS } from "./onboard-shared";
 
 export type { ReviewData, ProfileData, ProfilePart, SaveData, SystemCardData, InterviewData };
 
-export const CARD = {
-  review: "ui://persona/review.html",
-  profile: "ui://persona/profile.html",
-  save: "ui://persona/save.html",
-  rules: "ui://persona/rules.html",
-  system: "ui://persona/system.html",
-  interview: "ui://persona/interview.html",
-} as const;
-export type CardKind = keyof typeof CARD;
+const KINDS = ["review", "profile", "save", "rules", "system", "interview"] as const;
+export type CardKind = (typeof KINDS)[number];
+// Each card's address carries the card's version. Chat apps (Claude desktop among them) cache a card
+// by its address, so a fixed address kept showing an old card after an update.
+export const CARD = Object.fromEntries(KINDS.map((k) => [k, `ui://persona/${CARD_VERSION}/${k}.html`])) as Record<CardKind, string>;
+// The old fixed addresses still answer, with the current card, for tool lists fetched before this change.
+export const LEGACY_CARD = Object.fromEntries(KINDS.map((k) => [k, `ui://persona/${k}.html`])) as Record<CardKind, string>;
 
 export function cardHtml(kind: CardKind): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +

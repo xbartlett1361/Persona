@@ -214,7 +214,7 @@ Add your own under **Team → Prompts → + Add a prompt** (for the team or just
 
 ### Cards (MCP Apps)
 
-`review_output`, `show_learned_profile`, `system_interview`, `dry_run_system` and `migrate_playbook` render as interactive cards in chat apps that support MCP Apps (Claude, ChatGPT and others). Nothing to switch on in Persona: the cards are `ui://persona/...` resources linked from the tools. In Claude, a connector added before this update may need **Settings → Connectors → Persona → Disconnect/Connect** (or remove and re-add) so Claude fetches the new tool list.
+`review_output`, `show_learned_profile`, `system_interview`, `dry_run_system` and `migrate_playbook` render as interactive cards in chat apps that support MCP Apps (Claude, ChatGPT and others). Nothing to switch on in Persona: the cards are `ui://persona/<version>/...` resources linked from the tools; the version changes with every card update, so Claude fetches the new card instead of showing a cached old one. In Claude, a connector added before this update may need **Settings → Connectors → Persona → Disconnect/Connect** (or remove and re-add) so Claude fetches the new tool list.
 
 - Preview them with sample data at `https://YOUR-PROJECT.vercel.app/cards/YOUR_SECRET`. That page plays the chat app through the same MCP Apps bridge; buttons don't save there, and a log shows the exact tool call each one makes.
 - If a card doesn't render, the AI has the full plain-text version. Say **"Show the Persona card"** and reply in chat ("1 me, 2 team", "build A for me").

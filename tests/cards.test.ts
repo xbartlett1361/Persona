@@ -60,12 +60,16 @@ test("the card tools are MCP Apps tools linked to ui://persona resources, served
   const list = await rpc("tools/list", {});
   const byName = Object.fromEntries(list.result.tools.map((t: { name: string }) => [t.name, t]));
   for (const name of ["review_output", "show_learned_profile", "create_skill", "correct_profile", "get_context"]) assert.ok(byName[name], `${name} listed`);
-  assert.equal(byName.review_output._meta.ui.resourceUri, "ui://persona/review.html");
-  assert.equal(byName.show_learned_profile._meta.ui.resourceUri, "ui://persona/profile.html");
+  // The address carries the card's version, so apps that cache cards by address fetch a new card after an update.
+  const reviewUri = byName.review_output._meta.ui.resourceUri;
+  assert.match(reviewUri, /^ui:\/\/persona\/[0-9a-f]{10}\/review\.html$/);
+  assert.equal(byName.show_learned_profile._meta.ui.resourceUri, reviewUri.replace("review.html", "profile.html"));
   assert.equal(byName.review_output.annotations.readOnlyHint, true);
   assert.match(byName.review_output.description, /REQUIRED after every draft/);
-  const res = await rpc("resources/read", { uri: "ui://persona/review.html" });
+  const res = await rpc("resources/read", { uri: reviewUri });
   const c = res.result.contents[0];
+  // The old fixed address still answers, with the same current card.
+  assert.equal((await rpc("resources/read", { uri: "ui://persona/review.html" })).result.contents[0].text, c.text);
   assert.equal(c.mimeType, "text/html;profile=mcp-app");
   assert.match(c.text, /<script>/);
   assert.match(c.text, /data-card="review"/);

@@ -61,10 +61,10 @@ test("open_save_box is an MCP Apps card that may connect only to this Persona", 
   await setup();
   const list = await rpc("tools/list", {});
   const byName = Object.fromEntries(list.result.tools.map((t: { name: string }) => [t.name, t]));
-  assert.equal(byName.open_save_box._meta.ui.resourceUri, "ui://persona/save.html");
+  assert.match(byName.open_save_box._meta.ui.resourceUri, /^ui:\/\/persona\/[0-9a-f]{10}\/save\.html$/);
   assert.ok(byName.save_text_file, "save_text_file listed");
   assert.deepEqual(byName.save_upload._meta.ui.visibility, ["app"], "the card's fallback is hidden from the model");
-  const res = await rpc("resources/read", { uri: "ui://persona/save.html" });
+  const res = await rpc("resources/read", { uri: byName.open_save_box._meta.ui.resourceUri });
   const c = res.result.contents[0];
   assert.match(c.text, /data-card="save"/);
   assert.deepEqual(c._meta.ui.csp.connectDomains, ["https://persona.example"], "the Persona domain is the card's only connect domain");

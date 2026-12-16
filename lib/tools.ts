@@ -25,7 +25,7 @@ import { kindOf } from "./twin";
 import { planSetup, setupReply, LIMITS, type SetupIn } from "./setup";
 import { partKeys, withCorrections } from "./model";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
-import { CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
+import { CARD, LEGACY_CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
 import { registerSystemTools } from "./system-tools";
 import { parseProcess, needsProcess, wantsSystem, suggestions, typeLabel } from "./systems";
 
@@ -138,15 +138,17 @@ const specIn = z.union([specObj, z.string()]).describe("The rule's hidden spec. 
 const monthYear = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", year: "numeric" });
 
 export function registerTools(server: McpServer, user: string, opts: ToolOptions = {}) {
-  // The two card resources (ui://persona/...), served as MCP Apps HTML.
+  // The card resources (ui://persona/<version>/...), served as MCP Apps HTML.
   // The save box uploads straight to Persona, so its card may connect to this deployment.
   const origin = opts.vault ? new URL(opts.vault).origin : undefined;
   if (typeof (server as Partial<McpServer>).registerResource === "function") {
     for (const kind of Object.keys(CARD) as CardKind[]) {
       const meta = kind === "save" && origin ? { ui: { csp: { connectDomains: [origin] }, prefersBorder: true } } : undefined;
-      registerAppResource(server, `Persona ${kind} card`, CARD[kind], { description: `The Persona ${kind} card`, ...(meta ? { _meta: meta } : {}) }, async () => ({
-        contents: [{ uri: CARD[kind], mimeType: RESOURCE_MIME_TYPE, text: cardHtml(kind), ...(meta ? { _meta: meta } : {}) }],
-      }));
+      for (const [uri, name] of [[CARD[kind], `Persona ${kind} card`], [LEGACY_CARD[kind], `Persona ${kind} card (old address)`]]) {
+        registerAppResource(server, name, uri, { description: `The Persona ${kind} card`, ...(meta ? { _meta: meta } : {}) }, async () => ({
+          contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: cardHtml(kind), ...(meta ? { _meta: meta } : {}) }],
+        }));
+      }
     }
   }
 
