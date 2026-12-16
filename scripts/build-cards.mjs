@@ -18,7 +18,10 @@ const out = await build({
   legalComments: "none",
 });
 const js = out.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
-const css = readFileSync(join(root, "cards/card.css"), "utf8");
+// The display font is inlined (the card has no network): Instrument Serif, SIL Open Font License (cards/fonts/OFL.txt).
+const font = readFileSync(join(root, "cards/fonts/instrument-serif-latin-400-normal.woff2")).toString("base64");
+const css = `@font-face{font-family:"Instrument Serif";font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${font}) format("woff2")}\n` +
+  readFileSync(join(root, "cards/card.css"), "utf8");
 const file = join(root, "lib/cards-html.generated.ts");
 mkdirSync(dirname(file), { recursive: true });
 writeFileSync(

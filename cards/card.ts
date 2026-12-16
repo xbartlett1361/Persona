@@ -284,24 +284,73 @@ function missesBox(d: ReviewData): HTMLElement | null {
     h("div", { class: "actions" }, fix), status);
 }
 
+// The head: what this was (System, account or kind of task), then one status line.
+const MARK = '<svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.25" fill="none" stroke="currentColor" stroke-width="1.3"/><text x="10" y="14.6" text-anchor="middle" font-family="Instrument Serif, ui-serif, Georgia, serif" font-size="14" fill="currentColor">P</text></svg>';
+const kindLabel = (t?: string) => (t ? (t.charAt(0).toUpperCase() + t.slice(1)).replace(/_/g, " ") : "Draft");
+function mark(): HTMLElement {
+  const m = h("span", { style: "color: var(--accent); display: inline-flex" });
+  m.innerHTML = MARK;
+  return m;
+}
+function reviewHead(d: ReviewData, misses: boolean): HTMLElement {
+  const kind = kindLabel(d.task_types.find((t) => t !== "unclear"));
+  const title = d.system?.name ?? d.account?.name ?? kind;
+  const eyebrow = [d.lessons_only ? "Lessons" : "Review", title === kind ? "" : kind, d.system && d.account ? d.account.name : ""].filter(Boolean).join(" · ");
+  // The receipt without the System part: the title already says which System.
+  const receipt = (d.receipt ?? "").split(" · ").filter((x) => !/^System: /.test(x)).join(" · ").replace(/\.$/, "");
+  const status = misses ? receipt : [d.note ?? (d.lessons_only ? "" : "Nothing breaks"), receipt].filter(Boolean).join(" · ");
+  return h("header", { class: "head" },
+    h("div", { class: "eyebrow" }, mark(), eyebrow),
+    h("div", { class: "title" }, h("h2", {}, title), d.system ? h("span", { class: "ver" }, `v${d.system.version}`) : null),
+    status ? h("p", { class: "receipt", "data-receipt": "" }, misses ? null : h("span", { class: "tick" }, "✓"), h("span", {}, status)) : null,
+  );
+}
+
+// Your call: the places the user's taste decides, always visible (short).
+function callsBlock(d: ReviewData): HTMLElement | null {
+  if (d.lessons_only || !d.taste_points.length) return null;
+  return h("section", { "data-calls": "" }, h("h3", {}, "Your call"), h("div", { class: "calls" }, ...d.taste_points.map((x) => h("div", { class: "call" }, x))));
+}
+
+// Next: one tap sends the prompt as the user's next message (copies it if the app won't).
+function nextBlock(d: ReviewData): HTMLElement | null {
+  if (d.lessons_only || !d.next_prompts.length) return null;
+  return h("section", { "data-next": "" }, h("h3", {}, "Next"),
+    h("div", { class: "chips" }, ...d.next_prompts.map((p) => {
+      const go = h("span", { class: "p-go" }, "Ask ↗");
+      const b = h("button", { type: "button", class: "prompt" }, h("span", { class: "p-text" }, p), go) as HTMLButtonElement;
+      b.addEventListener("click", async () => {
+        try {
+          const r = await app.sendMessage({ role: "user", content: [{ type: "text", text: p }] });
+          if (r?.isError) throw new Error("refused");
+          go.textContent = "Sent ✓"; b.classList.add("sent");
+        } catch {
+          await navigator.clipboard?.writeText(p).catch(() => {});
+          go.textContent = "Copied ✓"; b.classList.add("sent");
+        }
+      });
+      return b;
+    })));
+}
+
+// Details, folded: why it looks like this (account, matched work, play) and the rules it followed.
 function whyFold(d: ReviewData): HTMLElement | null {
   const r = d.rationale;
   if (!r || d.lessons_only) return null;
+  const none = (x?: string) => !x || /^(none|n\/a|–|-|no account)\.?$/i.test(x.trim());
+  const short = (x: string) => x.length <= 32;
+  const tags = [
+    !none(r.account_type) && short(r.account_type) ? h("span", { class: "tag" }, r.account_type) : null,
+    r.matched ? h("button", { type: "button", class: "tag link", onclick: () => open(r.matched?.url) }, `Like ${r.matched.name}`)
+      : !none(r.matched_past_work) ? h("span", { class: "tag" }, r.matched_past_work!) : null,
+    r.play ? h("span", { class: "tag", "data-play": "" }, r.play) : null,
+  ].filter(Boolean) as HTMLElement[];
+  const n = r.rules_applied.length;
   return h("details", { class: "fold", "data-why": "" },
-    h("summary", {}, "Why"),
-    h("div", { class: "pills" },
-      h("span", { class: "pill" }, r.account_type || "–"),
-      r.matched ? h("button", { type: "button", class: "pill link", onclick: () => open(r.matched?.url) }, r.matched.name)
-        : r.matched_past_work ? h("span", { class: "pill soft" }, r.matched_past_work) : null,
-      r.play ? h("span", { class: "pill", "data-play": "" }, r.play) : null),
-    r.rules_applied.length ? h("ul", { class: "rules" }, ...r.rules_applied.map((x) => h("li", {}, x))) : null,
-    d.taste_points.length ? h("div", { class: "sub" }, h("h4", {}, "Your call"), h("ul", {}, ...d.taste_points.map((x) => h("li", {}, x)))) : null,
-    d.next_prompts.length ? h("div", { class: "sub" }, h("h4", {}, "Next"),
-      ...d.next_prompts.map((p) => {
-        const b = h("button", { type: "button", class: "small" }, "Copy");
-        b.addEventListener("click", () => copy(p, b));
-        return h("div", { class: "prompt" }, h("span", {}, p), b);
-      })) : null,
+    h("summary", {}, "Why it looks like this", n ? h("span", { class: "count" }, `· ${n} rule${n === 1 ? "" : "s"}`) : null),
+    !none(r.account_type) && !short(r.account_type) ? h("p", { class: "why-text" }, r.account_type) : null,
+    tags.length ? h("div", { class: "tags" }, ...tags) : null,
+    n ? h("ul", { class: "rules" }, ...r.rules_applied.map((x) => h("li", {}, x))) : null,
   );
 }
 
@@ -357,6 +406,11 @@ function suggestionRow(d: ReviewData, s: SystemSuggestion, n: number): HTMLEleme
 }
 
 // dry_run_system: the preview and the dry run, one Save. migrate_playbook: one line, the Systems under All, one Approve.
+// The head every System card shares: eyebrow, serif name, version chip.
+function sysHead(eyebrow: string, name: string, version?: number): HTMLElement {
+  return h("header", { class: "head" }, h("div", { class: "eyebrow" }, mark(), eyebrow),
+    h("div", { class: "title" }, h("h2", {}, name), version ? h("span", { class: "ver" }, `v${version}`) : null));
+}
 function systemCard(d: SystemCardData) {
   const status = h("div", { class: "status" });
   const ids = d.drafts.map((x) => x.draft_id);
@@ -387,17 +441,17 @@ function systemCard(d: SystemCardData) {
   const dryFold = (x: SystemCardData["drafts"][number]) => h("details", { class: "fold", "data-dry": "" },
     h("summary", {}, `Dry run · ${x.dry.counts}`),
     h("p", { class: "why" }, x.dry.account),
-    h("ul", { class: "rules" }, ...x.dry.lines.map((l) => h("li", {}, l))),
+    h("ul", { class: "rules dry" }, ...x.dry.lines.map((l) => h("li", { "data-kind": /^Adapted/.test(l) ? "adapted" : /^Research/.test(l) ? "research" : /^(Skip|Doesn)/.test(l) ? "skip" : "applies" }, l))),
     x.dry.needs.length ? h("div", { class: "sub" }, h("h4", {}, "What I need from you"), h("ul", {}, ...x.dry.needs.map((l) => h("li", {}, l)))) : null);
   if (d.migration) {
     const m = d.migration;
     root.replaceChildren(
-      h("h2", {}, "Make Systems"),
-      h("p", { class: "receipt", "data-migration": "" }, `${m.sections} sections → ${d.drafts.length} Systems · ${m.lost} rules lost`),
+      sysHead("Playbook → Systems", "Make Systems"),
+      h("p", { class: "receipt", "data-migration": "" }, h("span", { class: "tick" }, "✓"), h("span", {}, `${m.sections} sections → ${d.drafts.length} Systems · ${m.lost} rules lost`)),
       h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${d.drafts.length}`),
-        ...d.drafts.map((x) => h("div", { class: "sys-draft" }, h("h4", {}, `${x.name} v${x.version}`), previewRows(x.preview), dryFold(x)))),
+        ...d.drafts.map((x) => h("div", { class: "sys-draft" }, h("div", { class: "title small" }, h("b", {}, x.name), h("span", { class: "ver" }, `v${x.version}`)), previewRows(x.preview), dryFold(x)))),
       save, status,
-      h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
+      h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Open vault ↗")),
     );
     return;
   }
@@ -405,10 +459,10 @@ function systemCard(d: SystemCardData) {
   const prev = previewRows(x.preview);
   const fold = h("details", { class: "fold", "data-preview": "" }, h("summary", {}, "Preview"), prev);
   root.replaceChildren(
-    h("h2", {}, `${x.name} v${x.version}`),
+    sysHead(`System · ${x.scope}`, x.name, x.version),
     fold, dryFold(x),
     save, status,
-    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "muted" }, ` · ${x.scope}`), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
+    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Open vault ↗")),
   );
 }
 
@@ -417,7 +471,8 @@ function interviewCard(d: InterviewData) {
   const qs = d.questions.slice(0, 5);
   const answers: { q: string; a: string }[] = [];
   let i = 0;
-  const count = h("p", { class: "muted", "data-count": "" });
+  const count = h("span", { "data-count": "" });
+  const eyebrow = h("p", { class: "eyebrow" }, mark(), h("span", {}, `Interview · ${d.name}`), h("span", { class: "dot" }, "·"), count);
   const q = h("p", { class: "question", "data-question": "" });
   const input = h("textarea", { rows: "3", "aria-label": "Answer", placeholder: "Answer" }) as HTMLTextAreaElement;
   const status = h("div", { class: "status" });
@@ -437,7 +492,7 @@ function interviewCard(d: InterviewData) {
     answers.push({ q: qs[i].q, a });
     tell(`interview ${i + 1}: ${a ? `"${a}"` : "skipped"}`);
     if (++i < qs.length) return show(true);
-    actions.remove(); input.remove(); q.remove(); count.remove();
+    actions.remove(); input.remove(); q.remove(); eyebrow.remove();
     const text = [`Interview answers for the ${d.name} System:`, ...answers.map((x, n) => `${n + 1}. ${x.q}\n   ${x.a || "(skipped: keep the why marked (guess))"}`), "Now compile the System and call dry_run_system."].join("\n");
     try {
       const r = await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
@@ -449,7 +504,7 @@ function interviewCard(d: InterviewData) {
     }
   }
   input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter" && !(e as KeyboardEvent).shiftKey) { e.preventDefault(); void step(input.value.trim()); } });
-  root.replaceChildren(h("h2", {}, d.name), count, q, input, actions, status);
+  root.replaceChildren(eyebrow, q, input, actions, status);
   if (qs.length) show(); else root.replaceChildren(h("p", { class: "empty" }, "No questions."));
 }
 
@@ -464,13 +519,13 @@ function review(d: ReviewData) {
   const room = Math.max(0, VISIBLE - (misses ? 1 : 0));
   const more = rows.slice(room);
   root.replaceChildren(
-    ...(d.receipt ? [h("p", { class: "receipt", "data-receipt": "" }, d.receipt)] : []),
+    reviewHead(d, !!misses),
     ...([misses].filter(Boolean) as HTMLElement[]),
+    ...(rows.length ? [h("h3", {}, d.lessons.length ? "Save for next time" : "For you")] : []),
     ...rows.slice(0, room),
     ...(more.length ? [h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${rows.length}`), ...more)] : []),
-    ...([whyFold(d)].filter(Boolean) as HTMLElement[]),
-    ...(!rows.length && !misses ? [h("p", { class: "empty" }, d.note ?? "Nothing to review.")] : []),
-    h("footer", {}, h("b", {}, "Persona"), d.account ? h("span", { class: "muted" }, ` · ${d.account.name}`) : null, h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
+    ...([callsBlock(d), nextBlock(d), whyFold(d)].filter(Boolean) as HTMLElement[]),
+    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Open vault ↗")),
   );
 }
 
