@@ -1,8 +1,8 @@
 "use client";
-// v7 Systems in the vault: rows show name, version and uses; the drawer shows the 5 rows
-// (Job · Research · Decisions · Structure · Needs from you), Run, and ⋯ → Test, Export, Delete.
+// Systems in the vault: rows show name, version and uses; the drawer explains the System (v8: what you get every
+// time, when it runs, numbered steps), Run, and ⋯ → Test, Export, Delete.
 import type { Workspace, Item } from "@/lib/types";
-import { previewOf, typeLabel } from "@/lib/systems";
+import { explainSystem, typeLabel, type Preview } from "@/lib/systems";
 import { Drawer, type TileData } from "./ui";
 import type { Send } from "./cards";
 import { displayName as who } from "@/lib/names-shared";
@@ -17,6 +17,26 @@ export function systemTile(ws: Workspace, i: Item): TileData {
   };
 }
 
+// The explainer: outcome, when it runs, then numbered steps that open on tap. Steps that need you glow white.
+export function SystemExplain({ p }: { p: Preview }) {
+  return (
+    <div className="sys-explain" data-testid="sys-explain">
+      <p className="sys-outcome">{p.outcome}</p>
+      <p className="sys-when">{p.when}{p.foot ? <b> · {p.foot}</b> : null}</p>
+      <ol className="sys-steps">
+        {p.steps.map((x, n) => (
+          <li key={x.key} className={x.key === "give" || x.key === "add" ? "you" : undefined} data-row={x.label}>
+            <details>
+              <summary><span className="sys-n">{n + 1}</span><span className="sys-label">{x.label}</span><span className="sys-sum">{x.line}</span></summary>
+              {x.items.length ? <ul>{x.items.map((t, k) => <li key={k}>{t}</li>)}</ul> : null}
+            </details>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 async function copyText(text: string, toast: (t: string) => void, done: string) {
   try { await navigator.clipboard.writeText(text); toast(done); }
   catch { prompt("Copy this:", text); }
@@ -24,11 +44,10 @@ async function copyText(text: string, toast: (t: string) => void, done: string) 
 
 export function SystemDrawer({ ws, i, api, send, toast, close, flash }: { ws: Workspace; i: Item; api: string; send: Send; toast: (t: string) => void; close: () => void; flash: boolean }) {
   const s = i.system!;
-  const p = previewOf(s);
+  const p = explainSystem(s);
   const uses = usesOf(ws, i);
   const test = s.tests?.at(-1);
   const scope = i.scope === "team" ? "Team" : i.scope === "me" ? `Only ${who(ws, i.owner)}` : ws.accounts.find((a) => `account:${a.slug}` === i.scope)?.name ?? "Account";
-  const rows: [string, string[]][] = [["Job", [p.job]], ["Research", p.research], ["Decisions", p.decisions], ["Structure", p.structure], ["Needs from you", p.needs]];
   const run = `Run my ${s.name} System for [account]`;
   const backtest = `Backtest my ${s.name} System with Persona: call test_system with system_id "${i.id}", write the deliverable from the System alone, then call grade_system_test.`;
   const closeMenu = (e: React.MouseEvent<HTMLElement>) => { if ((e.target as HTMLElement).closest("button, a")) e.currentTarget.closest("details")?.removeAttribute("open"); };
@@ -43,15 +62,8 @@ export function SystemDrawer({ ws, i, api, send, toast, close, flash }: { ws: Wo
         </div>
       </details>
       <article className={`card system-card ${flash ? "flash" : ""}`} data-testid="system-drawer">
-        <p className="sys-line"><b>v{s.version}</b> · {uses} use{uses === 1 ? "" : "s"} · {scope}{test ? ` · ${test.passed}/${test.total} checks` : ""}</p>
-        <div className="sys-rows">
-          {rows.map(([label, items]) => (
-            <details key={label} className="sys-row" data-row={label}>
-              <summary><span className="sys-label">{label}</span><span className="sys-sum">{label === "Job" ? items[0] : items.length}</span></summary>
-              <ul>{items.map((x, n) => <li key={n}>{x}</li>)}</ul>
-            </details>
-          ))}
-        </div>
+        <p className="sys-line"><b>v{s.version}</b> · {uses} use{uses === 1 ? "" : "s"} · {scope}{test ? ` · ${test.passed}/${test.total} checks` : ""}{s.pack ? " · starter" : ""}</p>
+        <SystemExplain p={p} />
         <button className="btn primary wide" data-testid="sys-run" onClick={() => copyText(run, toast, "Copied ✓")}>Run</button>
         {s.changelog.length > 1 && (
           <details className="sys-row sys-history">

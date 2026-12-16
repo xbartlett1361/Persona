@@ -12,7 +12,7 @@ import { CARD, systemCardText, interviewText, type SystemCardData, type Intervie
 import type { Workspace, Item, Account, Scope, SystemSpec, Run } from "./types";
 import {
   parseSystem, draftSystem, tracedRuns, attributesOf, dryRunText, fixtureAccount, previewOf, bump, specToDecision,
-  playbookSections, ruleLines, lostRules, fromIds, typeLabel, readAttr, resolveSystem, systemMarkdown, MAX_DECISIONS, MAX_RESEARCH, MAX_NEEDS, scopeLabel,
+  playbookSections, ruleLines, lostRules, fromIds, typeLabel, readAttr, resolveSystem, systemMarkdown, MAX_DECISIONS, MAX_RESEARCH, MAX_NEEDS, scopeLabel, skipEntry,
 } from "./systems";
 import { sameRule } from "./brain";
 
@@ -32,6 +32,7 @@ const types = Object.keys(TASK_TYPES) as [string, ...string[]];
 // The schema the builder compiles to. Loose here; parseSystem gives plain-sentence errors.
 const systemIn = z.object({
   name: z.string().describe('Short, e.g. "Proposal PDF".'),
+  outcome: z.string().optional().describe('What the user gets every time, in one line a person would say: "A growth-plan PDF for one owner-led business, ready for your opener." Shown first wherever the System appears.'),
   job: z.string().describe("What it produces, for whom, and what triggers it, in one or two sentences."),
   trigger: z.object({ task_types: z.array(z.string()).describe(`Of: ${types.join(", ")}.`), phrases: z.array(z.string()).optional().describe('e.g. ["growth plan"].') }),
   context_to_load: z.array(z.string()).optional(),
@@ -310,8 +311,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     async ({ task_type }) =>
       H.writing("skip_system", "skip the suggestion", user, async () => {
         const ws = await loadWorkspace();
-        const runs = ws.runs.filter((r) => r.taskType === task_type && !r.regenOf && (r.review?.rationale || r.drafts || r.output || r.sent)).length;
-        await setConfig({ systemSkips: { ...(ws.config.systemSkips ?? {}), [task_type]: { at: now(), runs } } });
+        await setConfig({ systemSkips: skipEntry(ws, task_type, now()) });
         return `Skipped. Persona asks again after 2 more ${typeLabel(task_type).toLowerCase()} runs.`;
       }),
   );

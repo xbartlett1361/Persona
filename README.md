@@ -11,5 +11,6 @@ A shared context layer for AI tools. Claude or ChatGPT connect over MCP. Persona
 
 - [docs/DEMO.md](docs/DEMO.md): the 12-minute on-call demo (build a System from one great proposal, fictional data).
 - [docs/VISION.md](docs/VISION.md): what Systems lead to, and what isn't built yet on purpose.
+- [docs/PLAN-v8.md](docs/PLAN-v8.md): why Persona now tells one-offs, lessons and Systems apart, how Systems explain themselves, the three-section vault and starter System packs.
 
 Stack: Next.js (App Router) on Vercel · `mcp-handler` · Upstash Redis · Anthropic SDK (only for the optional paid upload path; onboarding is free in chat by default). `npm test` runs the test suite.

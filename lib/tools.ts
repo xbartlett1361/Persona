@@ -7,7 +7,7 @@ import { loadWorkspace, putItem, putAccount, putRun, putNote, logError, setConfi
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
 import { askPlace, questionFor, needsConfirmation, addPlace, isProject } from "./projects";
-import { classifySection, classifyTask, TASK_TYPES } from "./routing";
+import { classifySection, classifyTask, TASK_TYPES, NON_CLIENT } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
 import { DEFAULT_KIT, KITS } from "./kits";
 import type { Item, Scope, Outcome, Account, Note, RuleSpec } from "./types";
@@ -38,7 +38,7 @@ export const READ_ONLY = "Saving isn't available in this app. Open the vault to 
 export const SERVER_INSTRUCTIONS =
   "Persona is the user's shared memory: who they are, who their clients are, and what they've learned. " +
   "1) Call get_context FIRST, before any writing, research or planning task, every time, and pass the client name if there is one. " +
-  "2) After any draft you MUST call review_output with the run ID: the rationale, where the user's taste matters, next prompts, proposed lessons and up to 2 automation ideas. " +
+  "2) After any draft you MUST call review_output with the run ID: the rationale, where the user's taste matters, next prompts and proposed lessons, and say whether the job is a one-off (recurrence). " +
   "Lessons and suggestions go in that card, never as plain questions in chat. " +
   "3) When the user later corrects you or states a preference, call review_output again with the new lessons only (same run ID). " +
   "When the user shares their own past work so you can learn how they work, follow the save_onboarding steps, then call show_learned_profile. " +
@@ -675,7 +675,8 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
       title: "Persona review card",
       description:
         "REQUIRED after every draft (email, proposal, plan, script, post...): call this once with the run ID from get_context. " +
-        "It shows the user a card: why the draft looks like this, lessons to save (Me / Team / Skip) and 'Your 30%' (up to 2 automations of non-taste work they could hand off). " +
+        "It shows the user a card: why the draft looks like this and lessons to save (Me / Team / Skip). " +
+        "Set recurrence: \"one_off\" for a single build or personal task (a widget, a fix, a trip plan, a one-time doc): Persona then keeps at most one general lesson and suggests no System or automation; \"recurring\" for work the user does again (for clients, every week). " +
         "Put lessons and suggestions here, never as plain questions in chat. When the user later corrects you, call it again with the same run ID and proposed_lessons only. " +
         "After calling it, don't repeat its content in chat; one line pointing to the card is enough.",
       inputSchema: z.object({
@@ -694,7 +695,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           title: z.string().describe("A short name, e.g. 'Prospect research brief'."),
           what_it_saves: z.string().describe("What it takes off their plate, in plain words (time or steps)."),
           setup_questions: z.array(z.string()).describe("1-3 questions to make it fit how they work."),
-        })).max(3).optional().describe("Up to 2 parts of this kind of work that aren't taste and could be automated as a skill (up to 3 for the persona-find-my-30 prompt)."),
+        })).max(3).optional().describe("Only for the persona-find-my-30 prompt (up to 3), or for work that recurs and has steps that aren't taste (up to 2). Leave out for one-offs: Persona drops them there."),
         draft: z.string().optional().describe("The full text of the draft you just showed the user, exactly as shown. Persona compares it with what is finally sent to learn from the user's edits."),
         fixed: z.boolean().optional().describe("true only when this card follows a Fix the user tapped on the previous card (a revision Persona asked for, not a redraft the user asked for)."),
         lesson_misses: z.array(z.object({
@@ -717,6 +718,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           effort: z.object({ turns: z.number().optional(), tool_calls: z.number().optional(), files: z.number().optional(), minutes: z.number().optional() }).optional(),
         }).optional().describe("How the deliverable was made. Required the first time Persona sees this kind of job from this user (Persona says so); optional after. Stored on the run, never shown raw."),
         wants_system: z.boolean().optional().describe('true when the user said they\'ll do this again, "every week", "for every client" or "make this a system".'),
+        recurrence: z.enum(["one_off", "recurring"]).optional().describe('Will this kind of job come back? "one_off": a single build or personal task (a widget, a fix, a trip, a one-time doc). "recurring": the user does it again (for clients, on a cadence). Leave out if unsure.'),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.review } },
@@ -733,11 +735,12 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         if (run && !me?.readOnly && only) {
           // A process trace on its own (the nudge's follow-up): keep it, then see whether a System is worth suggesting.
           const said = input.wants_system || wantsSystem(run.task, run.instructions, ...proc!.user_instructions.map((x) => x.text));
-          const upd = { ...run, process: proc, ...(said ? { wantsSystem: true } : {}) };
+          const upd = { ...run, process: proc, ...(said ? { wantsSystem: true } : {}), ...(input.recurrence ? { recurrence: input.recurrence } : {}) };
           await putRun(upd);
           const next = { ...ws, runs: ws.runs.map((r) => (r.id === run.id ? upd : r)) };
-          const sug = suggestions(next, user);
-          const out = { ...data, note: "Process saved ✓", ...(sug.length ? { suggestions: sug.map((x) => ({ task_type: x.task_type, label: x.label, line: x.line, preview: x.preview })) } : {}) };
+          // Only the job just done: never another kind of work on this card.
+          const sug = suggestions(next, user, Date.now(), run.taskType, upd);
+          const out = { ...data, note: "Process saved ✓", ...(sug.length ? { suggestions: sug.slice(0, 1).map((x) => ({ task_type: x.task_type, label: x.label, line: x.line, reason: x.reason, preview: x.preview })) } : {}) };
           return { text: `${reviewText(out)}\nProcess saved on run ${run.id}.`, data: out };
         }
         if (run && !me?.readOnly) {
@@ -752,9 +755,10 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
             ...(data.misses?.length ? { checks: (run.checks ?? 0) + 1 } : {}),
             ...(proc ? { process: proc } : {}),
             ...(input.wants_system || wantsSystem(run.task, run.instructions, ...(proc?.user_instructions ?? []).map((x) => x.text)) ? { wantsSystem: true } : {}),
+            ...(input.recurrence ? { recurrence: input.recurrence } : {}),
           };
-          // v7: the first draft of a kind of job needs its process trace.
-          if (full && !proc && needsProcess(ws, run)) {
+          // v7: the first draft of a kind of client job needs its process trace (v8: not a one-off, not internal work).
+          if (full && !proc && needsProcess(ws, run) && data.work?.tier !== "one_off" && !NON_CLIENT.has(run.taskType)) {
             data.process_nudge = `PROCESS TRACE NEEDED: this is the first ${typeLabel(run.taskType).toLowerCase()} Persona has seen from ${user}. Call review_output again with run_id "${run.id}" and only process: inputs_used, research_steps, user_instructions (word for word, with why), corrections, decisions (choice, alternatives, reason, and the account attribute that drove it), human_inputs, effort. Persona keeps it on the run and never shows it.`;
           }
           const root = run.regenOf ? ws.runs.find((r) => r.id === run.regenOf) : undefined;
@@ -771,11 +775,12 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
             await putItem(it);
             cur = { ...cur, items: [...cur.items.filter((i) => i.id !== it.id), it] };
           }
-          // "Make this a system?": every candidate, every time the thresholds are met, in this one card.
-          if (full) {
+          // "Make this a system?": only for the job just done, only on the System rung (the work ladder).
+          // Other jobs that qualify wait in the vault's To review, not on an unrelated card.
+          if (full && data.work?.tier === "system") {
             const finalRun = redraft && !root ? { ...updated, regenerations: (run.regenerations ?? 0) + 1 } : updated;
-            const sug = suggestions({ ...cur, runs: cur.runs.map((r) => (r.id === run.id ? finalRun : r)) }, user);
-            if (sug.length) data.suggestions = sug.map((x) => ({ task_type: x.task_type, label: x.label, line: x.line, preview: x.preview }));
+            const sug = suggestions({ ...cur, runs: cur.runs.map((r) => (r.id === run.id ? finalRun : r)) }, user, Date.now(), run.taskType, finalRun);
+            if (sug.length) data.suggestions = sug.slice(0, 1).map((x) => ({ task_type: x.task_type, label: x.label, line: x.line, reason: x.reason, preview: x.preview }));
           }
         }
         const missing = run ? "" : `\n(Note: no run "${input.run_id}" in Persona. Call get_context first next time so the card links to the run.)`;

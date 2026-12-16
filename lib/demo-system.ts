@@ -18,6 +18,7 @@ export const DEMO_ACCOUNTS = {
 // The System the builder compiles from the fixture (abstracted: no client names or numbers).
 export const DEMO_SYSTEM = {
   name: "Growth Plan PDF",
+  outcome: "A two-page growth plan for one owner-led business, ready for your opener.",
   job: "A two-page growth plan for an owner-led business, sent within two days of the discovery call.",
   trigger: { task_types: ["proposal"], phrases: ["growth plan"] },
   ask_first: [{ question: "What did the owner say was the one thing that has to change this quarter?", unless: "brief" }],
@@ -97,6 +98,6 @@ export function demoCards(vault?: string) {
       { q: "What does a returning client's plan skip?", why: "Research depth by stage" },
     ],
   };
-  const suggestion: SystemSuggestion = { task_type: "proposal", label: "Proposal", line: "Make this a system? Proposal PDF · 3 runs · ~2 hrs each", preview: previewOf(sys) };
+  const suggestion: SystemSuggestion = { task_type: "proposal", label: "Proposal", line: "Make this a system? Proposal", reason: "3 in 60 days · ~2 hrs each · 5 moving parts · changes per account", preview: previewOf(sys) };
   return { dry, migration, interview, suggestion, system: sys };
 }

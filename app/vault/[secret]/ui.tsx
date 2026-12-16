@@ -2,7 +2,7 @@
 // Small building blocks for the vault dashboard: a list of tiles (3, then
 // "All"), the tile (title only; tap opens the details), tabs, the side drawer
 // and toasts.
-import { isValidElement, useEffect, useState, type ReactNode } from "react";
+import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Badge } from "./Card";
 
 // ---------- grid ----------
@@ -89,7 +89,11 @@ export function Tabs({ tabs, value, onChange, label }: { tabs: TabDef[]; value: 
 
 // ---------- drawer ----------
 
+// True when this drawer was opened from another (a sheet): Close reads "Back" and returns there.
+export const DrawerBack = createContext(false);
+
 export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const back = useContext(DrawerBack);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", esc);
@@ -100,7 +104,7 @@ export function Drawer({ title, onClose, children }: { title: string; onClose: (
       <aside className="drawer" role="dialog" aria-label={title}>
         <div className="drawer-head">
           <h2>{title}</h2>
-          <button className="btn" onClick={onClose}>Close</button>
+          <button className="btn" onClick={onClose} data-testid="drawer-close">{back ? "‹ Back" : "Close"}</button>
         </div>
         <div className="drawer-body">{children}</div>
       </aside>

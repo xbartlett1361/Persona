@@ -7,7 +7,7 @@ import { axesOf } from "./accounts";
 import { bucketAccounts, GROUP } from "./grouping-shared";
 import { TASK_TYPES } from "./routing";
 import type { ReviewData, ProfileData, ProfilePart, FileProposal, SaveData, SystemCardData, InterviewData } from "../cards/card";
-import { scoreDraft, specToDecision, MAX_NEEDS } from "./systems";
+import { scoreDraft, specToDecision, MAX_NEEDS, ladder, type Preview } from "./systems";
 import { FIXED, parseDestination, destinationLabel } from "./files-shared";
 import { canSeeAccount } from "./context";
 import { receipt as receiptFor } from "./brain";
@@ -55,7 +55,20 @@ export type ReviewInput = {
   file_proposals?: { file_id: string; destination: string; summary?: string; why?: string }[];
   process?: unknown; // v7: how the deliverable was made (parsed by parseProcess)
   wants_system?: boolean;
+  recurrence?: "one_off" | "recurring"; // v8: will this kind of job come back?
 };
+
+// v8: a System's explainer as plain text (for chat apps without cards). full: each step's details too.
+export function explainText(p: Pick<Preview, "outcome" | "when" | "foot"> & { steps: { label: string; line: string; items: string[] }[] }, pad = "", full = false): string[] {
+  return [
+    `${pad}Every time: ${p.outcome}`,
+    `${pad}${p.when}${p.foot ? ` · ${p.foot}` : ""}`,
+    ...p.steps.flatMap((x, i) => [`${pad}${i + 1}. ${x.label}: ${x.line}`, ...(full && (x.items.length > 1 || (x.items[0] && x.items[0] !== x.line)) ? x.items.map((t) => `${pad}   - ${t}`) : [])]),
+  ];
+}
+
+// "Find my 30%" asks for automation ideas on purpose; other cards only get them for System-grade work.
+const AUDIT = /find my 30/i;
 
 const vaultUrl = (vault: string | undefined, q = "") => (vault ? `${vault}${q}` : undefined);
 
@@ -97,6 +110,11 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     for (const m of sc.misses) if (!misses.some((x) => x.title === m.title)) misses.push({ id: `sys:${sysItem.id}`, title: m.title, why: m.why });
     for (const q of sc.questions) questions.push({ id: `sys:${sysItem.id}`, test: q, title: `System: ${sysItem.system!.name}` });
   }
+  // v8: the work ladder. A one-off keeps at most one general lesson (one that applies beyond this kind of job),
+  // and no automation ideas; only System-grade work (or "Find my 30%") gets the AI's automation ideas.
+  const now = run ? { ...run, ...(input.recurrence ? { recurrence: input.recurrence } : {}), ...(input.wants_system ? { wantsSystem: true } : {}) } : undefined;
+  const work = now ? ladder(ws, now.taskType, Date.now(), now) : undefined;
+  const oneOff = work?.tier === "one_off" && !AUDIT.test(run?.task ?? "");
   // Every proposed lesson needs its hidden spec; one that fails its own self-test isn't proposed.
   const source = run ? `run ${run.id}, ${new Date(run.createdAt).toLocaleString("en-US", { month: "short", year: "numeric" })}` : undefined;
   const lessons: ReviewData["lessons"] = [];
@@ -111,6 +129,11 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     }
     else rejected.push({ text: l.text.trim(), why: r.errors.join("; ") });
   }
+  // On a one-off's first card, only a general lesson survives (a correction the user makes later always does).
+  const kept = oneOff && !lessonsOnly
+    ? lessons.filter((l) => l.spec?.applies_when.task_types.some((t) => t === "any" || t !== run?.taskType)).slice(0, 1)
+    : lessons;
+  const ideas = (work?.tier === "system" || AUDIT.test(run?.task ?? "")) ? input.automation_ideas ?? [] : [];
   return {
     kind: "review",
     run_id: input.run_id,
@@ -133,9 +156,10 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
       : undefined,
     taste_points: input.taste_points ?? [],
     next_prompts: input.next_prompts ?? [],
-    lessons,
-    automations: [...repeatIdea(ws, run), ...(input.automation_ideas ?? [])].slice(0, 3),
+    lessons: kept,
+    automations: [...(oneOff ? [] : repeatIdea(ws, run)), ...ideas].slice(0, 3),
     lessons_only: lessonsOnly,
+    ...(work && !lessonsOnly ? { work: { tier: oneOff ? "one_off" as const : work.tier === "one_off" ? "lessons" as const : work.tier, line: work.line } } : {}),
     ...(input.file_proposals?.length ? { files: fileProposals(ws, input), places: placesFor(ws, user) } : {}),
   };
 }
@@ -182,6 +206,7 @@ export function reviewText(d: ReviewData): string {
     `Persona card${d.account ? ` · ${d.account.name}` : ""} (run ${d.run_id})`, "", CARD_NOTE, "", "--- plain-text version ---",
     ...(d.receipt ? ["", d.receipt] : []),
   ];
+  if (d.work?.tier === "one_off") out.push("", "ONE-OFF: Persona keeps nothing from this job unless the user corrects you (then propose that lesson). No System, no automation ideas.");
   if (d.misses?.length) out.push("", "BREAKS A LESSON", ...d.misses.map((m) => `- ${m.title} (now: ${m.why})`), 'If the user replies "fix": revise the draft to follow these, then call review_output again with fixed: true and the new draft.');
   if (d.questions?.length) out.push("", "CHECK YOURSELF (judgment rules: answer each honestly; if one fails, revise and call review_output again)", ...d.questions.map((q) => `- ${q}`));
   if (d.rejected?.length) out.push("", "NOT PROPOSED (fix the spec and call review_output again with only these lessons)", ...d.rejected.map((r) => `- "${r.text}": ${r.why}`));
@@ -200,8 +225,7 @@ export function reviewText(d: ReviewData): string {
   if (d.process_nudge) out.push("", d.process_nudge);
   if (d.suggestions?.length) {
     out.push("", "MAKE THIS A SYSTEM?", 'Reply "build 1", "preview 1" or "skip 1".');
-    d.suggestions.forEach((x, i) => out.push(`${i + 1}. ${x.line}`,
-      `   Job: ${x.preview.job}`, `   Research: ${x.preview.research.length} · Decisions: ${x.preview.decisions.length} · Structure: ${x.preview.structure.length} · Needs from you: ${x.preview.needs.length}`));
+    d.suggestions.forEach((x, i) => out.push(`${i + 1}. ${x.line}${x.reason ? ` (${x.reason})` : ""}`, ...explainText(x.preview, "   ")));
   }
   if (d.lessons.length) {
     out.push("", d.lessons_only ? (d.files?.length ? "LESSONS FROM YOUR INBOX" : "NEW LESSONS FROM YOUR CORRECTION") : "LESSONS",
@@ -220,7 +244,7 @@ export function reviewText(d: ReviewData): string {
     `Me / Team → save_lesson(rule, scope "me" or "team", run_id "${d.run_id}", spec exactly as you proposed it; for a lesson suggested for this account, add client).`,
     "Skip → nothing. Build → ask its setup questions, then create_skill(title, scope, task_types, body_markdown with the answers, run_id).",
     ...(d.lessons.some((l) => l.fold) && d.system ? [`Update → update_system(system_id "${d.system.id}", rule, spec as proposed, run_id "${d.run_id}").`] : []),
-    ...(d.suggestions?.length ? ["Build a System → follow persona-build-system (system_inputs first). Preview → show its Job, Research, Decisions, Structure and Needs from you. Skip a System → skip_system(task_type)."] : []),
+    ...(d.suggestions?.length ? ["Build a System → follow persona-build-system (system_inputs first). Preview → show what it does: what you get every time, when it runs, and its numbered steps. Skip a System → skip_system(task_type)."] : []),
     ...(d.files?.length ? ["File → file_to(file_id, destination, summary). Skip a file → leave it in the Inbox."] : []),
     "Never ask about lessons or automations as separate chat questions: they live in this card.",
   );
@@ -233,11 +257,7 @@ export function systemCardText(d: SystemCardData): string {
   const out: string[] = [d.migration ? `Persona card · ${d.migration.sections} sections → ${d.drafts.length} Systems · ${d.migration.lost} rules lost` : `Persona card · System ${d.drafts[0]?.name} v${d.drafts[0]?.version}`, "", CARD_NOTE, "", "--- plain-text version ---"];
   for (const x of d.drafts) {
     out.push("", `${x.name.toUpperCase()} v${x.version} (draft ${x.draft_id}, ${x.scope})`,
-      `Job: ${x.preview.job}`,
-      `Research (${x.preview.research.length}):`, ...x.preview.research.map((r) => `- ${r}`),
-      `Decisions (${x.preview.decisions.length}):`, ...x.preview.decisions.map((r) => `- ${r}`),
-      `Structure: ${x.preview.structure.join(" → ") || "–"}`,
-      `Needs from you (${x.preview.needs.length}):`, ...x.preview.needs.map((r) => `- ${r}`),
+      ...explainText(x.preview, "", true),
       "", `DRY RUN · ${x.dry.counts}`, x.dry.account, ...x.dry.lines.map((l) => `- ${l}`),
       ...(x.dry.needs.length ? [`What I need from you (at most ${MAX_NEEDS}):`, ...x.dry.needs.map((l) => `- ${l}`)] : []));
   }

@@ -17,7 +17,6 @@ import { Thumb, DestinationPicker, type FilesEnv } from "./Files";
 import { Suggestions } from "./Suggestions";
 import { Drawer } from "./ui";
 
-const SHOW = 3;
 const PROCESS_PROMPT = PERSONA_PROMPTS.find((p) => p.id === "persona-process-notes")!.text({});
 
 type Row =
@@ -181,23 +180,6 @@ function InboxRow({ r, env }: { r: Row; env: FilesEnv }) {
         </div>
       </details>
     </li>
-  );
-}
-
-// The first section of the vault, only while something is waiting.
-export function InboxArea({ env }: { env: FilesEnv }) {
-  const rows = inboxRows(env.ws);
-  const n = inboxCount(env.ws);
-  if (!n) return null;
-  const more = n - Math.min(rows.length, SHOW);
-  return (
-    <section className="area inbox" aria-label="Inbox" data-testid="inbox">
-      <div className="area-head">
-        <h2>Inbox <span className="count">{n}</span></h2>
-      </div>
-      <ul className="inbox-list">{rows.slice(0, SHOW).map((r) => <InboxRow key={r.key} r={r} env={env} />)}</ul>
-      {more > 0 && <button className="btn all" onClick={() => env.openKey("inbox")}>All · {n}</button>}
-    </section>
   );
 }
 

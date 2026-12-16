@@ -81,13 +81,16 @@ test("review_output returns complete plain text plus card data, and keeps the re
   const r = await call("review_output", fullReview(runId));
   assert.equal(r.error, false, r.text);
   // Plain text has every section, so the demo works if the card doesn't render.
-  for (const s of ["WHY IT LOOKS LIKE THIS", "Enterprise buyer", "Where your taste matters", "Try next", "LESSONS", "Lead with the pilot price", "YOUR 30%", "Prospect research brief", "Which sources do you trust?", "Show the Persona card"]) {
+  for (const s of ["WHY IT LOOKS LIKE THIS", "Enterprise buyer", "Where your taste matters", "Try next", "LESSONS", "Lead with the pilot price", "Show the Persona card"]) {
     assert.ok(r.text.includes(s), `text has "${s}"`);
   }
-  const d = r.data as { kind: string; lessons: unknown[]; automations: unknown[]; task_types: string[]; account: { name: string; url: string } };
+  const d = r.data as { kind: string; lessons: unknown[]; automations: unknown[]; task_types: string[]; account: { name: string; url: string }; work: { tier: string } };
   assert.equal(d.kind, "review");
   assert.equal(d.lessons.length, 2);
-  assert.equal(d.automations.length, 1);
+  // v8: a first cold email is on the lessons rung: the AI's automation ideas are held back.
+  assert.equal(d.work.tier, "lessons");
+  assert.equal(d.automations.length, 0);
+  assert.doesNotMatch(r.text, /YOUR 30%/);
   assert.deepEqual(d.task_types, ["cold_email"]);
   assert.equal(d.account.url, "https://persona.example/vault/s3cret?account=acme");
   const run = (await loadWorkspace()).runs.find((x) => x.id === runId)!;
@@ -101,7 +104,12 @@ test("review_output returns complete plain text plus card data, and keeps the re
   assert.equal((again.data as { lessons_only: boolean }).lessons_only, true);
   const run2 = (await loadWorkspace()).runs.find((x) => x.id === runId)!;
   assert.equal(run2.review?.lessons.length, 3);
-  assert.equal(run2.review?.automations.length, 1, "earlier sections kept");
+  assert.equal(run2.review?.rationale?.account_type, "Enterprise buyer · Deal size: $50K+", "earlier sections kept");
+
+  // "Find my 30%" asks for automation ideas on purpose: they're kept.
+  const audit = (await call("get_context", { task: "Find my 30%: what can be automated" })).text.match(/Run ID: (\S+)/)![1];
+  const a = await call("review_output", fullReview(audit));
+  for (const s of ["YOUR 30%", "Prospect research brief", "Which sources do you trust?"]) assert.ok(a.text.includes(s), `audit text has "${s}"`);
 });
 
 test("the card's buttons save lessons and skills with the right scope", async () => {

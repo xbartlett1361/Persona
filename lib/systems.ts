@@ -79,7 +79,7 @@ export function scrub(ws: Workspace, s: string): string {
 function readable(sys: SystemSpec): { at: string; text: string }[] {
   const out: { at: string; text: string }[] = [];
   const add = (at: string, text?: string) => { if (text) out.push({ at, text }); };
-  add("name", sys.name); add("job", sys.job); add("style_reference", sys.style_reference);
+  add("name", sys.name); add("outcome", sys.outcome); add("job", sys.job); add("style_reference", sys.style_reference);
   sys.trigger.phrases.forEach((p, i) => add(`trigger.phrases[${i}]`, p));
   sys.ask_first.forEach((q, i) => add(`ask_first[${i}]`, q.question));
   sys.research.forEach((r, i) => { add(`research[${i}].step`, r.step); add(`research[${i}].purpose`, r.purpose); add(`research[${i}].output`, r.output); add(`research[${i}].skip_when`, r.skip_when); });
@@ -164,8 +164,9 @@ export function parseSystem(input: SystemInput | undefined, ws: Workspace, prev?
   const ask_first = list<unknown>(input.ask_first).map((q) => (typeof q === "string" ? { question: str(q, 200) } : { question: str((q as Record<string, unknown>)?.question, 200), ...(str((q as Record<string, unknown>)?.unless) ? { unless: str((q as Record<string, unknown>).unless, 60) } : {}) })).filter((q) => q.question);
   const automation_hint = list<Record<string, unknown>>(input.automation_hint).map((a) => ({ step: str(a?.step, 120), mode: (["fixed", "AI", "human"].includes(String(a?.mode)) ? a.mode : "AI") as "fixed" | "AI" | "human" })).filter((a) => a.step);
   const prov = (input.provenance ?? {}) as Record<string, unknown>;
+  const outcome = str(input.outcome, 200) || prev?.outcome;
   const sys: SystemSpec = {
-    name, job,
+    name, ...(outcome ? { outcome } : {}), job,
     trigger: { task_types: ttypes, phrases: list<string>(trig.phrases).map((p) => str(p, 80)).filter(Boolean).slice(0, 10) },
     version: prev?.version ?? 1,
     context_to_load: list<string>(input.context_to_load).map((c) => str(c, 60)).filter(Boolean).slice(0, 10).length ? list<string>(input.context_to_load).map((c) => str(c, 60)).filter(Boolean).slice(0, 10) : ["voice", "account brief", "signals", "examples"],
@@ -176,6 +177,8 @@ export function parseSystem(input: SystemInput | undefined, ws: Workspace, prev?
     changelog: prev?.changelog ?? [{ version: 1, diff: "First version", at: new Date().toISOString() }],
     ...(prev?.uses ? { uses: prev.uses } : {}),
     ...(prev?.tests ? { tests: prev.tests } : {}),
+    ...(prev?.roi ? { roi: prev.roi } : {}),
+    ...(prev?.pack ? { pack: prev.pack } : {}),
   };
   // No client names or client numbers anywhere a person reads.
   const names = clientNames(ws);
@@ -429,6 +432,7 @@ export function draftSystem(ws: Workspace, taskType: string): SystemSpec {
   const label = typeLabel(taskType);
   return {
     name: label,
+    outcome: `One ${label.toLowerCase()} for one account, in your voice, ready for your last touch.`,
     job: `Produce a ${label.toLowerCase()} for one account, the way this team does its best ones${traced.length ? `, from ${traced.length} traced run${traced.length > 1 ? "s" : ""}` : ""}.`,
     trigger: { task_types: [taskType], phrases: [] },
     version: 1,
@@ -457,18 +461,60 @@ export function ready(sys: SystemSpec): boolean {
 
 // ---------- when to suggest a System ----------
 
-export type Suggestion = { task_type: string; label: string; runs: number; each?: string; line: string; why: string; preview: Preview };
-export type Preview = { job: string; research: string[]; decisions: string[]; structure: string[]; needs: string[] };
+export type Suggestion = { task_type: string; label: string; runs: number; each?: string; line: string; reason: string; why: "asked" | "repeats"; preview: Preview };
 
-export function previewOf(sys: SystemSpec): Preview {
-  return {
-    job: sys.job,
-    research: sys.research.map((r) => `${r.step}: ${r.purpose}`),
-    decisions: sys.decisions.map((d) => `${d.rule}${d.applies_when.attributes ? ` (when ${Object.entries(d.applies_when.attributes).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(", ")})` : ""}. Why: ${d.why}`),
-    structure: sys.structure.map((s) => s.section),
-    needs: sys.human_touch.map((n) => `${n.slot} → ${n.goes_to}`),
-  };
+// ---------- v8: a System explains itself ----------
+// What you get every time (outcome), when it runs, and how, in numbered steps: You give · It researches ·
+// It decides · It writes · You add · It checks. Used by the suggestion preview, the dry-run card, the vault
+// and SKILL.md, so a System reads the same everywhere.
+export type ExplainStep = { key: "give" | "research" | "decide" | "write" | "add" | "check"; label: string; line: string; items: string[] };
+export type Preview = { outcome: string; when: string; steps: ExplainStep[]; foot?: string };
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const firstSentence = (s: string) => (s.match(/^.*?[.!?](\s|$)/)?.[0] ?? s).trim();
+export function outcomeOf(sys: SystemSpec): string {
+  const o = sys.outcome?.trim() || firstSentence(sys.job);
+  return /[.!?]$/.test(o) ? o : `${o}.`;
 }
+export function whenOf(sys: SystemSpec): string {
+  const article = (x: string) => (/^(research|code|school|personal|other)/.test(x) ? x : /^(one|use|uni|eu)/.test(x) ? `a ${x}` : /^[aeiou]/.test(x) ? `an ${x}` : `a ${x}`);
+  const kinds = sys.trigger.task_types.map((t) => article(typeLabel(t).toLowerCase()));
+  const said = sys.trigger.phrases.map((p) => `"${p}"`);
+  return `When you ask for ${[...kinds, ...said].join(" or ") || "this job"}`;
+}
+// "~1 hr", "~1.5 hrs", "~45 min": every time label in Persona, to the half hour or 5 minutes.
+export function timeLabel(m: number): string {
+  if (m < 60) return `~${Math.max(5, Math.round(m / 5) * 5)} min`;
+  const h = Math.round(m / 30) / 2;
+  return `~${h} hr${h === 1 ? "" : "s"}`;
+}
+// What a System's estimate gives back per week, in minutes (0 when it has no estimate).
+export const weekSaved = (roi: SystemSpec["roi"]) => (roi ? Math.max(0, roi.minutes_before - roi.minutes_after) * roi.per_week : 0);
+export function savesLine(roi: SystemSpec["roi"]): string | undefined {
+  const week = weekSaved(roi);
+  return week ? `Saves ${timeLabel(week)} a week` : undefined;
+}
+export function explainSystem(sys: SystemSpec, minutes?: number): Preview {
+  const steps: ExplainStep[] = [];
+  const add = (key: ExplainStep["key"], label: string, line: string, items: string[]) => steps.push({ key, label, line, items });
+  const when = (d: SysDecision) => Object.entries(d.applies_when.attributes ?? {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(", ");
+  if (sys.ask_first.length) add("give", "You give", sys.ask_first[0].question, sys.ask_first.map((q) => q.question));
+  if (sys.research.length) add("research", "It researches", sys.research.length === 1 ? sys.research[0].step : `${plural(sys.research.length, "step")}: ${sys.research.map((r) => r.step).join(" · ")}`,
+    sys.research.map((r) => `${r.step}: ${r.purpose}${r.depth_by_stage ? ` (${Object.entries(r.depth_by_stage).map(([k, v]) => `${k}: ${v}`).join("; ")})` : ""}`));
+  if (sys.decisions.length) {
+    const varies = sys.decisions.filter((d) => d.applies_when.attributes).length;
+    add("decide", "It decides", `${plural(sys.decisions.length, "choice")}${varies ? `, ${varies} that change${varies === 1 ? "s" : ""} per account` : ""}`,
+      sys.decisions.map((d) => `${d.rule}${when(d) ? ` (when ${when(d)})` : ""}. Why: ${d.why}${d.applies_when.attributes ? ` Otherwise: ${d.if_reason_absent}` : ""}`));
+  }
+  add("write", "It writes", sys.structure.length ? sys.structure.map((x) => x.section).join(" → ") : "One draft, in your voice",
+    sys.structure.map((x) => `${x.section}${x.purpose ? `: ${x.purpose}` : ""}${x.test ? ` (must: ${x.test})` : ""}`));
+  if (sys.human_touch.length) add("add", "You add", sys.human_touch.map((n) => n.slot).join(" · "), sys.human_touch.map((n) => `${n.slot} → ${n.goes_to}`));
+  const checks = [...sys.quality_bar.map((q) => q.text), ...sys.checks.map(checkLine)];
+  if (checks.length) add("check", "It checks", `${plural(checks.length, "check")} before you see it`, checks);
+  const foot = savesLine(sys.roi) ?? (minutes ? `Takes ${eachLabel(minutes)!.replace(/ each$/, "")} a run today` : undefined);
+  return { outcome: outcomeOf(sys), when: whenOf(sys), steps, ...(foot ? { foot } : {}) };
+}
+export const previewOf = (sys: SystemSpec): Preview => explainSystem(sys);
 
 function minutesOf(r: Run): number | undefined {
   if (r.process?.effort.minutes) return r.process.effort.minutes;
@@ -477,40 +523,87 @@ function minutesOf(r: Run): number | undefined {
   if (r.process?.effort.turns) return r.process.effort.turns * 3;
   return undefined;
 }
-const each = (mins: number[]) => {
-  if (!mins.length) return undefined;
-  const m = mins.reduce((a, b) => a + b, 0) / mins.length;
-  return m >= 60 ? `~${Math.round(m / 30) / 2} hr${m >= 90 ? "s" : ""} each` : `~${Math.max(5, Math.round(m / 5) * 5)} min each`;
-};
+const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : undefined);
+export const eachLabel = (m: number | undefined) => (m === undefined ? undefined : `${timeLabel(m)} each`);
 
-// Every time the thresholds are met (no cap): it repeats (2+ runs in 30 days), one run was heavy, or the
-// user said so. One per task type; never for a type that already has a System; a skip holds for 2 more runs;
-// only when the dry run is ready.
-const MIN_MINUTES = 15;
-export function suggestions(ws: Workspace, user: string, now = Date.now()): Suggestion[] {
+// ---------- v8: the work ladder ----------
+// What a piece of work deserves, from two questions: will it happen again (repetition), and does it have
+// moving parts (research, choices with a reason, something only the user adds)?
+//   one_off  a widget, a fix, a single internal doc: nothing kept (at most one general lesson), no System, no automations.
+//   lessons  repeats but simple, or client work that hasn't repeated enough yet: lessons, every day.
+//   system   asked for, or repeats (3+ in 60 days) and slow (typical run 20+ min) and has 3+ moving parts.
+export type Tier = "one_off" | "lessons" | "system";
+export type Ladder = { tier: Tier; task_type: string; label: string; runs: number; minutes?: number; parts: number; varies: boolean; asked: boolean; line: string };
+export const LADDER = { days: 60, runs: 3, minutes: 20, parts: 3 } as const;
+
+export function ladder(ws: Workspace, taskType: string | undefined, now = Date.now(), run?: Run): Ladder {
+  const t = taskType && TASK_TYPES[taskType] ? taskType : "unclear";
+  const label = t === "unclear" ? "This job" : typeLabel(t);
+  const inWindow = (r: Run) => now - Date.parse(r.createdAt) <= LADDER.days * DAY;
+  const recent = ws.runs.filter((r) => r.taskType === t && r.id !== run?.id && isDraft(r) && inWindow(r));
+  if (run && !run.regenOf && run.taskType === t) recent.push(run);
+  // A run the AI called a one-off doesn't count toward repetition.
+  const counted = recent.filter((r) => r.recurrence !== "one_off");
+  const recurring = recent.some((r) => r.recurrence === "recurring");
+  const asked = !!run?.wantsSystem || ws.runs.some((r) => r.taskType === t && r.wantsSystem);
+  const minutes = median(recent.map(minutesOf).filter((m): m is number => !!m));
+  const base = { task_type: t, label, runs: counted.length, ...(minutes !== undefined ? { minutes } : {}), asked };
+  const oneOff = (line: string): Ladder => ({ ...base, tier: "one_off", parts: 0, varies: false, line });
+  // The AI said this one won't come back, and nobody asked for a System.
+  if (run?.recurrence === "one_off" && !asked) return oneOff("One-off: nothing to keep");
+  if (t === "unclear") return recurring ? { ...base, tier: "lessons", parts: 0, varies: false, line: "Lessons only" } : oneOff("One-off: nothing to keep");
+  const internal = NON_CLIENT.has(t);
+  if (internal && !asked) {
+    // Internal work (code, a build prompt, an internal doc, school, personal) is a one-off until it repeats.
+    return counted.length >= LADDER.runs || recurring
+      ? { ...base, tier: "lessons", parts: 0, varies: false, line: `Lessons only: ${counted.length} in ${LADDER.days} days` }
+      : oneOff("One-off: nothing to keep");
+  }
+  const draft = draftSystem(ws, t);
+  const decided = draft.decisions.filter((d) => d.why && !/^not stated/i.test(d.why));
+  const parts = draft.research.length + decided.length;
+  const accounts = new Set(recent.map((r) => r.account).filter(Boolean)).size;
+  const varies = accounts >= 2 || draft.decisions.some((d) => !!d.applies_when.attributes);
+  const repeats = counted.length >= LADDER.runs || (counted.length >= 2 && recurring);
+  const slow = minutes !== undefined ? minutes >= LADDER.minutes : recent.some((r) => heavy(ws, r));
+  const complex = parts >= LADDER.parts && ready(draft);
+  const facts = [
+    asked ? "You asked for one" : `${counted.length} in ${LADDER.days} days`,
+    eachLabel(minutes),
+    parts ? `${parts} moving parts` : "",
+    varies ? "changes per account" : "",
+  ].filter(Boolean).join(" · ");
+  if ((asked && ready(draft)) || (repeats && slow && complex)) return { ...base, tier: "system", parts, varies, line: facts };
+  // Why it stays on lessons, in the words the vault shows.
+  const short = !repeats ? `${counted.length} in ${LADDER.days} days` : !slow ? "quick each time" : "few moving parts";
+  return { ...base, tier: "lessons", parts, varies, line: `Lessons only: ${short}` };
+}
+
+// System suggestions. On a review card: only the job just done (only = its task type), never another one.
+// In the vault: every job on the System rung. Never for a job that already has a System; a skip holds for 2
+// more runs; only when the starting draft is ready (a decision with a why and something only the user adds).
+export function suggestions(ws: Workspace, user: string, now = Date.now(), only?: string, run?: Run): Suggestion[] {
   const out: Suggestion[] = [];
   const has = new Set(visibleSystems(ws, user).flatMap((i) => i.system!.trigger.task_types));
-  const kinds = [...new Set(ws.runs.filter((r) => r.taskType && r.taskType !== "unclear" && isDraft(r)).map((r) => r.taskType))];
+  const kinds = only ? [only] : [...new Set(ws.runs.filter((r) => r.taskType && r.taskType !== "unclear" && isDraft(r)).map((r) => r.taskType))];
   for (const t of kinds) {
-    if (has.has(t) || NON_CLIENT.has(t) && t !== "school" && t !== "personal") continue;
+    if (!t || t === "unclear" || !TASK_TYPES[t] || has.has(t)) continue;
+    const l = ladder(ws, t, now, run?.taskType === t ? run : undefined);
+    if (l.tier !== "system") continue;
     const all = ws.runs.filter((r) => r.taskType === t && isDraft(r));
-    const recent = all.filter((r) => now - Date.parse(r.createdAt) <= 30 * DAY);
-    const said = all.some((r) => r.wantsSystem);
-    const why = said ? "asked" : all.some((r) => heavy(ws, r)) ? "heavy" : recent.length >= 2 ? "repeats" : undefined;
-    if (!why) continue;
-    // Repeats alone aren't worth a System when each run is quick: a 5-minute reply doesn't need one.
-    const mins = all.map(minutesOf).filter((m): m is number => !!m).sort((a, b) => a - b);
-    if (why === "repeats" && mins.length && mins[Math.floor(mins.length / 2)] < MIN_MINUTES) continue;
     const skip = ws.config.systemSkips?.[t];
     if (skip && all.length < skip.runs + 2 && !all.some((r) => r.wantsSystem && Date.parse(r.createdAt) > Date.parse(skip.at))) continue;
     const draft = draftSystem(ws, t);
-    if (!ready(draft)) continue;
-    const label = typeLabel(t);
-    const e = each(all.map(minutesOf).filter((m): m is number => !!m));
-    const n = recent.length || all.length;
-    out.push({ task_type: t, label, runs: n, ...(e ? { each: e } : {}), line: `Make this a system? ${label} · ${n} run${n === 1 ? "" : "s"}${e ? ` · ${e}` : ""}`, why, preview: previewOf(draft) });
+    const e = eachLabel(l.minutes);
+    out.push({ task_type: t, label: l.label, runs: l.runs, ...(e ? { each: e } : {}), line: `Make this a system? ${l.label}`, reason: l.line, why: l.asked ? "asked" : "repeats", preview: explainSystem(draft, l.minutes) });
   }
   return out;
+}
+
+// "Skip" on Make this a system?: held until 2 more runs of that kind of job (the tool and the vault share it).
+export function skipEntry(ws: Workspace, taskType: string, at: string) {
+  const runs = ws.runs.filter((r) => r.taskType === taskType && !r.regenOf && (r.review?.rationale || r.drafts || r.output || r.sent)).length;
+  return { ...(ws.config.systemSkips ?? {}), [taskType]: { at, runs } };
 }
 
 // ---------- changing a System ----------
@@ -605,8 +698,9 @@ export function exportSkill(sys: SystemSpec): Record<string, string> {
   const files: Record<string, string> = {
     [`${name}/SKILL.md`]: [
       "---", `name: ${name}`, `description: "${desc}"`, "---", "",
-      `# ${sys.name} (v${sys.version})`, "", sys.job, "",
-      "## Steps", "",
+      `# ${sys.name} (v${sys.version})`, "", `**Every time:** ${outcomeOf(sys)}`, "", `**Runs:** ${whenOf(sys).replace(/^When/, "when")}.`, "", sys.job, "",
+      "## How it works", "", ...explainSystem(sys).steps.map((x, i) => `${i + 1}. **${x.label}**: ${x.line}`), "",
+      "## Steps for the AI", "",
       `1. Load context: ${sys.context_to_load.join(", ")}.`,
       ...(sys.ask_first.length ? [`2. Ask first, only what you can't find: ${sys.ask_first.map((q) => q.question).join(" ")}`] : ["2. Ask nothing you can find yourself."]),
       "3. Research: follow [references/research.md](references/research.md), sized to the account's stage.",

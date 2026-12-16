@@ -14,7 +14,7 @@ import { specOf, fit, checkLine, verifiable, type RuleCtx } from "./specs";
 import { axesOf, closestAccount, similarity } from "./accounts";
 import { pickFiles, fileRunItems, filesMarkdown } from "./files-context";
 import { playFor, playLine, playMarkdown } from "./model";
-import { systemFor, resolveSystem, systemMarkdown } from "./systems";
+import { systemFor, resolveSystem, systemMarkdown, visibleSystems } from "./systems";
 
 export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string; pending?: string }; // pending: a name waiting for "account or project?"
 export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run };
@@ -167,6 +167,9 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   out.push(taskTypes.length
     ? `Task type: ${taskTypes.map((t) => TASK_TYPES[t].label).join(", ")}. Persona picked the playbook for it; you don't need to ask for a system by name.${taskTypes.every((t) => NON_CLIENT.has(t)) ? " This isn't client work: client rules (emails, proposals, ads) don't apply." : ""}`
     : `Task type: unclear. Persona loaded only voice, hard rules and rules with no task-type limit. Before drafting, call get_context again with task_type (one of: ${Object.keys(TASK_TYPES).join(", ")}).`);
+  // v8: the Systems this person has (installed from a pack or built), by name, so the AI can use or tune them.
+  const mine = sysItem ? [] : visibleSystems(ws, user, accountSlug).sort((a, b) => a.system!.name.localeCompare(b.system!.name)).slice(0, 10);
+  if (mine.length) out.push(`Your Systems (each loads by itself for its job; tune one with update_system): ${mine.map((i) => `${i.system!.name} (${i.system!.trigger.task_types.map((t) => TASK_TYPES[t]?.label.split(" / ")[0].toLowerCase() ?? t).join(", ")})`).join(", ")}.`);
   out.push(`Run ID: ${run.id} (pass it to review_output after the draft, and to record_outcome when the user reports how this went)`);
   out.push(
     "",
@@ -178,7 +181,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     "3. Rules under Checks and Judgment rules apply to this task; they override the skills and your defaults. Rules marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one. Don't apply rules listed as probably not for this task unless the user asks.",
     "4. If a play is given below, use its formula and its angle, and say so in the rationale.",
     "5. Mark the lines only a person can write (a personal opener, their own story, a relationship detail) as [[YOU: what goes here]].",
-    "6. After the draft you MUST call review_output with this run ID: the rationale (see the bottom; list in rules_applied every lesson you followed, in its own words), the draft itself, where the user's taste matters, 2-3 next prompts, lessons worth saving and up to 2 automation ideas. Lessons and suggestions go in that card, never as questions in chat. Don't recite this context or paste the rationale in chat.",
+    "6. After the draft you MUST call review_output with this run ID: the rationale (see the bottom; list in rules_applied every lesson you followed, in its own words), the draft itself, where the user's taste matters, 2-3 next prompts, lessons worth saving, and recurrence (\"one_off\" for a single build or personal task: then propose no lessons unless they apply to all work, and no automation ideas). Lessons and suggestions go in that card, never as questions in chat. Don't recite this context or paste the rationale in chat.",
     `7. If you create the email in Gmail yourself (a Gmail tool, HTML body), end the HTML with <!-- persona:${run.id} --> so Persona can learn from what the user changes before sending. Never put that tag in text the user copies.`,
   );
 

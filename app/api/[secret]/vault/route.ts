@@ -24,7 +24,9 @@ import { activeWorkspace } from "@/lib/workspaces";
 import { pinned } from "@/lib/scope";
 import { findKit } from "@/lib/kits";
 import { addPlace, moveKind, keepAsAccount } from "@/lib/projects";
-import { exportZip, skillName } from "@/lib/systems";
+import { exportZip, skillName, suggestions, skipEntry } from "@/lib/systems";
+import { TASK_TYPES } from "@/lib/routing";
+import { PACKS, packView, installPack } from "@/lib/packs";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +77,8 @@ type Body =
   | { action: "place.add"; name: string; kind: "account" | "project" | "neither"; by?: string }
   | { action: "axes.set"; axes: Axis[] }
   | { action: "kit.apply"; kit: string }
+  | { action: "systems.install"; pack: string; ids?: string[]; by?: string }
+  | { action: "system.skip"; task_type: string }
   | { action: "groups.propose" }
   | { action: "groups.apply"; groups: { label: string; accounts: string[] }[] }
   | { action: "group.rename"; from: string; to: string }
@@ -177,6 +181,20 @@ async function postImpl(req: Request, { params }: Ctx) {
         const sw = switchKit(ws, kit, "team");
         await Promise.all([...sw.remove.map(deleteItem), ...sw.add.map(putItem)]);
         await setConfig({ kit: kit.id, axes: sw.axes, ...(ws.config.segments?.from === "learned" ? {} : { segments: undefined }) });
+        break;
+      }
+      case "systems.install": {
+        // v8: onboarding (or Settings) installs a role's System pack. Kinds of job that already have a System keep it.
+        const ws = await loadWorkspace();
+        const { items } = installPack(ws, body.pack, body.ids, body.by || ws.members[0]?.id || "team");
+        await Promise.all(items.map(putItem));
+        break;
+      }
+      case "system.skip": {
+        // "Not now" on a System idea in the vault: the same hold as the skip_system tool (2 more runs).
+        if (!TASK_TYPES[body.task_type]) throw new Error("Unknown kind of job.");
+        const ws = await loadWorkspace();
+        await setConfig({ systemSkips: skipEntry(ws, body.task_type, now()) });
         break;
       }
       case "groups.propose": {
@@ -402,6 +420,9 @@ async function postImpl(req: Request, { params }: Ctx) {
 async function payload(ws: Workspace) {
   return {
     ws, storage: storageMode, workspace: await activeWorkspace(), suggestion: groupSuggestion(ws), captureKeys: await listCaptureKeys(),
+    // v8: Systems the work ladder says are worth making (for To review), and the packs to install.
+    systemIdeas: suggestions(ws, ws.members[0]?.id ?? "").map(({ task_type, label, line, reason, preview }) => ({ task_type, label, line, reason, preview })),
+    packs: PACKS.map((p) => packView(ws, p)),
     files: { blob: blobMode(), anthropicKey: hasKey() },
   };
 }

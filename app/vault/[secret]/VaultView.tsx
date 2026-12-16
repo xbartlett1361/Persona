@@ -1,17 +1,13 @@
 "use client";
-// The live vault, as one dashboard that fits a laptop screen: the last 30 days
-// on top, You · Team · Accounts across, Runs along the bottom. Things are tiles
-// in grids (6, then "Show all"); a tile expands in place, "Open" shows the full
-// card in the side drawer. Developer controls sit behind the ⋯ menu.
-// Checks for changes every 2 seconds. New things glow and pop a toast; nothing
-// switches by itself.
+// The live vault (v8): three things on one phone screen. Systems & lessons, Clients & projects, Team: each a card
+// with its counts and the few things you touch most; tap a card for all of it. What waits for a yes sits on top
+// (To review), only while something waits. Everything else (activity, files, prompts, export, demo) is in Settings.
+// Checks for changes every 2 seconds. New things glow and pop a toast; nothing switches by itself.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Workspace, Item, Account, Run, Member } from "@/lib/types";
+import type { Workspace, Item } from "@/lib/types";
 import { Card } from "./Card";
 import { InviteForm, InviteDone, MemberRow, PendingCard } from "./People";
 import { KITS } from "@/lib/kits";
-import { OUTCOME_LABEL, POSITIVE } from "@/lib/judging";
-import { bucketAccounts, GROUP } from "@/lib/grouping-shared";
 import { displayName as who } from "@/lib/names-shared";
 import {
   itemCard, lessonCard, exampleCard, accountCard, AxesEditor, ProposalPanel,
@@ -19,18 +15,21 @@ import {
 } from "./cards";
 import { RunDetail } from "./RunDetail";
 import { MetricTile, MetricDrawer } from "./Metric";
-import { evidenceLabel, outcomeTally } from "@/lib/learn";
+import { outcomeTally } from "@/lib/learn";
 import { last30, delta } from "@/lib/stats";
-import { Grid, Shelf, Tile, AddTile, Tabs, Drawer, Toasts, useStored, type TileData, type Toast } from "./ui";
+import { Tile, Drawer, DrawerBack, Toasts, useStored, type Toast } from "./ui";
 import { PromptsPanel } from "./Prompts";
-import { PlaysList, PlayDetail, AccountPlay } from "./Plays";
-import { playsOf, accountLabel } from "@/lib/model";
+import { PlayDetail, AccountPlay } from "./Plays";
 import { NoteDrawer, CaptureDrawer, type CaptureKeyView } from "./Notes";
-import { PERSONA_PROMPTS } from "@/lib/prompt-library";
 import { placeLabel } from "@/lib/files-shared";
-import { AddFileButton, useVaultDrop, DropOverlay, SaveSheet, useSaveSheet, FileStrip, FileDrawer, FilesDrawer, filesAt, bestWork, type FilesEnv } from "./Files";
-import { InboxArea, InboxDrawer, inboxCount } from "./Inbox";
-import { systemTile, SystemDrawer } from "./Systems";
+import { AddFileButton, useVaultDrop, DropOverlay, SaveSheet, useSaveSheet, FileStrip, FileDrawer, FilesDrawer, filesAt, type FilesEnv } from "./Files";
+import { InboxDrawer, inboxCount } from "./Inbox";
+import { SystemDrawer } from "./Systems";
+import {
+  ReviewStrip, SystemsSection, ClientsSection, TeamSection, SystemsSheet, ClientsSheet, TeamSheet, IdeaDrawer,
+  runTile, type Idea, type GroupingSuggestion,
+} from "./Sections";
+import { PackPicker } from "../../start/[secret]/PackPicker";
 import { Brand } from "@/components/Brand";
 
 export type { Send } from "./cards";
@@ -44,16 +43,19 @@ export default function VaultView({ secret }: { secret: string }) {
   const [storage, setStorage] = useState("redis");
   const [meta, setMeta] = useState<{ id: string; name: string; kind: string; deleteAt?: string } | null>(null);
   const [suggestion, setSuggestion] = useState<Suggestion>(null);
+  const [ideas, setIdeas] = useState<Idea[]>([]);
   const [captureKeys, setCaptureKeys] = useState<CaptureKeyView[]>([]);
   const [fileCfg, setFileCfg] = useState<{ blob: "vercel" | "database"; anthropicKey: boolean }>({ blob: "database", anthropicKey: false });
   const sheet = useSaveSheet();
   const dropping = useVaultDrop(sheet.onFiles);
   const [online, setOnline] = useState(true);
   const [flash, setFlash] = useState<Set<string>>(new Set());
-  const [open, setOpen] = useState<string | null>(null); // what the drawer shows
+  // What the drawer shows: a stack, so a lesson opened from a sheet goes back to the sheet when closed.
+  const [stack, setStack] = useState<string[]>([]);
+  const open = stack.at(-1) ?? null;
+  const setOpen = useCallback((k: string | null) => setStack((s) => (k === null ? s.slice(0, -1) : [...s.filter((x) => x !== k), k].slice(-6))), []);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [viewerPref, setViewer] = useStored<string>("persona:viewer", "");
-  const [help, setHelp] = useStored<"open" | "closed">("persona:help2", "closed");
   const seen = useRef<Map<string, string> | null>(null);
   const lastRaw = useRef("");
   const toastId = useRef(0);
@@ -65,7 +67,7 @@ export default function VaultView({ secret }: { secret: string }) {
     const id = ++toastId.current;
     setToasts((t) => [...t.slice(-3), { id, text, open: key ? () => setOpen(key) : undefined }]);
     setTimeout(() => dismiss(id), TOAST_MS);
-  }, [dismiss]);
+  }, [dismiss, setOpen]);
 
   // Links from the chat cards: /vault/SECRET?account=acme or ?run=r-123 open that drawer once.
   useEffect(() => {
@@ -77,7 +79,7 @@ export default function VaultView({ secret }: { secret: string }) {
   }, []);
 
   // New data in: glow what changed, toast what's new. Never moves the view.
-  const receive = useCallback((data: { ws: Workspace; storage: string; workspace?: typeof meta; suggestion?: Suggestion; captureKeys?: CaptureKeyView[]; files?: { blob: "vercel" | "database"; anthropicKey: boolean } }) => {
+  const receive = useCallback((data: { ws: Workspace; storage: string; workspace?: typeof meta; suggestion?: Suggestion; systemIdeas?: Idea[]; captureKeys?: CaptureKeyView[]; files?: { blob: "vercel" | "database"; anthropicKey: boolean } }) => {
     const now = fingerprints(data.ws);
     if (seen.current) {
       const prev = seen.current;
@@ -95,6 +97,7 @@ export default function VaultView({ secret }: { secret: string }) {
     setStorage(data.storage);
     setMeta(data.workspace ?? null);
     setSuggestion(data.suggestion ?? null);
+    setIdeas(data.systemIdeas ?? []);
     setCaptureKeys(data.captureKeys ?? []);
     if (data.files) setFileCfg(data.files);
   }, [toast]);
@@ -146,92 +149,40 @@ export default function VaultView({ secret }: { secret: string }) {
   // Default to the first real person, not the sample "teammate".
   const viewer = active.find((m) => m.id === viewerPref)?.id ?? (active.find((m) => m.id !== "teammate") ?? active[0])?.id ?? "xander";
   const fenv: FilesEnv = { ws, secret: safe, workspaceId: meta?.id ?? "main", blob: fileCfg.blob, anthropicKey: fileCfg.anthropicKey, viewer, send, openKey: setOpen, isFlash, toast, pick: sheet.onFiles };
-  const p: AreaProps = { ws, send, isFlash, openKey: setOpen, suggestion, fenv };
+  const settings = { ws, viewer, active, setViewer, send, safe, api, sheet, fileCfg, openKey: setOpen, toast };
 
   return (
-    <main className="vault dash">
+    <main className="vault home3">
       <header className="top">
         <Brand>
           {meta && <span className="ws-name">{meta.name}</span>}
           <span className={`live-dot ${online ? "" : "off"}`} role="img" aria-label={online ? "Live" : "Reconnecting"} title={online ? "Live" : "Reconnecting"} />
         </Brand>
         <div className="actions">
-          <details className="menu more">
-            <summary className="btn more-btn" aria-label="More" title="More">⋯</summary>
-            <div className="menu-body" onClick={closeMenu}>
-              <button className="btn" onClick={() => setHelp(help === "open" ? "closed" : "open")}>How it works</button>
-              <a className="btn" href={`/vault/${safe}/report`}>Monday report</a>
-              <label className="viewer">
-                <span>Viewing as</span>
-                <select value={viewer} onChange={(e) => setViewer(e.target.value)}>
-                  {active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                  {!active.length && <option value="xander">xander</option>}
-                </select>
-              </label>
-              <p className="menu-sub">Team</p>
-              <button className="btn" onClick={() => setOpen("grouping")}>Grouping</button>
-              {KITS.filter((k) => k.id !== ws.config.kit).map((k) => (
-                <button key={k.id} className="btn" onClick={() => confirm(`Switch to the ${k.name} kit? Its starter defaults replace the current kit's. What your team learned stays.`) && send({ action: "kit.apply", kit: k.id })}>Use {k.name}</button>
-              ))}
-              <p className="menu-sub">Demo</p>
-              <button className="btn" onClick={() => send({ action: "demoMode", on: !ws.config.demoMode })}>
-                {ws.config.demoMode ? "Hide samples" : "Show samples"}
-              </button>
-              <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save demo start</button>
-              <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
-              <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
-              <p className="menu-sub">Files</p>
-              <AddFileButton onFiles={(l) => sheet.onFiles(l)} label="Save file" />
-              <button className="btn" onClick={() => setOpen("files")} data-testid="files-link">Files · {(ws.files ?? []).length}</button>
-              <button className="btn" onClick={() => setOpen("inbox")}>Inbox · {inboxCount(ws)}</button>
-              {fileCfg.anthropicKey && (
-                <button className="btn" onClick={() => send({ action: "aiFiling", on: ws.config.aiFiling === false })} title="Uses API credits">
-                  {ws.config.aiFiling !== false ? "AI filing: on" : "AI filing: off"}
-                </button>
-              )}
-              <p className="menu-sub">Export</p>
-              <a className="btn" href={`${api}?download=1`}>Everything (JSON)</a>
-              <a className="btn" href={`${api}?format=zip`}>Markdown (zip)</a>
-              <a className="btn" href={`${api}?format=csv`}>Accounts (CSV)</a>
-              <label className="btn">Import JSON…
-                <input type="file" accept=".json,application/json" hidden onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!f) return;
-                  let data: unknown;
-                  try { data = JSON.parse(await f.text()); } catch { return alert("That file isn't valid JSON."); }
-                  if (confirm("Import replaces EVERYTHING in the vault with this file. Export first if you want a backup. Continue?")) send({ action: "import", ws: data });
-                }} />
-              </label>
-              <a className="btn" href={`/admin/${safe}`}>Workspaces</a>
-              <a className="btn" href={`/capture/${safe}?user=${encodeURIComponent(viewer)}`}>Capture setup</a>
-            </div>
-          </details>
+          <button className="btn icon gear" aria-label="Settings" title="Settings" data-testid="settings" onClick={() => setOpen("settings")}>⚙</button>
         </div>
       </header>
 
       {storage !== "redis" && <div className="warn">No database · memory only</div>}
-      {help === "open" && <HowItWorks ws={ws} viewer={viewer} close={() => setHelp("closed")} />}
-      <Last30 ws={ws} isFlash={isFlash} openKey={setOpen} />
-      <InboxArea env={fenv} />
-
-      <div className="board">
-        <YouArea {...p} viewer={viewer} secret={safe} toast={toast} />
-        <TeamArea {...p} viewer={viewer} toast={toast} />
-        <AccountsArea {...p} />
+      <ReviewStrip ws={ws} ideas={ideas} suggestion={suggestion} openKey={setOpen} isFlash={isFlash} />
+      <div className="three">
+        <SystemsSection ws={ws} viewer={viewer} openKey={setOpen} isFlash={isFlash} />
+        <ClientsSection ws={ws} openKey={setOpen} isFlash={isFlash} />
+        <TeamSection ws={ws} openKey={setOpen} isFlash={isFlash} />
       </div>
-      <RunsArea {...p} />
       <DropOverlay on={dropping} />
       {sheet.files && <SaveSheet env={fenv} files={sheet.files} preset={sheet.preset} close={sheet.close} />}
 
-      {open && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} viewer={viewer} captureKeys={captureKeys} toast={toast} fenv={fenv} suggestion={suggestion} />}
+      <DrawerBack.Provider value={stack.length > 1}>
+      {open === "settings" && <SettingsSheet {...settings} close={() => setOpen(null)} />}
+      {open && open !== "settings" && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} viewer={viewer} captureKeys={captureKeys} toast={toast} fenv={fenv} suggestion={suggestion} ideas={ideas} />}
+      </DrawerBack.Provider>
       <Toasts toasts={toasts} dismiss={dismiss} />
     </main>
   );
 }
 
-type Suggestion = { key: string; explanation: string; groups: { label: string; accounts: string[] }[] } | null;
-type AreaProps = { ws: Workspace; send: Send; isFlash: (k: string) => boolean; openKey: (k: string) => void; suggestion?: Suggestion; fenv: FilesEnv };
+type Suggestion = GroupingSuggestion;
 
 // ---------- last 30 days ----------
 
@@ -285,199 +236,116 @@ function HowItWorks({ ws, viewer, close }: { ws: Workspace; viewer: string; clos
   );
 }
 
-// ---------- You ----------
+// ---------- Settings: everything that isn't one of the three ----------
 
-function YouArea({ ws, isFlash, openKey, viewer, secret, toast, fenv }: AreaProps & { viewer: string; secret: string; toast: (t: string) => void }) {
-  const mine = ws.items.filter((i) => i.scope === "me" && i.owner === viewer && i.status !== "pending");
+type SettingsProps = {
+  ws: Workspace; viewer: string; active: Workspace["members"]; setViewer: (v: string) => void; send: Send; safe: string; api: string;
+  sheet: ReturnType<typeof useSaveSheet>; fileCfg: { blob: "vercel" | "database"; anthropicKey: boolean }; openKey: (k: string) => void; close: () => void; toast: (t: string) => void;
+};
+
+function SettingsSheet({ ws, viewer, active, setViewer, send, safe, api, sheet, fileCfg, openKey, close, toast }: SettingsProps) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const link = `${origin}/api/${secret}/${viewer}/mcp`;
+  const link = `${origin}/api/${safe}/${viewer}/mcp`;
   const copy = async () => {
     try { await navigator.clipboard.writeText(link); toast("Link copied ✓"); }
     catch { prompt("Copy this connector link:", link); }
   };
-  const tiles = (list: Item[]) => list.map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />);
-  const profile = mine.filter((i) => i.type === "profile_section" || i.type === "skill");
-  const lessons = mine.filter((i) => i.type === "lesson").reverse();
-  const prompts = mine.filter((i) => i.type === "prompt");
-  const systems = mine.filter((i) => i.type === "built_system" && i.system);
   return (
-    <section className="area you">
-      <div className="area-head">
-        <h2>You <span className="as">{who(ws, viewer)}</span></h2>
-        <details className="menu">
-          <summary className="btn small icon" aria-label="Your settings" title="Your settings">⚙</summary>
-          <div className="menu-body" onClick={closeMenu}>
-            <button className="btn" onClick={copy}>Copy my link</button>
-            <a className="btn" href={`/start/${secret}?user=${viewer}`}>Teach my style</a>
-            <button className="btn" onClick={() => openKey("capture")}>Capture keys</button>
-          </div>
-        </details>
-      </div>
-      <div className="area-body">
-        <Shelf title="Voice" count={profile.length} empty={<a className="btn small" href={`/start/${secret}?user=${viewer}`}>Teach my style</a>}>
-          {tiles(profile)}
-        </Shelf>
-        <Shelf title="Lessons" count={lessons.length} empty="None yet">
-          {tiles(lessons)}
-        </Shelf>
-        {systems.length > 0 && <Shelf title="Systems" count={systems.length}>{systems.map((i) => <Tile key={i.id} t={systemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}</Shelf>}
-        {prompts.length > 0 && <Shelf title="Prompts" count={prompts.length}>{tiles(prompts)}</Shelf>}
-        <FileStrip title="Files" files={filesAt(ws, "me", { owner: viewer })} env={fenv} add="me" empty="None yet" />
-      </div>
-    </section>
-  );
-}
-
-// ---------- Team ----------
-
-type TeamTab = "playbook" | "systems" | "plays" | "lessons" | "examples" | "files" | "prompts" | "people";
-const TEAM_TABS: TeamTab[] = ["playbook", "systems", "plays", "lessons", "examples", "files", "prompts", "people"];
-const EMPTY: Record<string, string> = {
-  playbook: "No playbook yet",
-  systems: "No Systems yet",
-  plays: "No plays yet",
-  lessons: "No team lessons yet",
-  examples: "No examples yet",
-  prompts: "No prompts yet",
-};
-
-function TeamArea({ ws, isFlash, openKey, send, viewer, toast, fenv }: AreaProps & { viewer: string; toast: (t: string) => void }) {
-  const [tabPref, setTab] = useStored<TeamTab>("persona:teamTab", "playbook");
-  const tab = TEAM_TABS.includes(tabPref) ? tabPref : "playbook";
-  const team = ws.items.filter((i) => i.scope === "team");
-  const lists: Record<Exclude<TeamTab, "people" | "files">, Item[]> = {
-    playbook: team.filter((i) => ["profile_section", "skill", "system"].includes(i.type)),
-    systems: ws.items.filter((i) => i.type === "built_system" && i.system && i.scope !== "me"),
-    plays: playsOf(ws),
-    lessons: ws.items.filter((i) => i.type === "lesson" && i.scope !== "me" && i.status !== "pending").reverse(),
-    examples: ws.items.filter((i) => i.type === "example").reverse(),
-    prompts: ws.items.filter((i) => i.type === "prompt" && (i.scope === "team" || i.owner === viewer)),
-  };
-  const tabs = TEAM_TABS.map((id) => {
-    const teamFiles = (ws.files ?? []).filter((f) => f.status === "filed" && ["best", "design", "playbook"].includes(f.destination) || (f.status === "filed" && f.best_candidate));
-    const keys = id === "people" ? ws.members.map((m) => `member:${m.id}`)
-      : id === "files" ? teamFiles.map((f) => `file:${f.id}`)
-      : lists[id].map((i) => `item:${i.id}`);
-    const label = id[0].toUpperCase() + id.slice(1);
-    const count = id === "people" ? ws.members.filter((m) => m.status === "active").length
-      : id === "prompts" ? keys.length + PERSONA_PROMPTS.length
-      : keys.length;
-    return { id, label, count, dot: keys.some(isFlash) };
-  });
-  const cur = tabs.find((t) => t.id === tab)!;
-
-  return (
-    <section className="area team">
-      <div className="area-head">
-        <h2>Team</h2>
-        <label className={`team-pick ${tabs.some((t) => t.dot && t.id !== tab) ? "hot" : ""}`}>
-          <span className="sr-only">Section</span>
-          <select value={tab} onChange={(e) => setTab(e.target.value as TeamTab)} aria-label="Team section" data-count={cur.count}>
-            {tabs.map((t) => <option key={t.id} value={t.id}>{t.label}{t.count ? ` · ${t.count}` : ""}{t.dot && t.id !== tab ? " •" : ""}</option>)}
-          </select>
-        </label>
-      </div>
-      <div className="area-body">
-        {tab === "people" ? (
-          <Grid label="People" after={<AddTile label="Invite" onClick={() => openKey("invite")} />}>
-            {ws.members.map((m) => <Tile key={m.id} t={memberTile(ws, m)} flash={isFlash(`member:${m.id}`)} onOpen={() => openKey(`member:${m.id}`)} />)}
-          </Grid>
-        ) : tab === "files" ? (
-          <div className="files-panel">
-            <FileStrip title="Best work" files={bestWork(ws)} env={fenv} add="best" empty="None yet" />
-            <FileStrip title="Design" files={filesAt(ws, "design")} env={fenv} empty="None yet" />
-            <FileStrip title="Playbook" files={filesAt(ws, "playbook")} env={fenv} empty="None yet" />
-          </div>
-        ) : tab === "systems" ? (
-          <Grid label="Systems" empty={EMPTY.systems}>{lists.systems.map((i) => <Tile key={i.id} t={systemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}</Grid>
-        ) : tab === "plays" ? (
-          <PlaysList ws={ws} isFlash={isFlash} openKey={openKey} />
-        ) : tab === "prompts" ? (
-          <PromptsPanel ws={ws} viewer={viewer} viewerName={who(ws, viewer)} send={send} isFlash={isFlash} openKey={openKey} toast={toast} />
-        ) : (
-          <Grid label={tab} empty={EMPTY[tab]}>
-            {lists[tab].map((i) => <Tile key={i.id} t={itemTile(ws, i)} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />)}
-          </Grid>
-        )}
-      </div>
-    </section>
-  );
-}
-
-// ---------- Accounts ----------
-
-function AccountsArea({ ws, isFlash, openKey, suggestion }: AreaProps) {
-  const axes = effectiveAxes(ws);
-  const [kindPref, setKind] = useStored<"account" | "project">("persona:placeKind", "account");
-  const projects = ws.accounts.filter((a) => a.kind === "project");
-  const kind = projects.length ? kindPref : "account";
-  const accounts = ws.accounts.filter((a) => a.kind !== "project");
-  const hasGroups = accounts.some((a) => a.group);
-  const [byPref, setBy] = useStored<string>("persona:groupBy", "");
-  const options = [{ id: GROUP, name: "Learned group" }, ...axes.map((a) => ({ id: a.id, name: a.name }))];
-  const by = options.some((o) => o.id === byPref) ? byPref : hasGroups || !axes.length ? GROUP : axes[0].id;
-  const buckets = bucketAccounts(accounts, by);
-
-  return (
-    <section className="area accounts">
-      <div className="area-head">
-        {projects.length ? (
-          <label className="team-pick kind-pick">
-            <span className="sr-only">Accounts or projects</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value as "account" | "project")} aria-label="Accounts · Projects">
-              <option value="account">{accountLabel(ws)}s · {accounts.length}</option>
-              <option value="project">Projects · {projects.length}</option>
+    <Drawer title="Settings" onClose={close}>
+      <div className="set" data-testid="settings-sheet">
+        <section className="set-group">
+          <h3>You</h3>
+          <label className="viewer">
+            <span>Viewing as</span>
+            <select value={viewer} onChange={(e) => setViewer(e.target.value)}>
+              {active.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              {!active.length && <option value="xander">xander</option>}
             </select>
           </label>
-        ) : <h2>{accountLabel(ws)}s <span className="count">{accounts.length}</span></h2>}
-        {kind === "account" && accounts.length > 0 && (
-          <select className="groupby" value={by} onChange={(e) => setBy(e.target.value)} aria-label="Group by">
-            {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-        )}
-      </div>
-      {kind === "project" ? (
-        <div className="area-body">
-          <Grid label="Projects" empty="No projects yet">
-            {projects.map((a) => <Tile key={a.slug} t={accountTile(ws, a)} flash={isFlash(`account:${a.slug}`)} onOpen={() => openKey(`account:${a.slug}`)} />)}
-          </Grid>
-        </div>
-      ) : (
-      <div className="area-body">
-        {suggestion && (
-          <button className="suggest-row" onClick={() => openKey("grouping")}>
-            <span>Grouping</span><span className="badge new">New</span>
-          </button>
-        )}
-        {ws.accounts.length ? buckets.map((b) => (
-          <Shelf key={b.label} title={b.label} count={b.accounts.length}>
-            {b.accounts.map((a) => <Tile key={a.slug} t={accountTile(ws, a)} flash={isFlash(`account:${a.slug}`)} onOpen={() => openKey(`account:${a.slug}`)} />)}
-          </Shelf>
-        )) : <p className="tile-empty">No accounts yet</p>}
-      </div>
-      )}
-    </section>
-  );
-}
+          <div className="set-btns">
+            <button className="btn" onClick={copy}>Copy my link</button>
+            <a className="btn" href={`/start/${safe}?user=${viewer}`}>Teach my style</a>
+            <button className="btn" onClick={() => openKey("capture")}>Capture keys</button>
+            <a className="btn" href={`/capture/${safe}?user=${encodeURIComponent(viewer)}`}>Capture setup</a>
+          </div>
+        </section>
 
-// ---------- Runs ----------
+        <section className="set-group activity">
+          <h3>Activity</h3>
+          <Last30 ws={ws} isFlash={() => false} openKey={openKey} />
+          <div className="set-btns">
+            <button className="btn" onClick={() => openKey("runs")} data-testid="runs-link">Runs · {ws.runs.length}</button>
+            <a className="btn" href={`/vault/${safe}/report`}>Monday report</a>
+          </div>
+        </section>
 
-function RunsArea({ ws, isFlash, openKey }: AreaProps) {
-  const runs = [...ws.runs].reverse();
-  return (
-    <section className="area runs">
-      <Shelf title="Runs" count={runs.length} wide empty="No runs yet">
-        {runs.map((r) => <Tile key={r.id} t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}
-      </Shelf>
-    </section>
+        <section className="set-group">
+          <h3>Library</h3>
+          <div className="set-btns">
+            <button className="btn" onClick={() => openKey("inbox")} data-testid="inbox-link">Inbox · {inboxCount(ws)}</button>
+            <button className="btn" onClick={() => openKey("files")} data-testid="files-link">Files · {(ws.files ?? []).length}</button>
+            <AddFileButton onFiles={(l) => sheet.onFiles(l)} label="Save file" />
+            <button className="btn" onClick={() => openKey("prompts")} data-testid="prompts-link">Prompts</button>
+            {fileCfg.anthropicKey && (
+              <button className="btn" onClick={() => send({ action: "aiFiling", on: ws.config.aiFiling === false })} title="Uses API credits">
+                {ws.config.aiFiling !== false ? "AI filing: on" : "AI filing: off"}
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className="set-group">
+          <h3>Team setup</h3>
+          <div className="set-btns">
+            <button className="btn" onClick={() => openKey("packs")}>Add a System pack</button>
+            <button className="btn" onClick={() => openKey("grouping")}>Grouping</button>
+            {KITS.filter((k) => k.id !== ws.config.kit).map((k) => (
+              <button key={k.id} className="btn" onClick={() => confirm(`Switch to the ${k.name} kit? Its starter defaults replace the current kit's. What your team learned stays.`) && send({ action: "kit.apply", kit: k.id })}>Use {k.name}</button>
+            ))}
+          </div>
+        </section>
+
+        <section className="set-group">
+          <h3>Data</h3>
+          <div className="set-btns">
+            <a className="btn" href={`${api}?download=1`}>Export JSON</a>
+            <a className="btn" href={`${api}?format=zip`}>Markdown (zip)</a>
+            <a className="btn" href={`${api}?format=csv`}>Accounts (CSV)</a>
+            <label className="btn">Import JSON…
+              <input type="file" accept=".json,application/json" hidden onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (!f) return;
+                let data: unknown;
+                try { data = JSON.parse(await f.text()); } catch { return alert("That file isn't valid JSON."); }
+                if (confirm("Import replaces EVERYTHING in the vault with this file. Export first if you want a backup. Continue?")) send({ action: "import", ws: data });
+              }} />
+            </label>
+            <a className="btn" href={`/admin/${safe}`}>Workspaces</a>
+          </div>
+        </section>
+
+        <section className="set-group">
+          <h3>Demo</h3>
+          <div className="set-btns">
+            <button className="btn" onClick={() => send({ action: "demoMode", on: !ws.config.demoMode })}>{ws.config.demoMode ? "Hide samples" : "Show samples"}</button>
+            <button className="btn" onClick={() => confirm("Save everything now as the demo start? \"Reset demo\" will restore exactly this.") && send({ action: "saveStart" })}>Save demo start</button>
+            <button className="btn danger" onClick={() => confirm("Reset to the demo start? Anything saved since then is erased.") && send({ action: "reset" })}>Reset demo</button>
+            <button className="btn danger" onClick={() => confirm("Clear ALL items, accounts and runs? (Reset demo can still bring back the demo start.)") && send({ action: "clear" })}>Clear all</button>
+          </div>
+        </section>
+
+        <button className="btn wide" onClick={() => openKey("how")}>How it works</button>
+      </div>
+    </Drawer>
   );
 }
 
 // ---------- the drawer ----------
 
-function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, viewer, captureKeys, toast, fenv, suggestion }: {
+function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, viewer, captureKeys, toast, fenv, suggestion, ideas }: {
   k: string; ws: Workspace; send: Send; isFlash: (k: string) => boolean; api: string; secretPath: string; openKey: (k: string) => void; close: () => void;
-  viewer: string; captureKeys: CaptureKeyView[]; toast: (t: string) => void; fenv: FilesEnv; suggestion?: Suggestion;
+  viewer: string; captureKeys: CaptureKeyView[]; toast: (t: string) => void; fenv: FilesEnv; suggestion?: Suggestion; ideas: Idea[];
 }) {
   const colon = k.indexOf(":");
   const kind = colon < 0 ? k : k.slice(0, colon);
@@ -498,6 +366,18 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
   if (k === "files") return <FilesDrawer env={fenv} close={close} />;
   if (k === "metric") return <MetricDrawer ws={ws} close={close} openKey={openKey} />;
   if (k === "grouping") return <Drawer title="Grouping" onClose={close}><GroupingSettings ws={ws} send={send} suggestion={suggestion} openKey={openKey} /></Drawer>;
+  // v8: the sheets behind the three cards, and what Settings and To review open.
+  if (k === "section:systems") return <SystemsSheet ws={ws} viewer={viewer} ideas={ideas} secret={secretPath} openKey={openKey} isFlash={isFlash} close={close} />;
+  if (k === "section:clients") return <ClientsSheet ws={ws} suggestion={suggestion ?? null} openKey={openKey} isFlash={isFlash} close={close} />;
+  if (k === "section:team") return <TeamSheet ws={ws} openKey={openKey} isFlash={isFlash} close={close} />;
+  if (k === "packs") return <Drawer title="Add Systems" onClose={close}><PackPicker api={api} by={viewer} compact onInstalled={(n) => toast(`${n} System${n === 1 ? "" : "s"} installed ✓`)} /></Drawer>;
+  if (k === "runs") return <Drawer title={`Runs · ${ws.runs.length}`} onClose={close}><div className="drawer-tiles">{[...ws.runs].reverse().map((r) => <Tile key={r.id} t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}</div>{!ws.runs.length && <p className="empty">No runs yet</p>}</Drawer>;
+  if (k === "prompts") return <Drawer title="Prompts" onClose={close}><PromptsPanel ws={ws} viewer={viewer} viewerName={who(ws, viewer)} send={send} isFlash={isFlash} openKey={openKey} toast={toast} /></Drawer>;
+  if (k === "how") return <Drawer title="How it works" onClose={close}><HowItWorks ws={ws} viewer={viewer} close={close} /></Drawer>;
+  if (kind === "idea") {
+    const idea = ideas.find((x) => x.task_type === id);
+    return idea ? <IdeaDrawer idea={idea} send={send} toast={toast} close={close} /> : <Gone close={close} />;
+  }
 
   if (kind === "item") {
     const i = ws.items.find((x) => x.id === id);
@@ -620,37 +500,10 @@ function GroupingSettings({ ws, send, suggestion }: { ws: Workspace; send: Send;
   );
 }
 
-// ---------- tiles ----------
-// Titles only; details on tap. Status is a badge only for Pending (yellow), else an icon.
-
-function itemTile(ws: Workspace, i: Item): TileData {
-  const badges = i.status === "pending"
-    ? [{ text: "Pending", tone: "new" as const }, ...(i.conflict ? [{ text: "⚠", tone: "type" as const }] : [])]
-    : i.status === "trial" ? [{ text: "◐", tone: "type" as const }]
-    : i.readOnly ? [{ text: "ref", tone: "type" as const, label: "Reference: now a System" }] : [];
-  return { key: `item:${i.id}`, title: i.title, badges };
-}
-
 // "won 2 · lost 1" for lessons and examples (shown in their detail).
 export function tallyText(ws: Workspace, i: Item) {
   const t = outcomeTally(ws, i.id);
   return [t.won ? `won ${t.won}` : "", t.lost ? `lost ${t.lost}` : ""].filter(Boolean).join(" · ");
-}
-
-function accountTile(ws: Workspace, a: Account): TileData {
-  return { key: `account:${a.slug}`, title: a.name, badges: a.sample ? [{ text: "sample", tone: "sample" as const }] : [] };
-}
-
-const OUTCOME_ICON: Record<string, string> = { won: "✓", meeting: "●", replied: "↩", lost: "✕", no_response: "–" };
-function runTile(ws: Workspace, r: Run): TileData {
-  return {
-    key: `run:${r.id}`, title: r.task,
-    badges: r.outcome ? [{ text: OUTCOME_ICON[r.outcome] ?? "·", tone: POSITIVE.includes(r.outcome) ? ("team" as const) : ("me" as const), label: OUTCOME_LABEL[r.outcome] }] : [],
-  };
-}
-
-function memberTile(ws: Workspace, m: Member): TileData {
-  return { key: `member:${m.id}`, title: m.name, badges: m.status === "left" ? [{ text: "left", tone: "warm" as const }] : [] };
 }
 
 // The toast line for something that just appeared: at most 3 words of our own,

@@ -8,7 +8,7 @@ import { pinned } from "../lib/scope";
 import { buildContext } from "../lib/context";
 import { unzipSync, strFromU8 } from "fflate";
 import {
-  parseSystem, draftSystem, resolveSystem, resolveDecision, attributesOf, suggestions, exportSkill, skillName, skillDescription,
+  parseSystem, draftSystem, resolveSystem, resolveDecision, attributesOf, suggestions, exportSkill, skillName, skillDescription, ladder,
   systemFor, scrub, MAX_NEEDS, exportZip,
 } from "../lib/systems";
 import type { Item, Run, Workspace, SystemSpec, ProcessTrace, Account } from "../lib/types";
@@ -103,37 +103,83 @@ test("v7 1. a first draft of a kind of job without process gets a nudge; the tra
   assert.doesNotMatch(card2.text, /PROCESS TRACE NEEDED/);
 });
 
-test("v7 2. suggestions: repeats, heavy or asked, every time, one card; an existing System is improved not re-suggested; hidden without a decision and a need; a skip holds for 2 more runs", () => {
+// A third proposal with its own research step and decision: three runs, ~2 hrs each, 4 moving parts.
+const third = (p: Partial<Run> = {}) => run({ id: "r-c3", account: "juniper-clinic", task: "Draft a proposal for Juniper Clinic", createdAt: ago(3),
+  process: trace({ research_steps: [{ step: "Check their reviews", why: "Patients name the problem the owner won't" }], decisions: [{ choice: "Put the price on page 1", reason: "Owners decide on price first" }] }), ...p });
+
+test("v8 1. the work ladder: one-off, lessons or System, from repetition, time and moving parts", () => {
   const ws = trustWs();
-  // Repeats: 2 runs in 30 days, with a decision that has a why and a need.
-  let s = suggestions(ws, "xander");
+  // Two proposals: client work that hasn't repeated enough → lessons, no System.
+  let l = ladder(ws, "proposal");
+  assert.equal(l.tier, "lessons");
+  assert.equal(l.line, "Lessons only: 2 in 60 days");
+  assert.deepEqual(suggestions(ws, "xander"), []);
+  // A third, slow, with 4 moving parts that change per account → System.
+  ws.runs.push(third());
+  l = ladder(ws, "proposal");
+  assert.equal(l.tier, "system");
+  assert.equal(l.line, "3 in 60 days · ~2 hrs each · 4 moving parts · changes per account");
+  const s = suggestions(ws, "xander");
   assert.equal(s.length, 1);
-  assert.equal(s[0].task_type, "proposal");
-  assert.equal(s[0].line, "Make this a system? Proposal · 2 runs · ~2 hrs each");
-  for (let i = 0; i < 5; i++) assert.equal(suggestions(ws, "xander").length, 1, "no frequency cap");
-  // Heavy: one cold email with 15 turns. Both candidates come together.
-  ws.runs.push(run({ id: "r-c", taskType: "cold_email", task: "Write a cold email", process: trace({ effort: { turns: 15 } }) }));
-  s = suggestions(ws, "xander");
-  assert.deepEqual(s.map((x) => x.task_type).sort(), ["cold_email", "proposal"]);
-  assert.equal(s.find((x) => x.task_type === "cold_email")!.why, "heavy");
-  // Asked: one ad plan where the user said "every week".
-  ws.runs.push(run({ id: "r-d", taskType: "ad_plan", task: "Meta ad plan", wantsSystem: true, process: trace({ effort: {} }) }));
-  assert.ok(suggestions(ws, "xander").some((x) => x.task_type === "ad_plan" && x.why === "asked"));
-  // A light one-off: nothing.
-  ws.runs.push(run({ id: "r-e", taskType: "one_pager", task: "One-pager", process: trace({ effort: { turns: 3 } }) }));
-  assert.ok(!suggestions(ws, "xander").some((x) => x.task_type === "one_pager"));
-  // A System already exists for proposals: not suggested again (updates go to the System).
+  assert.equal(s[0].line, "Make this a system? Proposal");
+  assert.equal(s[0].reason, l.line);
+  assert.match(s[0].preview.outcome, /^One proposal for one account/);
+  assert.equal(s[0].preview.when, "When you ask for a proposal");
+  assert.deepEqual(s[0].preview.steps.map((x) => x.label), ["It researches", "It decides", "It writes", "You add", "It checks"]);
+  assert.equal(s[0].preview.steps[1].line, "2 choices, 1 that changes per account");
+  // Only the job asked about: a card for a cold email never carries the proposal suggestion.
+  assert.deepEqual(suggestions(ws, "xander", Date.now(), "cold_email"), []);
+  assert.equal(suggestions(ws, "xander", Date.now(), "proposal").length, 1);
+  // The AI calls one of them a one-off: it doesn't count, so it's back to lessons.
+  const off = { ...ws, runs: ws.runs.map((r) => (r.id === "r-c3" ? { ...r, recurrence: "one_off" as const } : r)) };
+  assert.equal(ladder(off, "proposal").tier, "lessons");
+  // ...unless the AI says the job recurs: then 2 are enough.
+  const rec = { ...off, runs: off.runs.map((r) => (r.id === "r-a" ? { ...r, recurrence: "recurring" as const } : r)) };
+  assert.equal(ladder(rec, "proposal").tier, "system");
+  // Older than 60 days doesn't count.
+  const old = { ...ws, runs: ws.runs.map((r) => ({ ...r, createdAt: ago(90) })) };
+  assert.equal(ladder(old, "proposal").tier, "lessons");
+  // This run, marked one-off by the AI → one-off, whatever came before.
+  assert.equal(ladder(ws, "proposal", Date.now(), { ...third({ id: "r-new" }), recurrence: "one_off" }).tier, "one_off");
+});
+
+test("v8 2. heavy alone isn't enough; internal and personal work is a one-off until it repeats, and never a System unless asked", () => {
+  const ws = trustWs();
+  // One cold email with 20 turns: heavy, but once.
+  ws.runs.push(run({ id: "r-heavy", taskType: "cold_email", task: "Write a cold email", process: trace({ effort: { turns: 20, tool_calls: 30 } }) }));
+  assert.equal(ladder(ws, "cold_email").tier, "lessons");
+  assert.ok(!suggestions(ws, "xander").some((x) => x.task_type === "cold_email"));
+  // A widget build (code) and a trip plan (personal): one-offs.
+  ws.runs.push(run({ id: "r-widget", taskType: "code", task: "Build a home-screen widget", process: trace({ effort: { turns: 40, files: 6, minutes: 180 } }) }));
+  ws.runs.push(run({ id: "r-trip", taskType: "personal", task: "Plan a weekend trip", process: trace({ effort: { minutes: 60 } }) }));
+  assert.equal(ladder(ws, "code").tier, "one_off");
+  assert.equal(ladder(ws, "personal").tier, "one_off");
+  assert.equal(ladder(ws, "unclear").tier, "one_off");
+  // Three code runs in 60 days: lessons, still no System.
+  ws.runs.push(run({ id: "r-w2", taskType: "code", task: "Fix the widget", createdAt: ago(4), process: trace({ effort: { minutes: 90 } }) }));
+  ws.runs.push(run({ id: "r-w3", taskType: "code", task: "Add a setting", createdAt: ago(6), process: trace({ effort: { minutes: 90 } }) }));
+  assert.equal(ladder(ws, "code").tier, "lessons");
+  assert.ok(!suggestions(ws, "xander").some((x) => x.task_type === "code" || x.task_type === "personal"));
+  // Asked for one: then it is.
+  ws.runs.push(run({ id: "r-w4", taskType: "code", task: "Build another widget, I'll do this every week", wantsSystem: true }));
+  assert.equal(ladder(ws, "code").tier, "system");
+});
+
+test("v8 3. an existing System is improved, not re-suggested; hidden without a decision and a need; a skip holds for 2 more runs", () => {
+  const ws = trustWs();
+  ws.runs.push(third());
   const sys = parseSystem(SYS(), ws).system!;
   ws.items.push(sysItem(sys));
   assert.ok(!suggestions(ws, "xander").some((x) => x.task_type === "proposal"));
-  ws.items = ws.items.filter((i) => i.type !== "built_system");
   // No decision with a why or no need: hidden.
   const bare = trustWs();
+  bare.runs.push(third());
   bare.runs = bare.runs.map((r) => ({ ...r, process: trace({ decisions: [], human_inputs: [] }) }));
   assert.deepEqual(suggestions(bare, "xander"), []);
   // A skip holds until 2 more runs.
   const sk = trustWs();
-  sk.config = { ...sk.config, systemSkips: { proposal: { at: ago(0), runs: 2 } } };
+  sk.runs.push(third());
+  sk.config = { ...sk.config, systemSkips: { proposal: { at: ago(0), runs: 3 } } };
   assert.deepEqual(suggestions(sk, "xander"), [], "skipped");
   sk.runs.push(run({ id: "r-3", createdAt: ago(1), process: trace() }));
   assert.deepEqual(suggestions(sk, "xander"), [], "1 more run: still held");
@@ -141,18 +187,44 @@ test("v7 2. suggestions: repeats, heavy or asked, every time, one card; an exist
   assert.equal(suggestions(sk, "xander").length, 1, "2 more runs: back");
 });
 
-test("v7 2b. the review card batches every candidate and passes the 5-row preview", async () => {
+test("v8 4. the review card: one suggestion, for this job only, explained; a widget card is a one-off with no System, automations or trace nudge", async () => {
   const ws = trustWs();
-  ws.runs.push(run({ id: "r-c", taskType: "cold_email", task: "Write a cold email", process: trace({ effort: { turns: 20 } }) }));
+  ws.runs.push(third());
+  ws.runs.push(run({ id: "r-heavy", taskType: "cold_email", task: "Write a cold email", process: trace({ effort: { turns: 20 } }) }));
   await seed(ws);
   const call = tools("xander");
-  const ctx = await call("get_context", { task: "Draft a proposal for Juniper Clinic", client: "Juniper Clinic" });
-  const card = await call("review_output", { run_id: ctx.text.match(/Run ID: (\S+)/)![1], rationale: { account_type: "trust: high", rules_applied: [] }, draft: "## Problem\nx" });
-  const sug = (card.data as { suggestions: { line: string; preview: Record<string, unknown> }[] }).suggestions;
-  assert.equal(sug.length, 2);
-  assert.match(sug[0].line + sug[1].line, /Make this a system\? Proposal · 3 runs/);
-  assert.deepEqual(Object.keys(sug[0].preview), ["job", "research", "decisions", "structure", "needs"]);
-  assert.match(card.text, /MAKE THIS A SYSTEM\?/);
+  const ctx = await call("get_context", { task: "Draft a proposal for Kestrel Freight", client: "Kestrel Freight" });
+  const card = await call("review_output", { run_id: ctx.text.match(/Run ID: (\S+)/)![1], rationale: { account_type: "trust: low", rules_applied: [] }, draft: "## Problem\nx", recurrence: "recurring" });
+  const sug = (card.data as { suggestions: { task_type: string; line: string; reason: string; preview: { outcome: string; when: string; steps: unknown[] } }[] }).suggestions;
+  assert.equal(sug.length, 1, "only the job just done");
+  assert.equal(sug[0].task_type, "proposal");
+  assert.match(sug[0].reason, /^4 in 60 days · ~2 hrs each/);
+  assert.deepEqual(Object.keys(sug[0].preview), ["outcome", "when", "steps", "foot"]);
+  assert.match(card.text, /MAKE THIS A SYSTEM\?[^]*Every time: One proposal[^]*1\. It researches/);
+  // The widget: one-off. A code-only lesson is dropped; a general one is kept (one at most); no automations.
+  const w = await call("get_context", { task: "Build me a home-screen widget", task_type: "code" });
+  const wid = w.text.match(/Run ID: (\S+)/)![1];
+  const wc = await call("review_output", {
+    run_id: wid, rationale: { account_type: "none", rules_applied: [] }, draft: "const widget = 1;", recurrence: "one_off",
+    proposed_lessons: [
+      { text: "Use SwiftUI previews for widgets", suggested_scope: "me", spec: spec(["code"]) },
+      { text: "Never use em dashes", suggested_scope: "me", spec: spec(["any"]) },
+      { text: "Name files in kebab case", suggested_scope: "me", spec: spec(["any"]) },
+    ],
+    automation_ideas: [{ title: "Widget builder", what_it_saves: "an hour", setup_questions: [] }],
+  });
+  const wd = wc.data as { work: { tier: string }; suggestions?: unknown[]; automations: unknown[]; lessons: { text: string }[]; process_nudge?: string };
+  assert.equal(wd.work.tier, "one_off");
+  assert.equal(wd.suggestions, undefined);
+  assert.equal(wd.automations.length, 0);
+  assert.deepEqual(wd.lessons.map((l) => l.text), ["Never use em dashes"]);
+  assert.equal(wd.process_nudge, undefined);
+  assert.match(wc.text, /ONE-OFF/);
+  // A correction afterwards is always kept.
+  const fix = await call("review_output", { run_id: wid, proposed_lessons: [{ text: "Keep widget code in one file", suggested_scope: "me", spec: spec(["code"]) }] });
+  assert.deepEqual((fix.data as { lessons: { text: string }[] }).lessons.map((l) => l.text), ["Keep widget code in one file"]);
+  // Stored on the run.
+  assert.equal((await pinned(loadWorkspace)).runs.find((r) => r.id === wid)!.recurrence, "one_off");
 });
 
 test("v7 3. the schema: a valid System passes; no why, no applies_when, a client name, a client number, an empty human_touch are each rejected", () => {
@@ -296,6 +368,12 @@ test("v7 7. export: SKILL.md with valid frontmatter and references", () => {
     if (ref !== "evals") assert.ok(md.includes(`references/${ref}.md`), `SKILL.md links ${ref}`);
   }
   assert.match(files[`${name}/references/decisions.md`], /If the reason doesn't hold: When trust is low/);
+  // v8: it says what you get every time, when it runs, and how, in numbered steps.
+  const withOutcome = exportSkill(parseSystem(SYS({ outcome: "A growth-plan PDF for one owner-led business" }), ws).system!)[`${name}/SKILL.md`];
+  assert.match(withOutcome, /\*\*Every time:\*\* A growth-plan PDF for one owner-led business\./);
+  assert.match(withOutcome, /\*\*Runs:\*\* when you ask for a proposal or "growth plan"\./);
+  assert.match(withOutcome, /## How it works\n\n1\. \*\*You give\*\*: What did they say on the call\?\n2\. \*\*It researches\*\*/);
+  assert.match(md, /\*\*Every time:\*\* A growth plan PDF for an owner-led business, after a discovery call\./, "no outcome: the job's first sentence");
   // A very long name and description stay within the limits.
   const long = { ...sys, name: "A".repeat(80), job: "x ".repeat(700) };
   assert.ok(skillName(long).length <= 64 && skillDescription(long).length <= 1024);
@@ -329,9 +407,9 @@ test("v7 8. migration: every section converted with zero rules lost; a lost line
   const ok = await call("migrate_playbook", { systems: [{ system: full, sections: ["sec-prop", "sec-res"] }] });
   assert.ok(!ok.error, ok.text);
   assert.match(ok.text, /Rules checked: 5, lost 0\. Lessons linked: 1\./);
-  const data = ok.data as { migration: { sections: number; lost: number }; drafts: { draft_id: string; preview: { decisions: string[] } }[] };
+  const data = ok.data as { migration: { sections: number; lost: number }; drafts: { draft_id: string; preview: { steps: { key: string; items: string[] }[] } }[] };
   assert.deepEqual(data.migration, { sections: 2, rules: 5, lost: 0 });
-  assert.ok(data.drafts[0].preview.decisions.some((x) => x.startsWith("Lead with the ROI table")), "the lesson is linked into a decision");
+  assert.ok(data.drafts[0].preview.steps.find((x) => x.key === "decide")!.items.some((x) => x.startsWith("Lead with the ROI table")), "the lesson is linked into a decision");
   // Nothing changed before Approve.
   assert.equal((await pinned(loadWorkspace)).items.filter((i) => i.type === "built_system").length, 0);
   const ap = await call("approve_systems", { draft_ids: data.drafts.map((x) => x.draft_id) });

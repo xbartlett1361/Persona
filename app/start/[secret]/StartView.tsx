@@ -11,6 +11,7 @@ import { Highlighted } from "../../vault/[secret]/Card";
 import { userId } from "@/lib/names-shared";
 import { findPrompt } from "@/lib/prompt-library";
 import { Brand } from "@/components/Brand";
+import { PackPicker } from "./PackPicker";
 
 const MAX_UPLOAD = 4.4 * 1024 * 1024; // Vercel's request limit is 4.5 MB
 
@@ -37,14 +38,16 @@ const chatPrompt = (name: string) => `${findPrompt("persona-setup")!.text({})}
 
 (I'm ${name} in Persona.)`;
 
-const STEPS = ["Connect", "Teach", "Done"] as const;
+// v8: Systems comes before Teach: install a role's System pack, then the setup prompt tunes it from your work.
+const STEPS = ["Connect", "Systems", "Teach", "Done"] as const;
 
 export default function StartView(p: Props) {
   const [name, setName] = useState(p.initialUser); // as they typed it, capitals and all
   const user = userId(name) || "xander"; // the lowercase id in their link
   const [copied, setCopied] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("claude");
-  const [step, setStep] = useState(p.importId ? 3 : 0); // 3: the Google import came back, so only Advanced shows
+  const [step, setStep] = useState(p.importId ? 4 : 0); // 4: the Google import came back, so only Advanced shows
+  const [installed, setInstalled] = useState(0);
   const [origin, setOrigin] = useState(""); // set after load, so server and browser render the same first
   useEffect(() => setOrigin(window.location.origin), []);
   const connector = `${origin}/api/${encodeURIComponent(p.secret)}/${user}/mcp`;
@@ -61,7 +64,7 @@ export default function StartView(p: Props) {
       </header>
 
       <div className="wrap">
-        {step < 3 && (
+        {step < 4 && (
           <ol className="steps" aria-label="Steps">
             {STEPS.map((t, i) => <li key={t} className={i === step ? "on" : i < step ? "done" : ""} aria-current={i === step ? "step" : undefined}>{i < step ? "✓" : i + 1}</li>)}
           </ol>
@@ -85,26 +88,39 @@ export default function StartView(p: Props) {
         )}
 
         {step === 1 && (
+          <section className="panel step-panel" data-step="systems">
+            <h1>Your Systems</h1>
+            <p className="one">The work you repeat most, set up as Systems on day one.</p>
+            <PackPicker api={`/api/${encodeURIComponent(p.secret)}/vault`} by={user} onInstalled={setInstalled} />
+            <div className="row2">
+              <button className="pill ring" onClick={() => setStep(0)}>Back</button>
+              <button className="pill ring" data-testid="systems-next" onClick={() => setStep(2)}>{installed ? "Next" : "Skip"}</button>
+            </div>
+          </section>
+        )}
+
+        {step === 2 && (
           <section className="panel step-panel" data-step="teach">
             <h1>Teach</h1>
-            <p className="one">Attach 3–10 things you wrote, then paste.</p>
+            <p className="one">{installed ? "Attach 3–10 things you wrote, then paste. Persona tunes your Systems to how you work." : "Attach 3–10 things you wrote, then paste."}</p>
             <button className="pill dark wide" onClick={() => copy("prompt", chatPrompt(name.trim() || user))}>{copied === "prompt" ? "Copied ✓" : "Copy prompt"}</button>
             <details className="fold"><summary>Prompt</summary>
               <textarea className="prompt" readOnly rows={18} value={chatPrompt(name.trim() || user)} onFocus={(e) => e.target.select()} />
             </details>
             <p className="never">Never collected: personal accounts and private chats.</p>
             <div className="row2">
-              <button className="pill ring" onClick={() => setStep(0)}>Back</button>
-              <button className="pill ring" onClick={() => setStep(2)}>Next</button>
+              <button className="pill ring" onClick={() => setStep(1)}>Back</button>
+              <button className="pill ring" onClick={() => setStep(3)}>Next</button>
             </div>
           </section>
         )}
 
-        {step === 2 && (
+        {step === 3 && (
           <section className="panel step-panel" data-step="done">
             <h1>Done</h1>
+            <p className="one">From here: a new lesson most days, a new System only when a job keeps coming back.</p>
             <a className="pill dark wide" href={vault}>Open vault</a>
-            <button className="pill ring wide" onClick={() => setStep(1)}>Back</button>
+            <button className="pill ring wide" onClick={() => setStep(2)}>Back</button>
           </section>
         )}
 

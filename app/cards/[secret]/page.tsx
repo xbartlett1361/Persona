@@ -45,6 +45,14 @@ function samples(vault: string, save: SaveData) {
     account: { name: "Client A (sample)", url: vault }, taste_points: [], next_prompts: [], automations: [],
     lessons: [{ text: "Never use exclamation marks in proposals", suggested_scope: "team", why: "You removed all three in your correction." }],
   };
+  // v8: a one-off (a widget build): no System, no automations, at most one general lesson.
+  const oneOff: ReviewData = {
+    kind: "review", run_id: "r-sample3", vault, lessons_only: false, task_types: ["code"],
+    work: { tier: "one_off", line: "One-off: nothing to keep" },
+    rationale: { account_type: "Personal build", rules_applied: [] },
+    taste_points: [], next_prompts: ["Add a dark mode", "Refresh it every hour"], automations: [],
+    lessons: [{ text: "Never use em dashes", suggested_scope: "me", why: "You removed them in your edit; it applies to all your work." }],
+  };
   const profile: ProfileData = {
     kind: "profile", user: "xander", vault,
     label: "Client", max_corrections: 3,
@@ -59,6 +67,7 @@ function samples(vault: string, save: SaveData) {
   return [
     { id: "review", title: "1 · Review card (after a draft)", tool: "review_output", html: cardHtml("review"), data: review, text: reviewText(review) },
     { id: "lessons", title: "2 · Review card, lessons only (after a correction)", tool: "review_output", html: cardHtml("review"), data: correction, text: reviewText(correction) },
+    { id: "oneoff", title: "2b · Review card, one-off (a widget build)", tool: "review_output", html: cardHtml("review"), data: oneOff, text: reviewText(oneOff) },
     { id: "profile", title: "3 · What Persona learned about you", tool: "show_learned_profile", html: cardHtml("profile"), data: profile, text: profileText(profile) },
     { id: "save", title: "4 · Save box (this one really saves, as the first member)", tool: "open_save_box", html: cardHtml("save"), data: save, text: "The Persona save box is open in the chat." },
     { id: "rules", title: "5 · Rules tidied (Tidy my rules)", tool: "tidy_rules", html: cardHtml("rules"), data: rules(vault), text: "Saved 6 specs. 2 scopes changed." },

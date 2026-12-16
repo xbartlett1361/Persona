@@ -11,7 +11,7 @@ export type ItemType = "skill" | "system" | "lesson" | "example" | "prompt" | "p
 // "me" = only the owner · "team" = everyone · "account:<slug>" = everyone who can see that account
 export type Scope = "me" | "team" | `account:${string}`;
 
-export type Source = "chat" | "card" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration" | "slack" | "import" | "learned";
+export type Source = "chat" | "card" | "upload" | "email-in" | "onboarding" | "manual" | "starter-kit" | "migration" | "slack" | "import" | "learned" | "pack";
 
 // pending = waiting in the lesson inbox · trial = new rule still being proven
 export type Status = "active" | "trial" | "retired" | "pending";
@@ -76,6 +76,7 @@ export type SysNeed = { slot: string; kind: "taste" | "relationship" | "judgment
 export type SysEval = { name: string; input: string; rubric: string[]; negative?: boolean };
 export type SystemSpec = {
   name: string;
+  outcome?: string; // v8: what you get every time, in one line ("A 4-touch outbound sequence for one account, ready to send.")
   job: string;
   trigger: { task_types: string[]; phrases: string[] };
   version: number;
@@ -94,6 +95,8 @@ export type SystemSpec = {
   changelog: { version: number; diff: string; at: string }[];
   uses?: number;
   tests?: { at: string; run: string; passed: number; total: number; misses: string[] }[]; // backtests
+  roi?: { minutes_before: number; minutes_after: number; per_week: number }; // v8: a pack's estimate of time saved
+  pack?: string; // v8: the System pack it was installed from
 };
 
 // A process trace: how a deliverable was made (review_output's process). Stored on the run, never shown raw.
@@ -243,6 +246,7 @@ export type Run = {
   process?: ProcessTrace; // how the deliverable was made (never shown raw)
   system?: { id: string; version: number; name: string }; // the System get_context resolved for this run
   wantsSystem?: boolean; // the user said "I'll do this again", "every week", "make this a system"...
+  recurrence?: "one_off" | "recurring"; // v8: the AI's read on whether this kind of job comes back
 };
 
 // What changed between the AI's draft and the email that was sent (summaries only; the sent email isn't kept).

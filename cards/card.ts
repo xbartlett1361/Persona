@@ -7,9 +7,10 @@ import { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } from
 
 import type { RuleSpec } from "../lib/types";
 type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: RuleSpec; fold?: string }; // spec: the hidden rule spec, passed back to save_lesson; fold: the one-line System diff when it can update the run's System
-// v7: a System suggestion and its 5-row preview.
-export type SystemPreview = { job: string; research: string[]; decisions: string[]; structure: string[]; needs: string[] };
-export type SystemSuggestion = { task_type: string; label: string; line: string; preview: SystemPreview };
+// v8: a System explains itself: what you get every time, when it runs, and how, in numbered steps.
+export type SystemStep = { key: string; label: string; line: string; items: string[] };
+export type SystemPreview = { outcome: string; when: string; steps: SystemStep[]; foot?: string };
+export type SystemSuggestion = { task_type: string; label: string; line: string; reason?: string; preview: SystemPreview };
 type Idea = { title: string; what_it_saves: string; setup_questions: string[]; body?: string };
 export type FileProposal = { file_id: string; filename: string; destination: string; label: string; summary?: string; why?: string };
 export type ReviewData = {
@@ -33,7 +34,8 @@ export type ReviewData = {
   files?: FileProposal[]; // holding-space files the AI proposes to file (Process my notes)
   places?: { id: string; label: string }[]; // where a file can go
   system?: { id: string; name: string; version: number }; // the System this run used: lessons can update it
-  suggestions?: SystemSuggestion[]; // "Make this a system?" (every candidate, one card)
+  suggestions?: SystemSuggestion[]; // "Make this a system?" (only for the job just done)
+  work?: { tier: "one_off" | "lessons" | "system"; line: string }; // v8: the work ladder's verdict on this job
   process_nudge?: string; // for the AI: send the process trace (not shown)
   note?: string; // shown when there's nothing else to review
 };
@@ -296,7 +298,7 @@ function brand(vault: string | undefined, right?: string | Node | null): HTMLEle
 function reviewHead(d: ReviewData, misses: boolean): HTMLElement {
   const kind = kindLabel(d.task_types.find((t) => t !== "unclear"));
   const title = d.system?.name ?? d.account?.name ?? kind;
-  const eyebrow = [d.lessons_only ? "Lessons" : "Review", title === kind ? "" : kind, d.system && d.account ? d.account.name : ""].filter(Boolean).join(" · ");
+  const eyebrow = [d.lessons_only ? "Lessons" : "Review", title === kind ? "" : kind, d.system && d.account ? d.account.name : "", d.work?.tier === "one_off" ? "One-off" : ""].filter(Boolean).join(" · ");
   // The receipt without the System part: the title already says which System.
   const receipt = (d.receipt ?? "").split(" · ").filter((x) => !/^System: /.test(x)).join(" · ").replace(/\.$/, "");
   const status = misses ? receipt : [d.note ?? (d.lessons_only ? "" : "Nothing breaks"), receipt].filter(Boolean).join(" · ");
@@ -356,18 +358,25 @@ function whyFold(d: ReviewData): HTMLElement | null {
 }
 
 // ---------- Systems (v7) ----------
-// The 5-row preview: Job · Research · Decisions · Structure · Needs from you, each opening on tap.
-function previewRows(p: SystemPreview): HTMLElement {
-  const row = (label: string, items: string[]) => h("details", { class: "part fold", "data-prev": label },
-    h("summary", {}, h("span", { class: "part-label" }, label), h("span", { class: "part-line" }, items.length ? (label === "Job" ? items[0] : String(items.length)) : "–")),
-    h("ul", {}, ...items.map((x) => h("li", {}, x))));
-  return h("div", { class: "preview" },
-    row("Job", [p.job]), row("Research", p.research), row("Decisions", p.decisions), row("Structure", p.structure), row("Needs from you", p.needs));
+// How a System works, high level then step by step: the outcome you get every time, when it runs, then
+// numbered steps (You give · It researches · It decides · It writes · You add · It checks), each opening on tap.
+function explainBlock(p: SystemPreview, steps = true): HTMLElement {
+  const step = (x: SystemStep, i: number) => {
+    const head = [h("span", { class: "n" }, String(i + 1)), h("span", { class: "s-label" }, x.label), h("span", { class: "s-line" }, x.line)];
+    const more = x.items.length > 1 || (x.items.length === 1 && x.items[0] !== x.line);
+    return h("li", { "data-step": x.key, class: x.key === "give" || x.key === "add" ? "you" : "it" },
+      more ? h("details", { class: "fold step" }, h("summary", {}, ...head), h("ul", {}, ...x.items.map((t) => h("li", {}, t))))
+        : h("div", { class: "step" }, ...head));
+  };
+  return h("div", { class: "explain", "data-explain": "" },
+    h("p", { class: "outcome", "data-outcome": "" }, p.outcome),
+    h("p", { class: "when" }, p.when, p.foot ? h("span", { class: "foot" }, ` · ${p.foot}`) : null),
+    steps ? h("ol", { class: "steps" }, ...p.steps.map(step)) : null);
 }
 
 function suggestionRow(d: ReviewData, s: SystemSuggestion, n: number): HTMLElement {
   const status = h("div", { class: "status" });
-  const prev = previewRows(s.preview);
+  const prev = explainBlock(s.preview);
   prev.hidden = true;
   const previewBtn = btn("Preview", () => { prev.hidden = !prev.hidden; previewBtn.textContent = prev.hidden ? "Preview" : "Hide"; });
   const actions = h("div", { class: "actions" },
@@ -376,7 +385,7 @@ function suggestionRow(d: ReviewData, s: SystemSuggestion, n: number): HTMLEleme
     btn("Skip", () => void skip(), "ghost"),
   );
   const row = h("div", { class: "row suggest", "data-suggest": s.task_type },
-    h("div", { class: "main" }, h("div", { class: "text" }, s.line)), actions, prev, status);
+    h("div", { class: "main" }, h("div", { class: "text" }, s.line), s.reason ? h("div", { class: "sub-line", "data-reason": "" }, s.reason) : null), actions, prev, status);
   const ask = `Make my ${s.label.toLowerCase()} work a Persona System (task type ${s.task_type}). Follow persona-build-system: call system_inputs first.`;
   async function build() {
     lock(actions, true);
@@ -450,17 +459,15 @@ function systemCard(d: SystemCardData) {
       sysHead(d.vault, "Playbook → Systems", "Make Systems"),
       h("p", { class: "receipt", "data-migration": "" }, h("span", { class: "tick" }, "✓"), h("span", {}, `${m.sections} sections → ${d.drafts.length} Systems · ${m.lost} rules lost`)),
       h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${d.drafts.length}`),
-        ...d.drafts.map((x) => h("div", { class: "sys-draft" }, h("div", { class: "title small" }, h("b", {}, x.name), h("span", { class: "ver" }, `v${x.version}`)), previewRows(x.preview), dryFold(x)))),
+        ...d.drafts.map((x) => h("div", { class: "sys-draft" }, h("div", { class: "title small" }, h("b", {}, x.name), h("span", { class: "ver" }, `v${x.version}`)), explainBlock(x.preview), dryFold(x)))),
       save, status,
     );
     return;
   }
   const x = d.drafts[0];
-  const prev = previewRows(x.preview);
-  const fold = h("details", { class: "fold", "data-preview": "" }, h("summary", {}, "Preview"), prev);
   root.replaceChildren(
     sysHead(d.vault, `System · ${x.scope}`, x.name, x.version),
-    fold, dryFold(x),
+    explainBlock(x.preview), dryFold(x),
     save, status,
   );
 }
