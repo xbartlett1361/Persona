@@ -96,7 +96,6 @@ function open(url?: string) {
   if (!url) return;
   app.openLink({ url }).catch(() => window.open(url, "_blank"));
 }
-const vaultLink = (url?: string, label = "Open vault") => (url ? h("button", { class: "link", type: "button", onclick: () => open(url) }, label) : null);
 
 async function copy(text: string, btn: HTMLElement) {
   let ok = false;
@@ -285,12 +284,14 @@ function missesBox(d: ReviewData): HTMLElement | null {
 }
 
 // The head: what this was (System, account or kind of task), then one status line.
-const MARK = '<svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.25" fill="none" stroke="currentColor" stroke-width="1.3"/><text x="10" y="14.6" text-anchor="middle" font-family="Instrument Serif, ui-serif, Georgia, serif" font-size="14" fill="currentColor">P</text></svg>';
 const kindLabel = (t?: string) => (t ? (t.charAt(0).toUpperCase() + t.slice(1)).replace(/_/g, " ") : "Draft");
-function mark(): HTMLElement {
-  const m = h("span", { style: "color: var(--accent); display: inline-flex" });
-  m.innerHTML = MARK;
-  return m;
+// The bar on every card: the logo and the wordmark (they open the vault), then what this card is.
+function brand(vault: string | undefined, right?: string | Node | null): HTMLElement {
+  const lock = h("span", { class: "lockup" }, h("span", { class: "logo", "aria-hidden": "true" }), h("span", { class: "word" }, "persona"));
+  const left = vault
+    ? h("button", { type: "button", class: "lockup-link", title: "Open vault", "aria-label": "Open the Persona vault", onclick: () => open(vault) }, lock, h("span", { class: "go", "aria-hidden": "true" }, "↗"))
+    : lock;
+  return h("div", { class: "bar" }, left, right ? h("span", { class: "eyebrow" }, right) : null);
 }
 function reviewHead(d: ReviewData, misses: boolean): HTMLElement {
   const kind = kindLabel(d.task_types.find((t) => t !== "unclear"));
@@ -300,9 +301,9 @@ function reviewHead(d: ReviewData, misses: boolean): HTMLElement {
   const receipt = (d.receipt ?? "").split(" · ").filter((x) => !/^System: /.test(x)).join(" · ").replace(/\.$/, "");
   const status = misses ? receipt : [d.note ?? (d.lessons_only ? "" : "Nothing breaks"), receipt].filter(Boolean).join(" · ");
   return h("header", { class: "head" },
-    h("div", { class: "eyebrow" }, mark(), eyebrow),
+    brand(d.vault, eyebrow),
     h("div", { class: "title" }, h("h2", {}, title), d.system ? h("span", { class: "ver" }, `v${d.system.version}`) : null),
-    status ? h("p", { class: "receipt", "data-receipt": "" }, misses ? null : h("span", { class: "tick" }, "✓"), h("span", {}, status)) : null,
+    status ? h("p", { class: "receipt tone-mem", "data-receipt": "" }, misses ? null : h("span", { class: "tick" }, "✓"), h("span", {}, status)) : null,
   );
 }
 
@@ -407,8 +408,8 @@ function suggestionRow(d: ReviewData, s: SystemSuggestion, n: number): HTMLEleme
 
 // dry_run_system: the preview and the dry run, one Save. migrate_playbook: one line, the Systems under All, one Approve.
 // The head every System card shares: eyebrow, serif name, version chip.
-function sysHead(eyebrow: string, name: string, version?: number): HTMLElement {
-  return h("header", { class: "head" }, h("div", { class: "eyebrow" }, mark(), eyebrow),
+function sysHead(vault: string | undefined, eyebrow: string, name: string, version?: number): HTMLElement {
+  return h("header", { class: "head" }, brand(vault, eyebrow),
     h("div", { class: "title" }, h("h2", {}, name), version ? h("span", { class: "ver" }, `v${version}`) : null));
 }
 function systemCard(d: SystemCardData) {
@@ -446,12 +447,11 @@ function systemCard(d: SystemCardData) {
   if (d.migration) {
     const m = d.migration;
     root.replaceChildren(
-      sysHead("Playbook → Systems", "Make Systems"),
+      sysHead(d.vault, "Playbook → Systems", "Make Systems"),
       h("p", { class: "receipt", "data-migration": "" }, h("span", { class: "tick" }, "✓"), h("span", {}, `${m.sections} sections → ${d.drafts.length} Systems · ${m.lost} rules lost`)),
       h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${d.drafts.length}`),
         ...d.drafts.map((x) => h("div", { class: "sys-draft" }, h("div", { class: "title small" }, h("b", {}, x.name), h("span", { class: "ver" }, `v${x.version}`)), previewRows(x.preview), dryFold(x)))),
       save, status,
-      h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Open vault ↗")),
     );
     return;
   }
@@ -459,10 +459,9 @@ function systemCard(d: SystemCardData) {
   const prev = previewRows(x.preview);
   const fold = h("details", { class: "fold", "data-preview": "" }, h("summary", {}, "Preview"), prev);
   root.replaceChildren(
-    sysHead(`System · ${x.scope}`, x.name, x.version),
+    sysHead(d.vault, `System · ${x.scope}`, x.name, x.version),
     fold, dryFold(x),
     save, status,
-    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Open vault ↗")),
   );
 }
 
@@ -472,7 +471,7 @@ function interviewCard(d: InterviewData) {
   const answers: { q: string; a: string }[] = [];
   let i = 0;
   const count = h("span", { "data-count": "" });
-  const eyebrow = h("p", { class: "eyebrow" }, mark(), h("span", {}, `Interview · ${d.name}`), h("span", { class: "dot" }, "·"), count);
+  const eyebrow = h("div", {}, brand(undefined, h("span", {}, "Interview · ", count)), h("p", { class: "label sysname" }, d.name));
   const q = h("p", { class: "question", "data-question": "" });
   const input = h("textarea", { rows: "3", "aria-label": "Answer", placeholder: "Answer" }) as HTMLTextAreaElement;
   const status = h("div", { class: "status" });
@@ -521,11 +520,10 @@ function review(d: ReviewData) {
   root.replaceChildren(
     reviewHead(d, !!misses),
     ...([misses].filter(Boolean) as HTMLElement[]),
-    ...(rows.length ? [h("h3", {}, d.lessons.length ? "Save for next time" : "For you")] : []),
+    ...(rows.length ? [h("h3", { class: d.lessons.length || d.files?.length ? "tone-mem" : "tone-sys" }, d.lessons.length ? "Save for next time" : "For you")] : []),
     ...rows.slice(0, room),
     ...(more.length ? [h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${rows.length}`), ...more)] : []),
     ...([callsBlock(d), nextBlock(d), whyFold(d)].filter(Boolean) as HTMLElement[]),
-    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Open vault ↗")),
   );
 }
 
@@ -604,10 +602,10 @@ function profile(d: ProfileData) {
   const budget = { left: d.max_corrections ?? 3, inputs: [] as HTMLInputElement[] };
   const blocks = [...d.parts.map((p) => partBlock(d, p, budget)), ...([conflictsBlock(d)].filter(Boolean) as HTMLElement[])];
   root.replaceChildren(
+    // At most 5 controls before unfolding: the logo opens the vault only when there's room.
+    brand(blocks.length < 5 ? d.vault : undefined, "Profile"),
     h("h2", {}, "What I learned"),
     ...(blocks.length ? blocks : [h("p", { class: "empty" }, d.empty ?? "Nothing yet.")]),
-    // At most 5 controls before unfolding: the Vault link shows when there's room.
-    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), blocks.length < 5 ? vaultLink(d.vault, "Vault") : null),
   );
 }
 
@@ -616,10 +614,10 @@ function rulesCard(d: RulesData) {
   const rows = d.changed.slice(0, 50).map((c) => h("div", { class: "row" },
     h("div", { class: "main" }, h("div", { class: "text" }, c.rule), h("div", { class: "why" }, `${c.before} → ${c.after}`))));
   root.replaceChildren(
+    brand(d.vault, "Rules"),
     h("h2", {}, "Rules tidied"),
     h("p", { class: "receipt" }, `${d.saved} rules · ${d.changed.length} scope${d.changed.length === 1 ? "" : "s"} changed${d.left ? ` · ${d.left} left` : ""}`),
     ...(rows.length ? rows : [h("p", { class: "empty" }, "No scope changed.")]),
-    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
   );
 }
 
@@ -736,10 +734,10 @@ function saveBox(d: SaveData) {
   }
 
   root.replaceChildren(
+    brand(d.vault, "Files"),
     h("h2", {}, "Save"),
     drop, input, list, note, select, saveBtn,
     results,
-    h("footer", {}, h("b", {}, "Persona"), h("span", { class: "spacer" }), vaultLink(d.vault, "Vault")),
   );
 }
 
@@ -748,6 +746,8 @@ function render(data: unknown) {
   const d = data as Data | undefined;
   if (!d || typeof d !== "object" || !("kind" in d)) return;
   rendered = true;
+  // Violet for Systems and performance, amber for memory, lessons and files.
+  root.className = d.kind === "system" || d.kind === "interview" || (d.kind === "review" && d.system) ? "tone-sys" : "tone-mem";
   if (d.kind === "review") review(d);
   else if (d.kind === "profile") profile(d);
   else if (d.kind === "save") saveBox(d);
