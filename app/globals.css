@@ -710,10 +710,11 @@ table.model tr + tr { border-top: 1px solid var(--line); }
 .inbox-row.place-row { grid-template-columns: minmax(0, 1fr); }
 .place-answers { display: flex; gap: 8px; flex-wrap: nowrap; }
 .place-answers .btn { min-height: 48px; flex: 1 1 0; padding: 0 8px; min-width: 0; }
-@media (min-width: 700px) {
-  .inbox-row.place-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-  .place-answers .btn { flex: none; width: 112px; }
-}
+/* The name always gets the full width on its own line; the three answers sit under it. */
+.inbox-row.place-row { gap: 8px; padding: 12px; }
+.place-row .inbox-title { -webkit-line-clamp: unset; display: block; margin: 0; }
+.place-row .inbox-to { margin: 2px 0 0; }
+.place-answers .btn { max-width: 160px; }
 .drawer-more { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
 .drawer-more > summary.btn.icon { width: 48px; height: 48px; min-height: 48px; padding: 0; display: inline-grid; place-items: center; font-size: 20px; }
 .kind-pick select { font-size: 22px; font-weight: 900; }
