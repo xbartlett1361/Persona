@@ -5,6 +5,7 @@ import { storageMode, kv } from "@/lib/kv";
 import { expectedSecret, secretWarnings } from "@/lib/util";
 import { recentErrors, type LoggedError } from "@/lib/repo";
 import { mcpSelfTest } from "@/lib/mcp";
+import { Brand } from "@/components/Brand";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,8 @@ export default async function Home() {
 
   return (
     <main className="home">
-      <h1>Persona</h1>
+      <h1 className="sr-only">Persona</h1>
+      <Brand />
       <p className="muted">Health check for this deployment</p>
       <ul className="health">
         <li>

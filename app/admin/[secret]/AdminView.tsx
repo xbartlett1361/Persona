@@ -2,6 +2,7 @@
 // Workspaces: create (from a starter kit or your own playbook), switch the active
 // one, reset to demo start, and delete permanently.
 import { useCallback, useEffect, useState } from "react";
+import { Brand } from "@/components/Brand";
 
 type W = {
   id: string; name: string; kind: "mine" | "prospect"; kit?: string; owner: string; createdAt: string; deleteAt?: string;
@@ -46,7 +47,7 @@ export default function AdminView({ secret }: { secret: string }) {
   return (
     <main className="admin">
       <header className="top">
-        <div className="brand">Persona <span className="ws-name">Workspaces</span></div>
+        <Brand><span className="ws-name">Workspaces</span></Brand>
         <a className="btn" href={`/vault/${s}`}>Vault</a>
       </header>
       {msg && <div className="notice-ok" role="status">{msg}</div>}

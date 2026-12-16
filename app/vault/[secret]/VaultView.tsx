@@ -31,6 +31,7 @@ import { placeLabel } from "@/lib/files-shared";
 import { AddFileButton, useVaultDrop, DropOverlay, SaveSheet, useSaveSheet, FileStrip, FileDrawer, FilesDrawer, filesAt, bestWork, type FilesEnv } from "./Files";
 import { InboxArea, InboxDrawer, inboxCount } from "./Inbox";
 import { systemTile, SystemDrawer } from "./Systems";
+import { Brand } from "@/components/Brand";
 
 export type { Send } from "./cards";
 
@@ -150,11 +151,10 @@ export default function VaultView({ secret }: { secret: string }) {
   return (
     <main className="vault dash">
       <header className="top">
-        <div className="brand">
-          Persona
+        <Brand>
           {meta && <span className="ws-name">{meta.name}</span>}
           <span className={`live-dot ${online ? "" : "off"}`} role="img" aria-label={online ? "Live" : "Reconnecting"} title={online ? "Live" : "Reconnecting"} />
-        </div>
+        </Brand>
         <div className="actions">
           <details className="menu more">
             <summary className="btn more-btn" aria-label="More" title="More">⋯</summary>

@@ -4,6 +4,7 @@
 // result, and logs every tool call the card makes instead of saving.
 import { useEffect, useRef, useState } from "react";
 import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
+import { Brand } from "@/components/Brand";
 
 type CardSpec = { id: string; title: string; tool: string; html: string; data: object; text: string };
 type LogLine = { card: string; tool: string; args: unknown };
@@ -64,7 +65,7 @@ export default function CardsPreview({ secret, cards }: { secret: string; cards:
   return (
     <main className="admin cards-preview">
       <header className="top">
-        <div className="brand">Persona <span className="ws-name">Cards</span></div>
+        <Brand><span className="ws-name">Cards</span></Brand>
         <a className="btn" href={`/vault/${encodeURIComponent(secret)}`}>Vault</a>
       </header>
       <div className="cards-grid">

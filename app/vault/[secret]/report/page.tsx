@@ -4,6 +4,7 @@ import { loadWorkspace } from "@/lib/repo";
 import { pinned } from "@/lib/scope";
 import { activeWorkspace } from "@/lib/workspaces";
 import { mondayReport } from "@/lib/report";
+import { Brand } from "@/components/Brand";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export default async function ReportPage({ params }: { params: Promise<{ secret:
   return (
     <main className="report">
       <header className="top">
-        <div className="brand">Persona <span className="ws-name">{meta.name}</span></div>
+        <Brand><span className="ws-name">{meta.name}</span></Brand>
         <a className="btn" href={vault}>Vault</a>
       </header>
       <h1>{day(r.from)} – {day(r.to)}</h1>

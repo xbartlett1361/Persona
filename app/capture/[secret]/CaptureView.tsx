@@ -9,6 +9,7 @@ import { Children, useCallback, useEffect, useState, type ReactNode } from "reac
 import { downloadsScript } from "@/lib/mac-scripts";
 import { maskKey, connectUrl } from "@/lib/capture-shared";
 import { InboxModel } from "@/components/InboxModel";
+import { Brand } from "@/components/Brand";
 
 type Key = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number; pingAt?: string };
 type Member = { id: string; name: string; status: string };
@@ -136,7 +137,7 @@ export default function CaptureView({ secret, initialUser, version, install }: {
   return (
     <main className="admin capture">
       <header className="top">
-        <div className="brand">Persona <span className="ws-name">Capture</span></div>
+        <Brand><span className="ws-name">Capture</span></Brand>
         <div className="actions">
           <Help>
             <InboxModel />

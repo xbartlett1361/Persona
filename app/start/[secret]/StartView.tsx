@@ -10,6 +10,7 @@ import { ACCEPT } from "@/lib/extract-shared";
 import { Highlighted } from "../../vault/[secret]/Card";
 import { userId } from "@/lib/names-shared";
 import { findPrompt } from "@/lib/prompt-library";
+import { Brand } from "@/components/Brand";
 
 const MAX_UPLOAD = 4.4 * 1024 * 1024; // Vercel's request limit is 4.5 MB
 
@@ -56,7 +57,7 @@ export default function StartView(p: Props) {
   return (
     <main className="start">
       <header className="bar">
-        <b>Persona</b>
+        <Brand />
       </header>
 
       <div className="wrap">
