@@ -36,12 +36,17 @@ export const shortLabel = (t: string) => (TASK_TYPES[t]?.label ?? t).split(" / "
 export function classifyTask(text: string): string[] {
   const t = text.toLowerCase();
   // "cold email" also matches plain "email": both are kept (cold first, by list order).
-  const hits = Object.entries(TASK_TYPES).filter(([k, v]) => v.keywords.test(t) || (k === "school" && COURSE.test(text))).map(([k]) => k);
+  // The main type is the one the text names first ("Write my essay on why proposals fail" is school work, not a
+  // proposal; "a cold email … inviting them to a call" is a cold email, not call prep). Ties keep list order.
+  const at = (k: string, v: { keywords: RegExp }) => Math.min(...[t.search(v.keywords), k === "school" ? text.search(COURSE) : -1].filter((i) => i >= 0), Infinity);
+  const hits = Object.entries(TASK_TYPES).map(([k, v], n) => ({ k, i: at(k, v), n })).filter((x) => x.i < Infinity).sort((a, b) => a.i - b.i || a.n - b.n).map((x) => x.k);
   const lead = hits.filter((k) => DOMINANT.has(k));
   if (lead.length) return lead;
   let out = hits;
   // A cold email is a first touch, not a reply: "email" (replies, follow-ups to a thread) stays out.
   if (out.includes("cold_email")) out = out.filter((k) => k !== "email");
+  // A cold email that invites them to a call isn't call prep.
+  if (out[0] === "cold_email") out = out.filter((k) => k !== "call_script");
   // Research is a step when something else is being made ("research each agency, then draft cold emails").
   if (out.some((k) => k !== "research")) out = out.filter((k) => k !== "research");
   return out;

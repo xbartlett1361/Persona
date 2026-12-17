@@ -234,3 +234,7 @@ footer { display: flex; align-items: center; gap: 8px; margin-top: 10px; border-
 }
 /* The interview names the System it's building in one small line. */
 .label.sysname { margin: 0 0 4px; }
+
+.head .batch { margin: 2px 0 0; font-size: 13px; opacity: .75; }
+.row.needs-fix .fix-why { margin-top: 4px; font-size: 12.5px; opacity: .8; overflow-wrap: anywhere; }
+.row.needs-fix .fix-why b { color: #ffb3aa; font-weight: 600; }

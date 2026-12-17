@@ -84,13 +84,13 @@ test("the spec's own examples: its self-test passes, and a spec whose check fire
   assert.deepEqual(ok.spec!.never_applies_to.sort(), ["build_prompt", "code", "internal_doc", "proposal", "school"]);
   const broad = parseSpec({ ...GYM, applies_when: { task_types: ["any"] }, never_applies_to: ["school"], checks: [{ type: "must_not_include", pattern: "calendar" }], examples: { fires_on: "A cold email with a calendar link.", does_not_fire_on: "A build prompt for the calendar feature" } });
   assert.ok(!broad.spec);
-  assert.match(broad.errors[0], /fires on its own "does not fire" example \("A build prompt for the calendar feature": says "calendar"\)/);
+  assert.match(broad.errors[0], /^spec\.examples\.does_not_fire_on: its check fires on its own example \("A build prompt for the calendar feature": says "calendar"\)/);
   // Missing parts get plain answers.
-  assert.match(parseSpec(undefined).errors[0], /no spec was sent/);
+  assert.match(parseSpec(undefined).errors[0], /^spec: missing\./);
   assert.match(parseSpec({ ...GYM, applies_when: { task_types: ["any"] }, never_applies_to: [] }).errors.join(" "), /"any" is everywhere/);
-  assert.match(parseSpec({ ...GYM, why: "" }).errors.join(" "), /why is missing/);
-  assert.match(parseSpec({ ...GYM, examples: { fires_on: "x" } }).errors.join(" "), /both fires_on and does_not_fire_on/);
-  assert.match(parseSpec({ ...GYM, applies_when: { task_types: ["telegram"] } }).errors.join(" "), /unknown task_types "telegram"/);
+  assert.match(parseSpec({ ...GYM, why: "" }).errors.join(" "), /spec\.why: missing\. Add one line/);
+  assert.match(parseSpec({ ...GYM, examples: { fires_on: "x" } }).errors.join(" "), /spec\.examples\.does_not_fire_on: missing\. Add situations it must not fire on, e\.g\. "a thank-you note"\./);
+  assert.match(parseSpec({ ...GYM, applies_when: { task_types: ["telegram"] } }).errors.join(" "), /spec\.applies_when\.task_types: unknown "telegram"/);
   assert.equal(appliesTo(ok.spec!), "cold emails to gym owners · fitness/gyms");
 });
 
@@ -106,10 +106,10 @@ test("14. save_lesson without applies_when is rejected; a spec that fails its se
   assert.ok(none.error);
   assert.match(none.text, /^Rejected: a lesson needs its spec with applies_when/);
   const noWhere = await call("save_lesson", { rule: "Keep cold emails short", scope: "team", spec: { why: "Owners skim.", checks: [{ type: "word_limit", max: 90 }], examples: { fires_on: "a", does_not_fire_on: "b" } } });
-  assert.ok(noWhere.error && /the spec has no applies_when/.test(noWhere.text));
+  assert.ok(noWhere.error && /spec\.applies_when: missing/.test(noWhere.text));
   const selfFail = await call("save_lesson", { rule: "Never mention the calendar", scope: "team", spec: { ...GYM, applies_when: { task_types: ["any"] }, never_applies_to: ["school"], checks: [{ type: "must_not_include", pattern: "calendar" }], examples: { fires_on: "A cold email with a calendar link.", does_not_fire_on: "A build prompt for the calendar feature" } } });
   assert.ok(selfFail.error);
-  assert.match(selfFail.text, /^Rejected: its check fires on its own "does not fire" example/);
+  assert.match(selfFail.text, /^Rejected: spec\.examples\.does_not_fire_on: its check fires on its own example/);
   const good = await call("save_lesson", { rule: GYM_RULE, scope: "team", spec: GYM });
   assert.ok(!good.error, good.text);
   assert.match(good.text, /Applies to: cold emails to gym owners/);
@@ -200,7 +200,7 @@ test("review_output: a proposed lesson without a spec isn't proposed; judgment c
   assert.ok(!card.error, card.text);
   assert.match(card.text, /Breaks 1 lesson/);
   assert.match(card.text, /CHECK YOURSELF[^\n]*\n- Does the free offer carry the email, with only one proof point\?/);
-  assert.match(card.text, /NOT PROPOSED[^\n]*\n- "Name the class they run at 6am": no spec was sent/);
+  assert.match(card.text, /NEEDS A FIX[^\n]*\n- "Name the class they run at 6am": spec: missing\./);
   const data = card.data as { lessons: { text: string; spec?: unknown }[] };
   assert.deepEqual(data.lessons.map((l) => l.text), ["Open with their member count"]);
   assert.ok(data.lessons[0].spec);
@@ -234,7 +234,7 @@ test("Tidy my rules: list_rules shows lessons without a spec and Persona's guess
   assert.equal(d.saved, 1);
   assert.deepEqual(d.changed, [{ rule: "Keep cold emails under 90 words", before: "cold emails", after: "cold emails to gym owners" }]);
   assert.equal(d.rejected.length, 1);
-  assert.match(d.rejected[0].why, /fires on its own "does not fire" example/);
+  assert.match(d.rejected[0].why, /spec\.examples\.does_not_fire_on: its check fires on its own example/);
   assert.equal(d.left, 1);
   assert.match(res.text, /SCOPE CHANGED\n- Keep cold emails under 90 words: cold emails → cold emails to gym owners/);
   // Fixed and sent again: nothing left.

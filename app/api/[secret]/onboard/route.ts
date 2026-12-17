@@ -12,6 +12,7 @@ import { takeImport } from "@/lib/google";
 import type { Learned } from "@/lib/prompts";
 
 import { pinned } from "@/lib/scope";
+import { guarded } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300; // Claude can take a minute or two on a big batch of files
@@ -64,4 +65,4 @@ async function postImpl(req: Request, { params }: Ctx) {
 }
 
 // Pinned to the workspace that was active when the request arrived.
-export const POST = (req: Request, ctx: Ctx) => pinned(() => postImpl(req, ctx));
+export const POST = (req: Request, ctx: Ctx) => guarded(() => pinned(() => postImpl(req, ctx)));

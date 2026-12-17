@@ -12,7 +12,7 @@ import { CARD, systemCardText, interviewText, type SystemCardData, type Intervie
 import type { Workspace, Item, Account, Scope, SystemSpec, Run } from "./types";
 import {
   parseSystem, draftSystem, tracedRuns, attributesOf, dryRunText, fixtureAccount, previewOf, bump, specToDecision,
-  playbookSections, ruleLines, lostRules, fromIds, typeLabel, readAttr, resolveSystem, systemMarkdown, MAX_DECISIONS, MAX_RESEARCH, MAX_NEEDS, scopeLabel, skipEntry,
+  playbookSections, ruleLines, lostRules, fromIds, typeLabel, readAttr, resolveSystem, systemMarkdown, MAX_DECISIONS, MAX_RESEARCH, MAX_NEEDS, scopeLabel, skipEntry, decisionLine, decisionCounts,
 } from "./systems";
 import { sameRule } from "./brain";
 
@@ -36,7 +36,7 @@ const systemIn = z.object({
   job: z.string().describe("What it produces, for whom, and what triggers it, in one or two sentences."),
   trigger: z.object({ task_types: z.array(z.string()).describe(`Of: ${types.join(", ")}.`), phrases: z.array(z.string()).optional().describe('e.g. ["growth plan"].') }),
   context_to_load: z.array(z.string()).optional(),
-  ask_first: z.array(z.object({ question: z.string(), unless: z.string().optional().describe('Skip when known: "signal:<axis>" or "brief".') })).optional().describe("Only what can't be found. Resolved per account: known answers are dropped."),
+  ask_first: z.array(z.union([z.string(), z.object({ question: z.string(), unless: z.string().optional().describe('Skip when known: "signal:<axis>" or "brief".') })])).optional().describe("Only what can't be found. Resolved per account: known answers are dropped."),
   research: z.array(z.object({
     step: z.string(), purpose: z.string().describe("Why the step is done. Required."), sources: z.array(z.string()).optional(), output: z.string().optional(),
     depth: z.string().optional(), depth_by_stage: z.record(z.string(), z.string()).optional().describe('e.g. {"new": "full", "returning": "only what changed"}.'),
@@ -57,23 +57,22 @@ const systemIn = z.object({
   structure: z.array(z.object({ section: z.string(), purpose: z.string(), test: z.string().describe("What it must pass."), length: z.string().optional(), from: z.array(z.string()).optional() })).optional(),
   quality_bar: z.array(z.union([z.string(), z.object({ text: z.string(), from: z.array(z.string()).optional() })])).optional().describe("What made the best runs good, testable. Quality, never the look."),
   style_reference: z.string().optional().describe("Optional. A look to match; kept separate from quality."),
-  human_touch: z.array(z.object({ slot: z.string().describe("The [[YOU]] slot."), kind: z.enum(["taste", "relationship", "judgment"]).optional(), goes_to: z.string().describe("Where it goes in the draft."), from: z.array(z.string()).optional() })).optional().describe(`Required, at least one. The draft ends with "What I need from you" (at most ${MAX_NEEDS}).`),
+  human_touch: z.array(z.object({ slot: z.string().describe("The [[YOU]] slot."), kind: z.enum(["taste", "relationship", "judgment"]).optional(), goes_to: z.string().describe("Where it goes in the draft."), from: z.array(z.string()).optional() })).optional().describe(`Required, at least one. Sent with each draft as review_output\'s needs_from_you (at most ${MAX_NEEDS}), never inside the draft.`),
   checks: z.array(z.object({ type: z.string(), max: z.number().optional(), pattern: z.string().optional(), test: z.string().optional() })).optional(),
-  evals: z.array(z.object({ name: z.string().optional(), input: z.string(), rubric: z.array(z.string()).optional(), negative: z.boolean().optional() })).optional().describe("Golden cases from past runs, and at least one negative (a job it must not take)."),
+  evals: z.array(z.union([z.string(), z.object({ name: z.string().optional(), input: z.string(), rubric: z.array(z.string()).optional(), negative: z.boolean().optional() })])).optional().describe("Golden cases from past runs, and at least one negative (a job it must not take)."),
   automation_hint: z.array(z.object({ step: z.string(), mode: z.enum(["fixed", "AI", "human"]) })).optional(),
   provenance: z.object({ runs: z.array(z.string()).optional(), examples: z.array(z.string()).optional(), interview: z.array(z.object({ q: z.string(), a: z.string() })).optional() }).optional(),
 }).describe("The compiled System. No client names or client numbers anywhere: abstract them.");
 
 const preview = (ws: Workspace, sys: SystemSpec, draftId: string, scope: Scope, account: Account): SystemCardData["drafts"][number] => {
   const { resolved } = dryRunText(ws, sys, account);
-  const n = (s: string) => resolved.decisions.filter((x) => x.status === s).length;
   return {
     draft_id: draftId, name: sys.name, version: sys.version, scope: scopeLabel(ws, scope), preview: previewOf(sys),
     dry: {
       account: `${account.name}: ${resolved.diagnosis}`,
-      counts: `${n("applies")} apply · ${n("adapted")} adapted · ${n("doesn't apply")} skip`,
+      counts: decisionCounts(resolved),
       lines: [
-        ...resolved.decisions.map((x) => `${x.status === "applies" ? "Applies" : x.status === "adapted" ? "Adapted" : "Doesn't apply"}: ${x.d.rule} (${x.because})${x.status === "adapted" && x.adapt ? `. How: ${x.adapt}` : ""}`),
+        ...resolved.decisions.map(decisionLine),
         ...resolved.research.map((r) => `Research: ${r.step}${r.depth ? ` (${r.depth})` : ""}`),
         ...resolved.ask.map((q) => `Ask first: ${q}`),
       ],
@@ -232,8 +231,8 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
       title: "Persona System dry run",
       description:
         "Step 6 of persona-build-system, and required before any save. Persona validates the System (it rejects a decision without why, applies_when or if_reason_absent, an empty human_touch, a client name or number, " +
-        `a research step without a purpose, more than ${MAX_RESEARCH} research steps or ${MAX_DECISIONS} decisions), then runs it on an account: the diagnosis, each decision marked applies / adapted (how) / doesn't apply (why), ` +
-        "research sized to the account's stage, and the What I need from you list. The card has one Save.",
+        `a research step without a purpose, more than ${MAX_RESEARCH} research steps or ${MAX_DECISIONS} decisions), then runs it on an account: the diagnosis, each decision marked applies / adapted (how) / check (what decides it) / skip (why), ` +
+        "research sized to the account's stage, and what only the user can add (needs_from_you). The card has one Save.",
       inputSchema: z.object({
         system: systemIn,
         account: z.string().optional().describe("An account to run it on. Leave out to use a fictional one that exercises every adaptation."),
@@ -365,7 +364,8 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     for (const s of sys.structure) add(`${s.section}: ${s.test}`);
     for (const q of sys.quality_bar) add(q.text);
     for (const c of [...sys.checks, ...sys.decisions.flatMap((d) => d.checks ?? [])].filter(verifiable)) add(checkLine(c), (d) => verify(c, d, wordCount(d)));
-    add(`Ends with "What I need from you" (at most ${MAX_NEEDS} items, each saying where it goes)`, (d) => (/what i need from you/i.test(d) ? undefined : "no What I need from you"));
+    // "What I need from you" goes in review_output's needs_from_you, not in the draft: no text search here.
+    add(`Says what only the user can add (at most ${MAX_NEEDS} items, each saying where it goes), in chat and never inside the draft`);
     return out.slice(0, 20);
   };
 

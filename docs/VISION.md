@@ -8,3 +8,10 @@ Systems (v7) are the unit everything below would build on. None of these is buil
 2. **Public directory.** Share a System (its SKILL.md export, with names and numbers already abstracted) for other teams to adopt and adapt.
 3. **More industry playbooks.** Starter Systems per industry, beyond today's two starter kits.
 4. **Team privacy controls.** Finer control over who sees which Systems, runs and process traces.
+
+## Parked during the trust fixes (fixes only, nothing new built)
+
+- **Per-recipient checks for templates.** Fill [First]/[Company] from a list and check each email (today a template is checked once).
+- **Audience from the CRM.** Read the audience from the account's CRM record instead of the task text and brief.
+- **Measured time without the AI's say-so.** Time runs from the vault (start/stop) so "avg of N runs" doesn't depend on the AI reporting effort.minutes.
+- **Owner log filters and export.** Filter /admin's log by run, tool or kind; download it.

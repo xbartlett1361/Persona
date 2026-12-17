@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "pretest": "node scripts/build-cards.mjs && node scripts/build-extension.mjs && node scripts/copy-pdfjs.mjs && node scripts/build-shortcut.mjs",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "PERSONA_MEMORY_MODE=1 tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

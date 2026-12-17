@@ -8,6 +8,7 @@ import { checkText } from "@/lib/check";
 import { accountFor } from "@/lib/learn";
 import { loadWorkspace, logError } from "@/lib/repo";
 import { pinned } from "@/lib/scope";
+import { guarded } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -21,11 +22,13 @@ const reply = (status: number, body: Record<string, unknown>) => Response.json(b
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS });
 }
-export async function GET() {
+export const GET = () => guarded(() => getImpl(), CORS);
+async function getImpl() {
   return reply(403, { ok: false, message: WRITE_ONLY });
 }
 
-export async function POST(req: Request) {
+export const POST = (req: Request) => guarded(() => postImpl(req), CORS);
+async function postImpl(req: Request) {
   const key = await findCaptureKey(bearer(req)).catch(() => undefined);
   if (!key) return reply(401, { ok: false, message: INVALID_KEY });
   return pinned(async () => {

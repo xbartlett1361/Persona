@@ -36,7 +36,7 @@ function samples(vault: string, save: SaveData) {
       { text: "Mention their delivery partner by name", suggested_scope: "account", why: "Specific to this client's setup." },
     ],
     automations: [
-      { title: "Prospect research brief", what_it_saves: "About 20 minutes of tab-hopping per prospect", setup_questions: ["Which sources do you trust most?", "What should the brief always include?"] },
+      { title: "Prospect research brief", what_it_saves: "The tab-hopping before each prospect call", setup_questions: ["Which sources do you trust most?", "What should the brief always include?"] },
       { title: "Pilot pricing table", what_it_saves: "Rebuilding the same table for every proposal", setup_questions: ["What are your standard pilot lengths?"] },
     ],
   };

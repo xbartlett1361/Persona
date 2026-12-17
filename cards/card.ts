@@ -29,7 +29,7 @@ export type ReviewData = {
   misses?: { id: string; title: string; why: string }[]; // lessons this draft breaks (pre-send check)
   misses_line?: string; // "Breaks 1 lesson: price on page 1. Fix?"
   questions?: string[]; // judgment checks, for the AI (not shown on the card)
-  rejected?: { text: string; why: string }[]; // proposed lessons whose spec failed (for the AI; not shown)
+  rejected?: { text: string; why: string }[]; // proposed lessons whose spec failed: shown as "Needs a fix", the rest of the card still works
   fix?: string; // what Fix asks the AI to do
   files?: FileProposal[]; // holding-space files the AI proposes to file (Process my notes)
   places?: { id: string; label: string }[]; // where a file can go
@@ -38,6 +38,7 @@ export type ReviewData = {
   work?: { tier: "one_off" | "lessons" | "system"; line: string }; // v8: the work ladder's verdict on this job
   process_nudge?: string; // for the AI: send the process trace (not shown)
   note?: string; // shown when there's nothing else to review
+  batch?: { template: true; size?: number }; // a template ([First], [Company]) checked once: "Template · sent to 20"
 };
 // dry_run_system / migrate_playbook: the preview, the dry run and one Save.
 export type SystemCardData = {
@@ -142,6 +143,12 @@ const lock = (el: HTMLElement, on: boolean) => el.querySelectorAll("button,selec
 
 function skipped(row: HTMLElement, actions: HTMLElement, status: HTMLElement, what: string) {
   row.classList.add("dim"); actions.remove(); status.textContent = "Skipped"; tell(what);
+}
+
+// A proposed lesson whose spec didn't pass: shown, never saveable, with the reason. The AI resends it fixed.
+function fixRow(r: { text: string; why: string }, n: number): HTMLElement {
+  return h("div", { class: "row needs-fix", "data-needs-fix": String(n) },
+    h("div", { class: "main" }, h("div", { class: "text" }, r.text), h("div", { class: "fix-why" }, h("b", {}, "Needs a fix"), ` · ${r.why.split("; ")[0]}`)));
 }
 
 function lessonRow(d: ReviewData, l: Lesson, n: number): HTMLElement {
@@ -299,12 +306,14 @@ function reviewHead(d: ReviewData, misses: boolean): HTMLElement {
   const kind = kindLabel(d.task_types.find((t) => t !== "unclear"));
   const title = d.system?.name ?? d.account?.name ?? kind;
   const eyebrow = [d.lessons_only ? "Lessons" : "Review", title === kind ? "" : kind, d.system && d.account ? d.account.name : "", d.work?.tier === "one_off" ? "One-off" : ""].filter(Boolean).join(" · ");
+  const batch = d.batch ? `Template${d.batch.size ? ` · sent to ${d.batch.size}` : ""}` : "";
   // The receipt without the System part: the title already says which System.
   const receipt = (d.receipt ?? "").split(" · ").filter((x) => !/^System: /.test(x)).join(" · ").replace(/\.$/, "");
   const status = misses ? receipt : [d.note ?? (d.lessons_only ? "" : "Nothing breaks"), receipt].filter(Boolean).join(" · ");
   return h("header", { class: "head" },
     brand(d.vault, eyebrow),
     h("div", { class: "title" }, h("h2", {}, title), d.system ? h("span", { class: "ver" }, `v${d.system.version}`) : null),
+    batch ? h("p", { class: "batch", "data-batch": "" }, batch) : null,
     status ? h("p", { class: "receipt tone-mem", "data-receipt": "" }, misses ? null : h("span", { class: "tick" }, "✓"), h("span", {}, status)) : null,
   );
 }
@@ -451,7 +460,7 @@ function systemCard(d: SystemCardData) {
   const dryFold = (x: SystemCardData["drafts"][number]) => h("details", { class: "fold", "data-dry": "" },
     h("summary", {}, `Dry run · ${x.dry.counts}`),
     h("p", { class: "why" }, x.dry.account),
-    h("ul", { class: "rules dry" }, ...x.dry.lines.map((l) => h("li", { "data-kind": /^Adapted/.test(l) ? "adapted" : /^Research/.test(l) ? "research" : /^(Skip|Doesn)/.test(l) ? "skip" : "applies" }, l))),
+    h("ul", { class: "rules dry" }, ...x.dry.lines.map((l) => h("li", { "data-kind": /^Adapt/.test(l) ? "adapted" : /^Check/.test(l) ? "check" : /^Research/.test(l) ? "research" : /^(Skip|Doesn)/.test(l) ? "skip" : "applies" }, l))),
     x.dry.needs.length ? h("div", { class: "sub" }, h("h4", {}, "What I need from you"), h("ul", {}, ...x.dry.needs.map((l) => h("li", {}, l)))) : null);
   if (d.migration) {
     const m = d.migration;
@@ -520,6 +529,7 @@ function review(d: ReviewData) {
     ...(d.suggestions ?? []).map((x, i) => suggestionRow(d, x, i + 1)),
     ...(d.files ?? []).map((f, i) => fileRow(d, f, i + 1)),
     ...d.lessons.map((l, i) => lessonRow(d, l, i + 1)),
+    ...(d.rejected ?? []).map((r, i) => fixRow(r, d.lessons.length + i + 1)),
     ...(d.lessons_only ? [] : d.automations.map((a, i) => ideaRow(d, a, i + 1))),
   ];
   const room = Math.max(0, VISIBLE - (misses ? 1 : 0));
@@ -527,7 +537,7 @@ function review(d: ReviewData) {
   root.replaceChildren(
     reviewHead(d, !!misses),
     ...([misses].filter(Boolean) as HTMLElement[]),
-    ...(rows.length ? [h("h3", { class: d.lessons.length || d.files?.length ? "tone-mem" : "tone-sys" }, d.lessons.length ? "Save for next time" : "For you")] : []),
+    ...(rows.length ? [h("h3", { class: d.lessons.length || d.rejected?.length || d.files?.length ? "tone-mem" : "tone-sys" }, d.lessons.length || d.rejected?.length ? "Save for next time" : "For you")] : []),
     ...rows.slice(0, room),
     ...(more.length ? [h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${rows.length}`), ...more)] : []),
     ...([callsBlock(d), nextBlock(d), whyFold(d)].filter(Boolean) as HTMLElement[]),

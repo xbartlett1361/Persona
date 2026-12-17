@@ -13,7 +13,7 @@ export default async function Home() {
   const secret = expectedSecret();
   const warnings = secret ? secretWarnings() : [];
 
-  let db = { ok: false, detail: "not connected: add Upstash Redis in Vercel → Storage, then redeploy" };
+  let db = { ok: false, detail: storageMode === "memory" ? "local test mode (PERSONA_MEMORY_MODE=1): nothing is kept" : "not connected. Open /admin/YOUR_SECRET: it names the variable to add" };
   let errors: LoggedError[] = [];
   if (storageMode === "redis") {
     try {

@@ -15,9 +15,10 @@ import { axesOf, closestAccount, similarity } from "./accounts";
 import { pickFiles, fileRunItems, filesMarkdown } from "./files-context";
 import { playFor, playLine, playMarkdown } from "./model";
 import { systemFor, resolveSystem, systemMarkdown, visibleSystems } from "./systems";
+import { inferAudience, inferStage, OUTREACH, STAGE_LABEL, type Stage } from "./audience";
 
-export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string; pending?: string }; // pending: a name waiting for "account or project?"
-export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run };
+export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string; pending?: string; audience?: string; stage?: Stage }; // pending: a name waiting for "account or project?"
+export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run; skipped: { rule: string; because: string }[] };
 
 const ORDER: Record<string, number> = { profile_section: 0, system: 1, skill: 2, prompt: 3 };
 
@@ -52,6 +53,19 @@ function scrubNames(ws: Workspace, text: string, keep?: string): string {
   return out;
 }
 
+// The run's audience and stage: given > the task text > the account (its group, then its brief).
+export function runScope(req: { task: string; audience?: string; stage?: Stage }, taskTypes: string[], account?: Account) {
+  const given = req.audience?.trim();
+  const fromTask = given ? undefined : inferAudience(req.task);
+  const fromAcct = given || fromTask || !account || account.kind === "project" ? undefined : (account.group && inferAudience(`for ${account.group}`)) || (account.brief ? inferAudience(account.brief) : undefined);
+  const audience = given || fromTask || fromAcct;
+  const audienceFrom = given ? "given" as const : fromTask ? "task" as const : fromAcct ? "account" as const : undefined;
+  const stage = req.stage && OUTREACH_TYPES(taskTypes) ? req.stage : inferStage(req.task, taskTypes);
+  const stageFrom = req.stage && OUTREACH_TYPES(taskTypes) ? "given" as const : stage ? "task" as const : undefined;
+  return { audience, audienceFrom, stage, stageFrom };
+}
+const OUTREACH_TYPES = (t: string[]) => t.some((x) => OUTREACH.has(x)) || !t.length;
+
 export function buildContext(ws: Workspace, req: ContextRequest): ContextResult {
   const { user, task } = req;
   const asked = req.account?.trim();
@@ -85,7 +99,9 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     .sort((a, b) => Number(!a.i.always) - Number(!b.i.always) || ORDER[a.i.type] - ORDER[b.i.type]);
   // Rules: each lesson's spec says where it applies. Only the ones for this task load; the ones that
   // might (right type, another audience) are named; the rest are counted.
-  const ruleCtx: RuleCtx = { taskTypes, account: account ? { slug: account.slug, name: account.name, group: account.group, brief: account.brief, kind: account.kind } : undefined, text: task };
+  // Who it's for and where it sits: passed by the AI, else read from the task, else from the account.
+  const scope = runScope(req, taskTypes, account);
+  const ruleCtx: RuleCtx = { taskTypes, account: account ? { slug: account.slug, name: account.name, group: account.group, brief: account.brief, kind: account.kind } : undefined, text: task, audience: scope.audience, stage: scope.stage };
   const rated = live.filter((i) => i.type === "lesson" && !folded.has(i.id)).map((l) => { const spec = specOf(ws, l); return { l, spec, f: fit(spec, ruleCtx) }; });
   const lessons = rated.filter((r) => r.f.fit === "yes").map((r) => r.l);
   const maybeRules = rated.filter((r) => r.f.fit === "maybe");
@@ -120,7 +136,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const play = account && !project ? playFor(ws, account) : undefined;
 
   const fileSet = pickFiles(ws, user, account?.slug, taskTypes, task);
-  const resolved = sysItem ? resolveSystem(ws, sysItem.system!, { account, taskTypes }) : undefined;
+  const resolved = sysItem ? resolveSystem(ws, sysItem.system!, { account, taskTypes, audience: scope.audience, stage: scope.stage, text: task }) : undefined;
   const used: RunItem[] = [
     ...(sysItem ? [{ id: sysItem.id, type: sysItem.type, title: `${sysItem.system!.name} v${sysItem.system!.version}`, why: "the System for this job" }] : []),
     ...profile.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "your profile" })),
@@ -143,6 +159,9 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const run: Run = {
     id: newId("r-"), user, task, taskType: taskTypes[0] ?? "unclear", account: account?.slug, group: account?.group,
     diagnosis, used, createdAt: now(), play: play?.play.id,
+    ...(scope.audience ? { audience: scope.audience, audienceFrom: scope.audienceFrom } : {}),
+    ...(scope.stage ? { stage: scope.stage, stageFrom: scope.stageFrom } : {}),
+    ...(maybeRules.length ? { maybe: maybeRules.map((r) => r.l.id) } : {}),
     ...(sysItem ? { system: { id: sysItem.id, version: sysItem.system!.version, name: sysItem.system!.name } } : {}),
     matched: match ? { slug: match.account.slug, name: match.account.name, score: match.score } : undefined,
   };
@@ -170,6 +189,11 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   // v8: the Systems this person has (installed from a pack or built), by name, so the AI can use or tune them.
   const mine = sysItem ? [] : visibleSystems(ws, user, accountSlug).sort((a, b) => a.system!.name.localeCompare(b.system!.name)).slice(0, 10);
   if (mine.length) out.push(`Your Systems (each loads by itself for its job; tune one with update_system): ${mine.map((i) => `${i.system!.name} (${i.system!.trigger.task_types.map((t) => TASK_TYPES[t]?.label.split(" / ")[0].toLowerCase() ?? t).join(", ")})`).join(", ")}.`);
+  const scopeLine = [
+    scope.audience ? `For: ${scope.audience}${scope.audienceFrom === "given" ? "" : ` (read from the ${scope.audienceFrom}; pass audience if that's wrong)`}` : taskTypes.some((t) => OUTREACH.has(t)) ? "For: audience unknown (pass audience to get_context and review_output so audience rules apply or skip)" : "",
+    scope.stage ? `Stage: ${STAGE_LABEL[scope.stage].replace(/^a /, "")}${scope.stageFrom === "given" ? "" : " (read from the task)"}` : "",
+  ].filter(Boolean).join(" · ");
+  if (scopeLine) out.push(scopeLine);
   out.push(`Run ID: ${run.id} (pass it to review_output after the draft, and to record_outcome when the user reports how this went)`);
   out.push(
     "",
@@ -242,7 +266,8 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     `- Rules applied: <list the lessons and playbook rules you actually used, each lesson as worded above>`,
   );
 
-  return { markdown: out.join("\n"), account, used, taskTypes, run };
+  const skipped = (resolved?.decisions ?? []).filter((x) => x.status === "skip").map((x) => ({ rule: x.d.rule, because: x.because }));
+  return { markdown: out.join("\n"), account, used, taskTypes, run, skipped };
 }
 
 type Rated = { l: Item; spec: ReturnType<typeof specOf> };

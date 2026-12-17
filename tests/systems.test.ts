@@ -10,6 +10,7 @@ import { unzipSync, strFromU8 } from "fflate";
 import {
   parseSystem, draftSystem, resolveSystem, resolveDecision, attributesOf, suggestions, exportSkill, skillName, skillDescription, ladder,
   systemFor, scrub, MAX_NEEDS, exportZip,
+  countMovingParts,
 } from "../lib/systems";
 import type { Item, Run, Workspace, SystemSpec, ProcessTrace, Account } from "../lib/types";
 import { realWs, item, account, tools, spec } from "./helpers";
@@ -103,22 +104,24 @@ test("v7 1. a first draft of a kind of job without process gets a nudge; the tra
   assert.doesNotMatch(card2.text, /PROCESS TRACE NEEDED/);
 });
 
-// A third proposal with its own research step and decision: three runs, ~2 hrs each, 4 moving parts.
+// A third proposal: three runs averaging 110 measured minutes, and 4 moving parts (countMovingParts: 1 input +
+// 2 research steps + 1 file produced).
 const third = (p: Partial<Run> = {}) => run({ id: "r-c3", account: "juniper-clinic", task: "Draft a proposal for Juniper Clinic", createdAt: ago(3),
-  process: trace({ research_steps: [{ step: "Check their reviews", why: "Patients name the problem the owner won't" }], decisions: [{ choice: "Put the price on page 1", reason: "Owners decide on price first" }] }), ...p });
+  process: trace({ research_steps: [{ step: "Check their reviews", why: "Patients name the problem the owner won't" }, { step: "Read their booking page", why: "See what they sell first" }], effort: { turns: 6, minutes: 110, files: 1 }, decisions: [{ choice: "Put the price on page 1", reason: "Owners decide on price first" }] }), ...p });
 
 test("v8 1. the work ladder: one-off, lessons or System, from repetition, time and moving parts", () => {
   const ws = trustWs();
   // Two proposals: client work that hasn't repeated enough → lessons, no System.
   let l = ladder(ws, "proposal");
   assert.equal(l.tier, "lessons");
-  assert.equal(l.line, "Lessons only: 2 in 60 days");
+  assert.equal(l.line, "Lessons only: 2 runs in 60 days");
   assert.deepEqual(suggestions(ws, "xander"), []);
   // A third, slow, with 4 moving parts that change per account → System.
   ws.runs.push(third());
   l = ladder(ws, "proposal");
   assert.equal(l.tier, "system");
-  assert.equal(l.line, "3 in 60 days · ~2 hrs each · 4 moving parts · changes per account");
+  assert.equal(l.line, "3 runs in 60 days · ~2 hrs avg of 3 runs · 4 moving parts · changes per account");
+  assert.equal(l.parts, countMovingParts(third()), "the threshold and the card use the same count");
   const s = suggestions(ws, "xander");
   assert.equal(s.length, 1);
   assert.equal(s[0].line, "Make this a system? Proposal");
@@ -198,7 +201,7 @@ test("v8 4. the review card: one suggestion, for this job only, explained; a wid
   const sug = (card.data as { suggestions: { task_type: string; line: string; reason: string; preview: { outcome: string; when: string; steps: unknown[] } }[] }).suggestions;
   assert.equal(sug.length, 1, "only the job just done");
   assert.equal(sug[0].task_type, "proposal");
-  assert.match(sug[0].reason, /^4 in 60 days · ~2 hrs each/);
+  assert.match(sug[0].reason, /^4 runs in 60 days · ~2 hrs avg of 3 runs · 4 moving parts/);
   assert.deepEqual(Object.keys(sug[0].preview), ["outcome", "when", "steps", "foot"]);
   assert.match(card.text, /MAKE THIS A SYSTEM\?[^]*Every time: One proposal[^]*1\. It researches/);
   // The widget: one-off. A code-only lesson is dropped; a general one is kept (one at most); no automations.
@@ -285,8 +288,8 @@ test("v7 4. the key test: A (high trust) got dinner invites, B (low trust) got a
   const dry = await call("dry_run_system", { system: SYS(), account: "Kestrel Freight" });
   assert.ok(!dry.error, dry.text);
   const card = (dry.data as { drafts: { draft_id: string; dry: { lines: string[]; counts: string; needs: string[] } }[] }).drafts[0];
-  assert.ok(card.dry.lines.some((l) => l.startsWith(`Adapted: ${DINNER} (trust is low, not high). How: When trust is low: send a cold email with a free audit first`)), card.dry.lines.join("\n"));
-  assert.equal(card.dry.counts, "1 apply · 1 adapted · 0 skip");
+  assert.ok(card.dry.lines.some((l) => l.startsWith(`Adapt: ${DINNER} (trust is low, not high). How: When trust is low: send a cold email with a free audit first`)), card.dry.lines.join("\n"));
+  assert.equal(card.dry.counts, "1 apply · 1 adapt · 0 check · 0 skip");
   assert.deepEqual(card.dry.needs, ["The personal opener → the first line"]);
   // Saving needs the dry run.
   assert.match((await call("save_system", { draft_id: "sd-nope" })).text, /^Rejected: no dry run/);
@@ -302,13 +305,13 @@ test("v7 5. get_context returns the System resolved for the account, and nothing
   const hi = buildContext(ws, { user: "xander", task: "Draft a proposal for Juniper Clinic", account: "Juniper Clinic" });
   assert.match(hi.markdown, /## System: Proposal PDF v1 \(follow it for this task\)/);
   assert.match(hi.markdown, new RegExp(`APPLIES · ${DINNER} \\(trust: high\\)`));
-  assert.match(hi.markdown, /End the draft with "What I need from you" \(at most 7/);
+  assert.match(hi.markdown, /### What I need from you \(for the user in chat, never inside the draft\): send these as review_output's needs_from_you, at most 7/);
   assert.match(hi.markdown, /- The personal opener → the first line/);
   assert.doesNotMatch(hi.markdown, /### Proposal\n- Put the price/, "the section it came from doesn't load twice");
   assert.deepEqual(hi.run.system, { id: "sys-1", version: 1, name: "Proposal PDF" });
   assert.match(hi.markdown.split("\n")[0], /System: Proposal PDF v1/);
   const lo = buildContext(ws, { user: "xander", task: "Draft a proposal for Kestrel Freight", account: "Kestrel Freight" });
-  assert.match(lo.markdown, new RegExp(`ADAPTED · ${DINNER} \\(trust is low, not high\\)`));
+  assert.match(lo.markdown, new RegExp(`ADAPT · ${DINNER} \\(trust is low, not high\\)`));
   assert.match(lo.markdown, /Adapt: When trust is low: send a cold email with a free audit first/);
   // The brief is known: "ask first … unless brief" is dropped.
   assert.doesNotMatch(lo.markdown, /What did they say on the call\?/);

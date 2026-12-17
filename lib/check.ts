@@ -7,6 +7,7 @@ import { contentWords, norm, sameRule } from "./brain";
 import { cleanBody, sentences, TOPICS } from "./learn";
 import { canSee } from "./context";
 import { specOf, fit, looksLike, verify, verifiable, rank, type RuleCtx } from "./specs";
+import { ifScope } from "./audience";
 
 export type Miss = { id: string; title: string; why: string };
 // A judgment check: never flagged by keyword match; the AI is asked.
@@ -144,8 +145,16 @@ export function check(ws: Workspace, lessons: Item[], text: string, ctx: RuleCtx
   const out: Miss[] = [];
   const questions: Question[] = [];
   if (d.body.trim()) {
-    const on = lessons.map((l) => ({ l, spec: specOf(ws, l) }))
-      .filter(({ spec }) => fit(spec, { ...ctx, text: [ctx.text, d.body].filter(Boolean).join("\n") }).fit === "yes" && looksLike(spec, d.raw, d.words));
+    const rated = lessons.map((l) => ({ l, spec: specOf(ws, l) }))
+      .map((x) => ({ ...x, f: fit(x.spec, { ...ctx, text: [ctx.text, d.body].filter(Boolean).join("\n") }) }))
+      .filter(({ spec }) => looksLike(spec, d.raw, d.words));
+    const on = rated.filter((x) => x.f.fit === "yes");
+    // Scope Persona can't tell (audience or stage unknown): a failing check becomes a question, never a banner.
+    // "Is this for gym owners? If so, it's 141 words (limit 80)."
+    for (const { l, spec, f } of rated.filter((x) => x.f.fit === "maybe")) {
+      const why = runChecks(l, spec, d, true);
+      if (why) questions.push({ id: l.id, title: l.title, test: `${ifScope(f.why)} If so, ${because(why)}.` });
+    }
     // Two word limits: the most specific rule wins (account > segment > team), then the newer one.
     const limits = on.filter(({ spec }) => spec.checks.some((c) => c.type === "word_limit"))
       .sort((a, b) => rank(b.l, b.spec) - rank(a.l, a.spec) || b.l.createdAt.localeCompare(a.l.createdAt));
@@ -160,6 +169,9 @@ export function check(ws: Workspace, lessons: Item[], text: string, ctx: RuleCtx
   return { misses: out, questions };
 }
 
+// "141 words (limit 80)" -> "it's 141 words (limit 80)"; 'says "calendar"' -> 'it says "calendar"'.
+const because = (why: string) => /^\d/.test(why) ? `it's ${why}` : /^(says|no )/.test(why) ? `it ${why.startsWith("no ") ? `has ${why}` : why}` : why;
+
 function runChecks(l: Item, spec: RuleSpec, d: Draft, withLimit: boolean): string | undefined {
   for (const c of spec.checks) {
     if (c.type === "word_limit" && !withLimit) continue;
@@ -171,7 +183,7 @@ function runChecks(l: Item, spec: RuleSpec, d: Draft, withLimit: boolean): strin
 
 function ctxFor(ws: Workspace, run: Run): RuleCtx {
   const a = run.account ? ws.accounts.find((x) => x.slug === run.account) : undefined;
-  return { taskTypes: run.taskType && run.taskType !== "unclear" ? [run.taskType] : [], account: a ? { slug: a.slug, name: a.name, group: a.group, brief: a.brief, kind: a.kind } : undefined, text: run.task };
+  return { taskTypes: run.taskType && run.taskType !== "unclear" ? [run.taskType] : [], account: a ? { slug: a.slug, name: a.name, group: a.group, brief: a.brief, kind: a.kind } : undefined, text: run.task, audience: run.audience, stage: run.stage };
 }
 
 // After a draft: the lessons that were in this run's context.
@@ -180,7 +192,7 @@ export function checkRun(ws: Workspace, run: Run | undefined, draft: string | un
 }
 export function checkRunFull(ws: Workspace, run: Run | undefined, draft: string | undefined, ai?: { lesson: string; why?: string }[]): { misses: Miss[]; questions: Question[] } {
   if (!run) return { misses: [], questions: [] };
-  const ids = new Set(run.used.filter((u) => u.type === "lesson").map((u) => u.id));
+  const ids = new Set([...run.used.filter((u) => u.type === "lesson").map((u) => u.id), ...(run.maybe ?? [])]);
   const lessons = ws.items.filter((i) => ids.has(i.id) && live(i));
   return check(ws, lessons, draft ?? "", ctxFor(ws, run), ai);
 }

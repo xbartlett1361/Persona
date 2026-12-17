@@ -3,6 +3,7 @@
 // starting draft (from process traces, by contrasting runs), validates what the AI compiles, resolves a
 // System for one account or project, decides when to suggest one, and exports it as a SKILL.md bundle.
 // Pure functions over the workspace: no storage, safe in the browser.
+import { audienceFit, ifScope, STAGE_LABEL, type Stage } from "./audience";
 import type { Workspace, Item, Account, Run, Scope, RuleCheck, RuleSpec, SystemSpec, SysDecision, SysNeed, ProcessTrace, Attributes } from "./types";
 import { TASK_TYPES, NON_CLIENT, classifyTask, shortLabel } from "./routing";
 import { toType, alternatives, specOf, verify, wordCount, checkLine, SPEC_TYPES } from "./specs";
@@ -158,7 +159,7 @@ export function parseSystem(input: SystemInput | undefined, ws: Workspace, prev?
     ...(froms(h?.from).length ? { from: froms(h.from) } : {}),
   })).filter((h) => h.slot);
   if (!human_touch.length) errors.push("human_touch is empty: list what only the user can add (their [[YOU]] lines and the What I need from you items)");
-  const evals = list<Record<string, unknown>>(input.evals).map((e, i) => ({ name: str(e?.name, 80) || `Case ${i + 1}`, input: str(e?.input, 600), rubric: list<string>(e?.rubric).map((r) => str(r, 200)).filter(Boolean), ...(e?.negative ? { negative: true } : {}) })).filter((e) => e.input);
+  const evals = list<unknown>(input.evals).map((x) => (typeof x === "string" ? { input: x } : (x ?? {})) as Record<string, unknown>).map((e, i) => ({ name: str(e?.name, 80) || `Case ${i + 1}`, input: str(e?.input, 600), rubric: list<string>(e?.rubric).map((r) => str(r, 200)).filter(Boolean), ...(e?.negative ? { negative: true } : {}) })).filter((e) => e.input);
   if (!evals.length) errors.push("evals is empty: add golden cases (past inputs → rubric)");
   else if (!evals.some((e) => e.negative)) errors.push("evals needs at least one negative case (a job this System must not take, e.g. a build prompt)");
   const ask_first = list<unknown>(input.ask_first).map((q) => (typeof q === "string" ? { question: str(q, 200) } : { question: str((q as Record<string, unknown>)?.question, 200), ...(str((q as Record<string, unknown>)?.unless) ? { unless: str((q as Record<string, unknown>).unless, 60) } : {}) })).filter((q) => q.question);
@@ -177,7 +178,6 @@ export function parseSystem(input: SystemInput | undefined, ws: Workspace, prev?
     changelog: prev?.changelog ?? [{ version: 1, diff: "First version", at: new Date().toISOString() }],
     ...(prev?.uses ? { uses: prev.uses } : {}),
     ...(prev?.tests ? { tests: prev.tests } : {}),
-    ...(prev?.roi ? { roi: prev.roi } : {}),
     ...(prev?.pack ? { pack: prev.pack } : {}),
   };
   // No client names or client numbers anywhere a person reads.
@@ -200,21 +200,18 @@ export function visibleSystems(ws: Workspace, user: string, accountSlug?: string
     && (i.scope === "team" || (i.scope === "me" && i.owner === user) || (!!accountSlug && i.scope === `account:${accountSlug}`)));
 }
 
-// The System whose trigger matches: by task type, or by a trigger phrase or its name in the task.
-// Never for a build prompt, code or other non-client work it wasn't built for. Account > yours > team.
+// The System for this job: by the run's main task type only, so a cold email gets the Cold email System and
+// nothing else (a cold email that mentions a discovery call once loaded Call prep). A trigger phrase or the
+// System's name only picks one when the task's type is unclear. Never for non-client work it wasn't built for.
+// Account > yours > team, then the newest.
 export function systemFor(ws: Workspace, user: string, taskTypes: string[], task: string, accountSlug?: string): Item | undefined {
   const low = task.toLowerCase();
-  const off = taskTypes.filter((t) => NON_CLIENT.has(t));
+  const main = taskTypes.find((t) => t && t !== "unclear");
   const rank = (i: Item) => (i.scope.startsWith("account:") ? 3 : i.scope === "me" ? 2 : 1);
   return visibleSystems(ws, user, accountSlug)
     .filter((i) => {
       const s = i.system!;
-      // "An essay about proposals" is school work: a proposal System stays out unless it was built for school too.
-      if (off.some((t) => !s.trigger.task_types.includes(t))) return false;
-      if (s.trigger.task_types.some((t) => taskTypes.includes(t))) return true;
-      // A phrase or the name only picks a System when the task's type is unclear: a cold email that
-      // mentions a call doesn't load the Call prep System.
-      if (taskTypes.some((t) => t !== "unclear" && !NON_CLIENT.has(t))) return false;
+      if (main) return s.trigger.task_types.includes(main);
       return [...s.trigger.phrases, s.name].some((p) => p.trim().length >= 4 && low.includes(p.toLowerCase()));
     })
     .sort((a, b) => rank(b) - rank(a) || b.updatedAt.localeCompare(a.updatedAt))[0];
@@ -222,7 +219,12 @@ export function systemFor(ws: Workspace, user: string, taskTypes: string[], task
 
 // ---------- resolving a System for one account or project ----------
 
-export type DecisionState = { d: SysDecision; status: "applies" | "adapted" | "doesn't apply"; because: string; adapt?: string };
+// Each decision gets one status for this run, with a reason:
+//   applies  - its applies_when matches (task type, audience, stage, account attributes)
+//   adapted  - its reason doesn't hold here (an attribute differs or isn't known): the adaptation is stated
+//   skip     - not for this run (another task type, audience or stage): shown on /admin only, never in get_context
+//   check    - it depends on something Persona can't tell (the audience): "applies only if the audience is gym owners"
+export type DecisionState = { d: SysDecision; status: "applies" | "adapted" | "skip" | "check"; because: string; adapt?: string };
 export type Resolved = {
   diagnosis: string;
   stage: string;
@@ -231,16 +233,35 @@ export type Resolved = {
   ask: string[];
   needs: SysNeed[];
 };
+export type RunScope = { audience?: string; stage?: Stage; text?: string };
 
 const ALWAYS = "always for this job";
-export function resolveDecision(d: SysDecision, attrs: Attributes, taskTypes: string[], known: boolean): DecisionState {
+const stageWords = (st: string[]) => st.map((x) => STAGE_LABEL[x as Stage] ?? x).join(" or ");
+export function resolveDecision(d: SysDecision, attrs: Attributes, taskTypes: string[], known: boolean, run: RunScope = {}): DecisionState {
   const tt = taskTypes.filter((t) => t !== "unclear");
   const types = d.applies_when.task_types ?? [];
-  if (tt.length && types.length && !types.includes("any") && !tt.some((t) => types.includes(t))) return { d, status: "doesn't apply", because: `only for ${types.map(shortLabel).join(", ")}` };
+  // Decisions written for another task type never load: a plan-PDF decision on a cold email is a SKIP, not a CHECK.
+  if (tt.length && types.length && !types.includes("any") && !tt.some((t) => types.includes(t))) return { d, status: "skip", because: `for ${types.map(shortLabel).join(", ")}, not ${shortLabel(tt[0])}` };
   const never = tt.find((t) => d.never_applies_to?.includes(t));
-  if (never) return { d, status: "doesn't apply", because: `never for ${shortLabel(never)}` };
+  if (never) return { d, status: "skip", because: `never for ${shortLabel(never)}` };
+  const hit: string[] = [];
+  // Stage (outreach): a follow-up decision skips a first touch; unknown stage is a question.
+  const st = d.applies_when.stage;
+  if (st?.length) {
+    if (run.stage && !st.includes(run.stage)) return { d, status: "skip", because: `for ${stageWords(st)}; this is ${STAGE_LABEL[run.stage]}` };
+    if (!run.stage) return { d, status: "check", because: `applies only if this is ${stageWords(st)}` };
+    hit.push(STAGE_LABEL[run.stage]);
+  }
+  // Audience: known and different -> skip; unknown -> check.
+  const aud = d.applies_when.audience?.trim();
+  if (aud) {
+    const f = audienceFit(aud, run.audience);
+    if (f === "no") return { d, status: "skip", because: `for ${aud}; this is for ${run.audience}` };
+    if (f === "unknown") return { d, status: "check", because: `applies only if the audience is ${aud}` };
+    hit.push(`audience: ${run.audience}`);
+  }
   const want = Object.entries(d.applies_when.attributes ?? {});
-  const miss: string[] = [], unknown: string[] = [], hit: string[] = [];
+  const miss: string[] = [], unknown: string[] = [];
   for (const [k, v] of want) {
     const have = readAttr(attrs, k);
     if (have === undefined) unknown.push(k.replace(/_/g, " "));
@@ -252,12 +273,12 @@ export function resolveDecision(d: SysDecision, attrs: Attributes, taskTypes: st
   return { d, status: "applies", because: hit.length ? hit.join("; ") : ALWAYS };
 }
 
-export function resolveSystem(ws: Workspace, sys: SystemSpec, ctx: { account?: Account; taskTypes: string[] }): Resolved {
+export function resolveSystem(ws: Workspace, sys: SystemSpec, ctx: { account?: Account; taskTypes: string[] } & RunScope): Resolved {
   const attrs = attributesOf(ws, ctx.account);
   const axes = ws.config.axes ?? [];
   const sig = ctx.account && ctx.account.kind !== "project" ? axes.filter((a) => ctx.account!.signals?.[a.id]).map((a) => `${a.name}: ${ctx.account!.signals[a.id]}`) : [];
   const stage = attrs.stage ?? "new";
-  const decisions = sys.decisions.map((d) => resolveDecision(d, attrs, ctx.taskTypes, !!ctx.account));
+  const decisions = sys.decisions.map((d) => resolveDecision(d, attrs, ctx.taskTypes, !!ctx.account, ctx));
   const ask: string[] = [];
   for (const q of sys.ask_first) {
     const u = q.unless?.toLowerCase();
@@ -279,7 +300,15 @@ export function resolveSystem(ws: Workspace, sys: SystemSpec, ctx: { account?: A
   };
 }
 
-const STATUS = { applies: "APPLIES", adapted: "ADAPTED", "doesn't apply": "DOESN'T APPLY" } as const;
+export const STATUS = { applies: "APPLIES", adapted: "ADAPT", skip: "SKIP", check: "CHECK" } as const;
+const WORD = { applies: "Applies", adapted: "Adapt", skip: "Skip", check: "Check" } as const;
+// One line per decision, for the System card's dry run: "Applies: rule (because)".
+export const decisionLine = (x: DecisionState) =>
+  `${WORD[x.status]}: ${x.d.rule} (${x.because})${x.status === "adapted" && x.adapt ? `. How: ${x.adapt}` : x.status === "check" && x.d.if_reason_absent ? `. If not: ${x.d.if_reason_absent}` : ""}`;
+export const decisionCounts = (r: Resolved) => {
+  const n = (s: DecisionState["status"]) => r.decisions.filter((x) => x.status === s).length;
+  return `${n("applies")} apply · ${n("adapted")} adapt · ${n("check")} check · ${n("skip")} skip`;
+};
 // A sentence without its closing mark, so "… problem." + ". Why:" doesn't read "problem.. Why:".
 const bare = (t: string) => t.trim().replace(/[.;:,]+$/, "");
 
@@ -293,15 +322,15 @@ export function systemMarkdown(item: Item, r: Resolved, withDiagnosis = true): s
     out.push(`### Research (sized for a ${r.stage} account)`);
     r.research.forEach((x, i) => out.push(`${i + 1}. ${bare(x.step)}. Why: ${bare(x.purpose)}${x.sources.length ? ` · Sources: ${x.sources.join(", ")}` : ""}${x.output ? ` · Output: ${x.output}` : ""}${x.depth ? ` · Depth: ${x.depth}` : ""}${x.skip_when ? ` · Skip when: ${x.skip_when}` : ""}`));
   }
-  if (r.decisions.length) {
-    out.push("### Decisions (apply, adapt as stated, or skip; never drop one silently)");
-    for (const x of r.decisions.filter((x) => x.status !== "doesn't apply")) {
-      out.push(`- ${STATUS[x.status]} · ${bare(x.d.rule)}${x.because === ALWAYS ? "" : ` (${x.because})`}. Why: ${x.d.why}`);
+  // Skipped decisions stay out of get_context (they're for another job, audience or stage); /admin lists them.
+  const shown = r.decisions.filter((x) => x.status !== "skip");
+  if (shown.length) {
+    out.push("### Decisions (each marked for this run: APPLIES, ADAPT as stated, or CHECK first)");
+    for (const x of shown) {
+      out.push(`- ${STATUS[x.status]} · ${bare(x.d.rule)} (${x.because === ALWAYS ? "always for this job" : x.because}). Why: ${x.d.why}`);
       if (x.status === "adapted" && x.adapt) out.push(`  Adapt: ${x.adapt}`);
+      if (x.status === "check") out.push(`  If it doesn't apply: ${x.d.if_reason_absent}`);
     }
-    // Ones that don't apply: named on one line, so none is dropped silently.
-    const skip = r.decisions.filter((x) => x.status === "doesn't apply");
-    if (skip.length) out.push(`- ${STATUS["doesn't apply"]}: ${skip.map((x) => `${bare(x.d.rule)} (${x.because})`).join("; ")}`);
   }
   if (s.structure.length) {
     out.push("### Structure");
@@ -310,24 +339,32 @@ export function systemMarkdown(item: Item, r: Resolved, withDiagnosis = true): s
   if (s.quality_bar.length) out.push("### Quality bar (match the quality, not the look)", ...s.quality_bar.map((q) => `- ${q.text}`));
   if (s.style_reference) out.push(`Style reference (optional; never copy the look): ${s.style_reference}`);
   if (s.checks.length) out.push(`Checks: ${s.checks.map(checkLine).join("; ")}`);
-  out.push(`### End the draft with "What I need from you" (at most ${MAX_NEEDS}, each saying where it goes)`, ...r.needs.map((n) => `- ${n.slot} → ${n.goes_to}`));
+  out.push(`### What I need from you (for the user in chat, never inside the draft): send these as review_output's needs_from_you, at most ${MAX_NEEDS}, each saying where it goes`, ...r.needs.map((n) => `- ${n.slot} → ${n.goes_to}`));
   return out;
 }
 
 // ---------- process traces ----------
 
-export function parseProcess(v: unknown): ProcessTrace | undefined {
+// What the AI reasonably sends is accepted: a plain string in a list whose items need one text field becomes that
+// item ("Searched their site" -> {step: "Searched their site"}). Each fix-up is noted (for /admin) in `notes`.
+const ONE_FIELD: Record<string, string> = { inputs_used: "what", research_steps: "step", user_instructions: "text", human_inputs: "what" };
+export function parseProcess(v: unknown, notes: string[] = []): ProcessTrace | undefined {
   if (!v || typeof v !== "object") return undefined;
   const p = v as Record<string, unknown>;
   const e = (p.effort ?? {}) as Record<string, unknown>;
   const n = (x: unknown) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.min(100000, Math.round(Number(x))) : undefined);
+  const items = (k: string): Record<string, unknown>[] => list<unknown>(p[k]).map((x, i) => {
+    if (typeof x !== "string") return (x ?? {}) as Record<string, unknown>;
+    if (ONE_FIELD[k]) notes.push(`process.${k}[${i}]: a plain string, stored as {${ONE_FIELD[k]}}`);
+    return ONE_FIELD[k] ? { [ONE_FIELD[k]]: x } : {};
+  });
   const t: ProcessTrace = {
-    inputs_used: list<Record<string, unknown>>(p.inputs_used).map((x) => ({ what: str(x?.what, 200), source: str(x?.source, 200) })).filter((x) => x.what).slice(0, 30),
-    research_steps: list<Record<string, unknown>>(p.research_steps).map((x) => ({ step: str(x?.step, 200), ...(str(x?.tool) ? { tool: str(x.tool, 60) } : {}), why: str(x?.why, 300), ...(str(x?.found) ? { found: str(x.found, 400) } : {}) })).filter((x) => x.step).slice(0, 30),
-    user_instructions: list<Record<string, unknown>>(p.user_instructions).map((x) => ({ text: str(x?.text, 600), why: str(x?.why, 300) || "(guess)" })).filter((x) => x.text).slice(0, 30),
-    corrections: list<Record<string, unknown>>(p.corrections).map((x) => ({ before: str(x?.before, 300), after: str(x?.after, 300), why: str(x?.why, 300) || "(guess)" })).filter((x) => x.before || x.after).slice(0, 30),
-    decisions: list<Record<string, unknown>>(p.decisions).map((x) => ({ choice: str(x?.choice, 300), ...(list<string>(x?.alternatives).length ? { alternatives: list<string>(x.alternatives).map((a) => str(a, 120)).slice(0, 5) } : {}), reason: str(x?.reason, 300), ...(str(x?.attribute) ? { attribute: str(x.attribute, 60) } : {}) })).filter((x) => x.choice).slice(0, 30),
-    human_inputs: list<Record<string, unknown>>(p.human_inputs).map((x) => (typeof x === "string" ? { what: str(x, 300) } : { what: str(x?.what, 300), ...(str(x?.why) ? { why: str(x.why, 200) } : {}) })).filter((x) => x.what).slice(0, 20),
+    inputs_used: items("inputs_used").map((x) => ({ what: str(x?.what, 200), source: str(x?.source, 200) || "unknown" })).filter((x) => x.what).slice(0, 30),
+    research_steps: items("research_steps").map((x) => ({ step: str(x?.step, 200), ...(str(x?.tool) ? { tool: str(x.tool, 60) } : {}), why: str(x?.why, 300), ...(str(x?.found) ? { found: str(x.found, 400) } : {}) })).filter((x) => x.step).slice(0, 30),
+    user_instructions: items("user_instructions").map((x) => ({ text: str(x?.text, 600), why: str(x?.why, 300) || "(guess)" })).filter((x) => x.text).slice(0, 30),
+    corrections: items("corrections").map((x) => ({ before: str(x?.before, 300), after: str(x?.after, 300), why: str(x?.why, 300) || "(guess)" })).filter((x) => x.before || x.after).slice(0, 30),
+    decisions: items("decisions").map((x) => ({ choice: str(x?.choice, 300), ...(list<string>(x?.alternatives).length ? { alternatives: list<string>(x.alternatives).map((a) => str(a, 120)).slice(0, 5) } : {}), reason: str(x?.reason, 300), ...(str(x?.attribute) ? { attribute: str(x.attribute, 60) } : {}) })).filter((x) => x.choice).slice(0, 30),
+    human_inputs: items("human_inputs").map((x) => ({ what: str(x?.what, 300), ...(str(x?.why) ? { why: str(x.why, 200) } : {}) })).filter((x) => x.what).slice(0, 20),
     effort: { ...(n(e.turns) !== undefined ? { turns: n(e.turns) } : {}), ...(n(e.tool_calls) !== undefined ? { tool_calls: n(e.tool_calls) } : {}), ...(n(e.files) !== undefined ? { files: n(e.files) } : {}), ...(n(e.minutes) !== undefined ? { minutes: n(e.minutes) } : {}) },
     at: new Date().toISOString(),
   };
@@ -461,7 +498,7 @@ export function ready(sys: SystemSpec): boolean {
 
 // ---------- when to suggest a System ----------
 
-export type Suggestion = { task_type: string; label: string; runs: number; each?: string; line: string; reason: string; why: "asked" | "repeats"; preview: Preview };
+export type Suggestion = { task_type: string; label: string; runs: number; parts: number; each?: string; line: string; reason: string; why: "asked" | "repeats"; preview: Preview };
 
 // ---------- v8: a System explains itself ----------
 // What you get every time (outcome), when it runs, and how, in numbered steps: You give · It researches ·
@@ -488,13 +525,8 @@ export function timeLabel(m: number): string {
   const h = Math.round(m / 30) / 2;
   return `~${h} hr${h === 1 ? "" : "s"}`;
 }
-// What a System's estimate gives back per week, in minutes (0 when it has no estimate).
-export const weekSaved = (roi: SystemSpec["roi"]) => (roi ? Math.max(0, roi.minutes_before - roi.minutes_after) * roi.per_week : 0);
-export function savesLine(roi: SystemSpec["roi"]): string | undefined {
-  const week = weekSaved(roi);
-  return week ? `Saves ${timeLabel(week)} a week` : undefined;
-}
-export function explainSystem(sys: SystemSpec, minutes?: number): Preview {
+// minutes: the average of `timed` real runs' process.effort.minutes. Without it, no time is shown.
+export function explainSystem(sys: SystemSpec, minutes?: number, timed = 0): Preview {
   const steps: ExplainStep[] = [];
   const add = (key: ExplainStep["key"], label: string, line: string, items: string[]) => steps.push({ key, label, line, items });
   const when = (d: SysDecision) => Object.entries(d.applies_when.attributes ?? {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(", ");
@@ -511,20 +543,25 @@ export function explainSystem(sys: SystemSpec, minutes?: number): Preview {
   if (sys.human_touch.length) add("add", "You add", sys.human_touch.map((n) => n.slot).join(" · "), sys.human_touch.map((n) => `${n.slot} → ${n.goes_to}`));
   const checks = [...sys.quality_bar.map((q) => q.text), ...sys.checks.map(checkLine)];
   if (checks.length) add("check", "It checks", `${plural(checks.length, "check")} before you see it`, checks);
-  const foot = savesLine(sys.roi) ?? (minutes ? `Takes ${eachLabel(minutes)!.replace(/ each$/, "")} a run today` : undefined);
+  const foot = minutes && timed ? `Takes ${timeLabel(minutes)} a run today (avg of ${timed} run${timed === 1 ? "" : "s"})` : undefined;
   return { outcome: outcomeOf(sys), when: whenOf(sys), steps, ...(foot ? { foot } : {}) };
 }
 export const previewOf = (sys: SystemSpec): Preview => explainSystem(sys);
 
-function minutesOf(r: Run): number | undefined {
-  if (r.process?.effort.minutes) return r.process.effort.minutes;
-  const end = r.review?.updatedAt ? Date.parse(r.review.updatedAt) - Date.parse(r.createdAt) : 0;
-  if (end > 2 * 60_000) return Math.round(end / 60_000);
-  if (r.process?.effort.turns) return r.process.effort.turns * 3;
-  return undefined;
+// Time is only ever what the AI measured on a real run (process.effort.minutes); nothing is estimated.
+const minutesOf = (r: Run): number | undefined => (r.process?.effort.minutes ? r.process.effort.minutes : undefined);
+const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : undefined);
+// "~1 hr avg of 3 runs"
+export const avgLabel = (m: number | undefined, n: number) => (m === undefined || !n ? undefined : `${timeLabel(m)} avg of ${n} run${n === 1 ? "" : "s"}`);
+
+// Moving parts of one run = distinct inputs used + research steps + files produced (process.effort.files).
+// The one count behind both the System threshold (LADDER.parts) and the number on the card, so they always agree.
+export function countMovingParts(run: Run): number {
+  const p = run.process;
+  if (!p) return 0;
+  const inputs = new Set(p.inputs_used.map((x) => norm(x.what)).filter(Boolean)).size;
+  return inputs + p.research_steps.length + (p.effort.files ?? 0);
 }
-const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : undefined);
-export const eachLabel = (m: number | undefined) => (m === undefined ? undefined : `${timeLabel(m)} each`);
 
 // ---------- v8: the work ladder ----------
 // What a piece of work deserves, from two questions: will it happen again (repetition), and does it have
@@ -533,7 +570,7 @@ export const eachLabel = (m: number | undefined) => (m === undefined ? undefined
 //   lessons  repeats but simple, or client work that hasn't repeated enough yet: lessons, every day.
 //   system   asked for, or repeats (3+ in 60 days) and slow (typical run 20+ min) and has 3+ moving parts.
 export type Tier = "one_off" | "lessons" | "system";
-export type Ladder = { tier: Tier; task_type: string; label: string; runs: number; minutes?: number; parts: number; varies: boolean; asked: boolean; line: string };
+export type Ladder = { tier: Tier; task_type: string; label: string; runs: number; minutes?: number; timed: number; parts: number; varies: boolean; asked: boolean; line: string };
 export const LADDER = { days: 60, runs: 3, minutes: 20, parts: 3 } as const;
 
 export function ladder(ws: Workspace, taskType: string | undefined, now = Date.now(), run?: Run): Ladder {
@@ -546,8 +583,9 @@ export function ladder(ws: Workspace, taskType: string | undefined, now = Date.n
   const counted = recent.filter((r) => r.recurrence !== "one_off");
   const recurring = recent.some((r) => r.recurrence === "recurring");
   const asked = !!run?.wantsSystem || ws.runs.some((r) => r.taskType === t && r.wantsSystem);
-  const minutes = median(recent.map(minutesOf).filter((m): m is number => !!m));
-  const base = { task_type: t, label, runs: counted.length, ...(minutes !== undefined ? { minutes } : {}), asked };
+  const times = recent.map(minutesOf).filter((m): m is number => !!m);
+  const minutes = mean(times);
+  const base = { task_type: t, label, runs: counted.length, ...(minutes !== undefined ? { minutes } : {}), timed: times.length, asked };
   const oneOff = (line: string): Ladder => ({ ...base, tier: "one_off", parts: 0, varies: false, line });
   // The AI said this one won't come back, and nobody asked for a System.
   if (run?.recurrence === "one_off" && !asked) return oneOff("One-off: nothing to keep");
@@ -556,26 +594,26 @@ export function ladder(ws: Workspace, taskType: string | undefined, now = Date.n
   if (internal && !asked) {
     // Internal work (code, a build prompt, an internal doc, school, personal) is a one-off until it repeats.
     return counted.length >= LADDER.runs || recurring
-      ? { ...base, tier: "lessons", parts: 0, varies: false, line: `Lessons only: ${counted.length} in ${LADDER.days} days` }
+      ? { ...base, tier: "lessons", parts: 0, varies: false, line: `Lessons only: ${counted.length} runs in ${LADDER.days} days` }
       : oneOff("One-off: nothing to keep");
   }
   const draft = draftSystem(ws, t);
-  const decided = draft.decisions.filter((d) => d.why && !/^not stated/i.test(d.why));
-  const parts = draft.research.length + decided.length;
+  // The most moving parts any recent run of this job had (countMovingParts: the same number the card shows).
+  const parts = Math.max(0, ...recent.map(countMovingParts));
   const accounts = new Set(recent.map((r) => r.account).filter(Boolean)).size;
   const varies = accounts >= 2 || draft.decisions.some((d) => !!d.applies_when.attributes);
   const repeats = counted.length >= LADDER.runs || (counted.length >= 2 && recurring);
   const slow = minutes !== undefined ? minutes >= LADDER.minutes : recent.some((r) => heavy(ws, r));
   const complex = parts >= LADDER.parts && ready(draft);
   const facts = [
-    asked ? "You asked for one" : `${counted.length} in ${LADDER.days} days`,
-    eachLabel(minutes),
+    asked ? "You asked for one" : `${counted.length} run${counted.length === 1 ? "" : "s"} in ${LADDER.days} days`,
+    avgLabel(minutes, times.length),
     parts ? `${parts} moving parts` : "",
     varies ? "changes per account" : "",
   ].filter(Boolean).join(" · ");
   if ((asked && ready(draft)) || (repeats && slow && complex)) return { ...base, tier: "system", parts, varies, line: facts };
   // Why it stays on lessons, in the words the vault shows.
-  const short = !repeats ? `${counted.length} in ${LADDER.days} days` : !slow ? "quick each time" : "few moving parts";
+  const short = !repeats ? `${counted.length} run${counted.length === 1 ? "" : "s"} in ${LADDER.days} days` : !slow ? (minutes === undefined ? `${counted.length} runs, time not measured` : "quick each time") : "few moving parts";
   return { ...base, tier: "lessons", parts, varies, line: `Lessons only: ${short}` };
 }
 
@@ -594,8 +632,8 @@ export function suggestions(ws: Workspace, user: string, now = Date.now(), only?
     const skip = ws.config.systemSkips?.[t];
     if (skip && all.length < skip.runs + 2 && !all.some((r) => r.wantsSystem && Date.parse(r.createdAt) > Date.parse(skip.at))) continue;
     const draft = draftSystem(ws, t);
-    const e = eachLabel(l.minutes);
-    out.push({ task_type: t, label: l.label, runs: l.runs, ...(e ? { each: e } : {}), line: `Make this a system? ${l.label}`, reason: l.line, why: l.asked ? "asked" : "repeats", preview: explainSystem(draft, l.minutes) });
+    const e = avgLabel(l.minutes, l.timed);
+    out.push({ task_type: t, label: l.label, runs: l.runs, parts: l.parts, ...(e ? { each: e } : {}), line: `Make this a system? ${l.label}`, reason: l.line, why: l.asked ? "asked" : "repeats", preview: explainSystem(draft, l.minutes, l.timed) });
   }
   return out;
 }
@@ -633,15 +671,34 @@ export function bump(sys: SystemSpec, diff: string, change?: { decision?: SysDec
   return { ...sys, version, decisions: decisions.slice(0, MAX_DECISIONS), changelog: [...sys.changelog, { version, diff: clip(diff.replace(/\s+/g, " ").trim(), 200), at: new Date().toISOString() }].slice(-50) };
 }
 
-// Score a draft against the System's checks: server-verifiable ones here; judgment ones as questions.
-export function scoreDraft(sys: SystemSpec, draft: string): { misses: { title: string; why: string }[]; questions: string[] } {
+// Score a draft against the System, resolved for this run: the System's own checks and the checks of decisions
+// that APPLY are verified; a CHECK decision (audience or stage unknown) with a failing check becomes a question
+// ("Is this for gym owners? If so, it's 141 words (limit 80)."); ADAPT and SKIP decisions don't fire.
+// "What I need from you" is verified on review_output's needs_from_you field, never searched for in the email.
+export function scoreDraft(ws: Workspace, sys: SystemSpec, draft: string, run?: Pick<Run, "account" | "taskType" | "audience" | "stage" | "task">, needs?: { item: string; goes_to: string }[]): { misses: { title: string; why: string }[]; questions: string[] } {
   const misses: { title: string; why: string }[] = [], questions: string[] = [];
   const words = wordCount(draft);
-  for (const c of [...sys.checks, ...sys.decisions.flatMap((d) => d.checks ?? [])]) {
-    if (c.type === "judgment") questions.push(c.test);
-    else if (c.type !== "rule_text") { const why = verify(c, draft, words); if (why) misses.push({ title: `${sys.name}: ${checkLine(c)}`, why }); }
+  const account = run?.account ? ws.accounts.find((a) => a.slug === run.account) : undefined;
+  const r = resolveSystem(ws, sys, { account, taskTypes: run?.taskType && run.taskType !== "unclear" ? [run.taskType] : sys.trigger.task_types.slice(0, 1), audience: run?.audience, stage: run?.stage as Stage | undefined, text: run?.task });
+  const verifyAll = (cs: RuleCheck[], onFail: (c: RuleCheck, why: string) => void) => {
+    for (const c of cs) if (c.type !== "judgment" && c.type !== "rule_text") { const why = verify(c, draft, words); if (why) onFail(c, why); }
+  };
+  verifyAll(sys.checks, (c, why) => misses.push({ title: `${sys.name}: ${checkLine(c)}`, why }));
+  for (const c of sys.checks) if (c.type === "judgment") questions.push(c.test);
+  for (const x of r.decisions) {
+    const cs = x.d.checks ?? [];
+    if (x.status === "applies") {
+      verifyAll(cs, (c, why) => misses.push({ title: `${sys.name}: ${checkLine(c)}`, why }));
+      for (const c of cs) if (c.type === "judgment") questions.push(c.test);
+    } else if (x.status === "check") {
+      verifyAll(cs, (_c, why) => questions.push(`${ifScope(x.because)} If so, ${/^\d/.test(why) ? `it's ${why}` : `it ${why}`}.`));
+    }
   }
-  if (!/what i need from you/i.test(draft)) questions.push(`Does the draft end with "What I need from you" (at most ${MAX_NEEDS} items, each saying where it goes)?`);
+  if (sys.human_touch.length) {
+    const n = (needs ?? []).filter((x) => x.item?.trim()).length;
+    if (!n) misses.push({ title: `${sys.name}: What I need from you`, why: "needs_from_you is empty: list what only the user can add, each with where it goes" });
+    else if (n > MAX_NEEDS) misses.push({ title: `${sys.name}: What I need from you`, why: `${n} items (at most ${MAX_NEEDS})` });
+  }
   return { misses, questions: [...new Set(questions)] };
 }
 
@@ -662,8 +719,8 @@ export function dryRunText(ws: Workspace, sys: SystemSpec, account: Account, tas
   const out = [
     `Dry run: ${sys.name} for ${account.name}`,
     `Diagnosis: ${r.diagnosis}`,
-    `Decisions: ${n("applies")} apply · ${n("adapted")} adapted · ${n("doesn't apply")} don't apply`,
-    ...r.decisions.map((x) => `- ${STATUS[x.status]} · ${x.d.rule} (${x.because})${x.status === "adapted" && x.adapt ? `\n  Adapted: ${x.adapt}` : ""}`),
+    `Decisions: ${n("applies")} apply · ${n("adapted")} adapt · ${n("check")} check · ${n("skip")} skip`,
+    ...r.decisions.map((x) => `- ${STATUS[x.status]} · ${x.d.rule} (${x.because})${x.status === "adapted" && x.adapt ? `\n  Adapt: ${x.adapt}` : ""}`),
     ...(r.research.length ? ["Research:", ...r.research.map((x, i) => `${i + 1}. ${x.step}${x.depth ? ` (${x.depth})` : ""}: ${x.purpose}`)] : []),
     ...(r.ask.length ? ["Ask first:", ...r.ask.map((q) => `- ${q}`)] : []),
     `What I need from you (${r.needs.length}):`,
@@ -704,7 +761,7 @@ export function exportSkill(sys: SystemSpec): Record<string, string> {
       `1. Load context: ${sys.context_to_load.join(", ")}.`,
       ...(sys.ask_first.length ? [`2. Ask first, only what you can't find: ${sys.ask_first.map((q) => q.question).join(" ")}`] : ["2. Ask nothing you can find yourself."]),
       "3. Research: follow [references/research.md](references/research.md), sized to the account's stage.",
-      "4. Decide: for each decision in [references/decisions.md](references/decisions.md), say whether it applies, is adapted (and how) or doesn't apply. Never drop one silently.",
+      "4. Decide: for each decision in [references/decisions.md](references/decisions.md), say whether it applies, is adapted (and how), needs a check (what would decide it) or is skipped (why). Never drop one silently.",
       "5. Write to [references/structure.md](references/structure.md). Match the quality bar in [references/quality.md](references/quality.md), not the look.",
       `6. End with "What I need from you" (at most ${MAX_NEEDS} items, each saying where it goes): see [references/needs.md](references/needs.md).`,
       "",

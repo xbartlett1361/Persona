@@ -4,7 +4,7 @@
 // user's own past work (update_system). After day one, Systems are rare (the work ladder) and lessons daily.
 // Generic by design: no client names, no client numbers (the repo is public, and parseSystem rejects both).
 import type { Workspace, Item, SystemSpec, RuleCheck } from "./types";
-import { parseSystem, savesLine, explainSystem, timeLabel, type Preview } from "./systems";
+import { parseSystem, explainSystem, type Preview } from "./systems";
 import { newId, now } from "./util";
 
 type Step = [step: string, purpose: string, stages?: { new: string; returning: string }];
@@ -15,7 +15,6 @@ export type PackSystem = {
   id: string; name: string; outcome: string; job: string; type: string; phrases: string[];
   ask?: string[]; research: Step[]; decisions: Choice[]; structure: Section[]; quality: string[]; you: Need[];
   checks?: RuleCheck[];
-  roi: [minutesBefore: number, minutesAfter: number, perWeek: number];
 };
 export type Pack = { id: string; name: string; who: string; systems: PackSystem[] };
 
@@ -40,7 +39,6 @@ export const PACKS: Pack[] = [
         quality: ["Every touch could only be sent to this account", "One ask per touch"],
         you: [["The first line about them", "the opening of touch 1", "taste"]],
         checks: [{ type: "word_limit", max: 420 }, { type: "must_not_include", pattern: "I hope this finds you well" }],
-        roi: [60, 20, 5],
       },
       {
         id: "account-research", name: "Account research brief", type: "research", phrases: ["research brief", "account research", "dossier"],
@@ -55,7 +53,6 @@ export const PACKS: Pack[] = [
         quality: ["Every claim has a source", "Fits on one page"],
         you: [["Anything you already know from a call or a friend", "the People section", "relationship"]],
         checks: [{ type: "word_limit", max: 450 }],
-        roi: [45, 15, 5],
       },
       {
         id: "discovery-prep", name: "Discovery call prep", type: "call_script", phrases: ["call prep", "discovery call"],
@@ -71,7 +68,6 @@ export const PACKS: Pack[] = [
         quality: ["Every question tests a hypothesis", "Ends with a concrete next step"],
         you: [["The personal note to open with", "the start of the agenda", "relationship"]],
         checks: [{ type: "judgment", test: "Does every question test one of the hypotheses?" }],
-        roi: [30, 10, 4],
       },
       {
         id: "post-call-follow-up", name: "Post-call follow-up", type: "email", phrases: ["follow-up", "recap email"],
@@ -87,7 +83,6 @@ export const PACKS: Pack[] = [
         quality: ["Sendable within the hour", "Nothing they'd have to correct"],
         you: [["A line only you would write about the call", "the sign-off", "relationship"]],
         checks: [{ type: "word_limit", max: 180 }],
-        roi: [20, 8, 5],
       },
       {
         id: "proposal", name: "Proposal", type: "proposal", phrases: ["proposal", "plan for"],
@@ -103,7 +98,6 @@ export const PACKS: Pack[] = [
         quality: ["Reads in under five minutes", "Every phase ties to the problem"],
         you: [["The opening line about them", "the top of page one", "taste"], ["The price you're comfortable with", "the Price section", "judgment"]],
         checks: [{ type: "word_limit", max: 900 }],
-        roi: [120, 30, 1],
       },
       {
         id: "battlecard", name: "Competitive battlecard", type: "battlecard", phrases: ["battlecard", "versus", "vs"],
@@ -118,7 +112,6 @@ export const PACKS: Pack[] = [
         quality: ["A rep can use it mid-call", "Nothing a customer couldn't hear"],
         you: [["Which deals to cite", "the proof lines", "judgment"]],
         checks: [{ type: "word_limit", max: 500 }],
-        roi: [90, 30, 0.25],
       },
       {
         id: "linkedin-post", name: "LinkedIn post", type: "post", phrases: ["linkedin post", "post about"],
@@ -134,7 +127,6 @@ export const PACKS: Pack[] = [
         quality: ["Sounds like you on a good day", "One idea only"],
         you: [["The story itself", "the Story section", "taste"]],
         checks: [{ type: "word_limit", max: 250 }, { type: "must_not_include", pattern: "Agree?" }],
-        roi: [40, 15, 2],
       },
       {
         id: "pipeline-update", name: "Weekly pipeline update", type: "exec_briefing", phrases: ["pipeline update", "weekly update"],
@@ -150,7 +142,6 @@ export const PACKS: Pack[] = [
         quality: ["Readable on a phone in one screen", "No deal listed without a next step"],
         you: [["Your read on the one risk that matters", "the Headline", "judgment"]],
         checks: [{ type: "word_limit", max: 300 }],
-        roi: [45, 10, 1],
       },
     ],
   },
@@ -171,7 +162,6 @@ export const PACKS: Pack[] = [
         quality: ["Fits in two pages", "Every move ties to the bottleneck"],
         you: [["The opening line about them", "the top of page one", "taste"]],
         checks: [{ type: "word_limit", max: 900 }],
-        roi: [120, 30, 1],
       },
       {
         id: "client-report", name: "Monthly client report", type: "exec_briefing", phrases: ["client report", "monthly report"],
@@ -187,7 +177,6 @@ export const PACKS: Pack[] = [
         quality: ["The client can forward it to their boss", "No jargon"],
         you: [["Your honest read of the month", "the Result line", "judgment"]],
         checks: [{ type: "word_limit", max: 400 }],
-        roi: [60, 15, 2],
       },
       {
         id: "ad-plan", name: "Ad plan", type: "ad_plan", phrases: ["ad plan", "paid ads", "campaign plan"],
@@ -203,7 +192,6 @@ export const PACKS: Pack[] = [
         quality: ["Every test has a decision rule", "Matches the landing page"],
         you: [["The offer the client can live with", "the Offers section", "judgment"]],
         checks: [{ type: "word_limit", max: 600 }],
-        roi: [90, 25, 1],
       },
       {
         id: "agency-cold-email", name: "Cold email", type: "cold_email", phrases: ["cold email", "outreach"],
@@ -218,7 +206,6 @@ export const PACKS: Pack[] = [
         quality: ["Only sendable to this prospect", "One ask"],
         you: [["The first line", "the top", "taste"]],
         checks: [{ type: "word_limit", max: 90 }],
-        roi: [25, 6, 8],
       },
       {
         id: "client-posts", name: "Client social posts", type: "post", phrases: ["posts for", "content calendar", "social posts"],
@@ -234,7 +221,6 @@ export const PACKS: Pack[] = [
         quality: ["Each post stands alone", "Sounds like the client"],
         you: [["Which post to boost", "the plan's notes", "judgment"]],
         checks: [{ type: "word_limit", max: 600 }],
-        roi: [60, 15, 2],
       },
       {
         id: "pitch-deck", name: "Pitch deck outline", type: "deck", phrases: ["pitch deck", "deck for"],
@@ -250,7 +236,6 @@ export const PACKS: Pack[] = [
         quality: ["Each slide has one line it must land", "Ten slides or fewer"],
         you: [["The story you tell on the proof slide", "the Proof slide", "relationship"]],
         checks: [{ type: "word_limit", max: 500 }],
-        roi: [90, 25, 1],
       },
     ],
   },
@@ -271,7 +256,6 @@ export const PACKS: Pack[] = [
         quality: ["Readable in two minutes", "Same format every month"],
         you: [["Your honest read of the month", "the top line", "judgment"]],
         checks: [{ type: "word_limit", max: 400 }],
-        roi: [60, 15, 1],
       },
       {
         id: "investor-email", name: "Investor outreach", type: "cold_email", phrases: ["investor email", "fundraising email"],
@@ -286,7 +270,6 @@ export const PACKS: Pack[] = [
         quality: ["Readable on a phone", "Only sendable to this investor"],
         you: [["The line about why them", "the top", "relationship"]],
         checks: [{ type: "word_limit", max: 140 }],
-        roi: [30, 8, 5],
       },
       {
         id: "launch-plan", name: "Launch plan", type: "launch_plan", phrases: ["launch plan", "launch"],
@@ -302,7 +285,6 @@ export const PACKS: Pack[] = [
         quality: ["Every channel has an owner", "One message"],
         you: [["The message line", "the Message section", "taste"]],
         checks: [{ type: "word_limit", max: 700 }],
-        roi: [120, 30, 0.5],
       },
       {
         id: "job-post", name: "Job post", type: "post", phrases: ["job post", "hiring post"],
@@ -318,7 +300,6 @@ export const PACKS: Pack[] = [
         quality: ["A candidate can picture their first month", "No buzzwords"],
         you: [["Why you're hiring now", "the top", "judgment"]],
         checks: [{ type: "word_limit", max: 400 }, { type: "must_not_include", pattern: "rockstar|ninja" }],
-        roi: [60, 15, 0.5],
       },
       {
         id: "founder-deck", name: "Fundraising deck outline", type: "deck", phrases: ["pitch deck", "fundraising deck"],
@@ -334,7 +315,6 @@ export const PACKS: Pack[] = [
         quality: ["Twelve slides or fewer", "Each slide lands one line"],
         you: [["The story behind the insight", "the Problem slide", "taste"]],
         checks: [{ type: "word_limit", max: 600 }],
-        roi: [120, 30, 0.5],
       },
     ],
   },
@@ -368,22 +348,20 @@ const BLANK = { version: 2, items: [], accounts: [], runs: [], members: [], note
 export function packSystem(p: PackSystem, pack: string): SystemSpec {
   const r = parseSystem(packInput(p), BLANK);
   if (!r.system) throw new Error(`pack System ${p.id}: ${r.errors.join("; ")}`);
-  return { ...r.system, roi: { minutes_before: p.roi[0], minutes_after: p.roi[1], per_week: p.roi[2] }, pack };
+  return { ...r.system, pack };
 }
 
-export const weeklyMinutes = (p: PackSystem) => Math.max(0, p.roi[0] - p.roi[1]) * p.roi[2];
-export const hoursLabel = timeLabel;
 
-// What the setup page and the vault show: each System explained, with what it saves, and the pack's total.
-export type PackView = { id: string; name: string; who: string; total: string; systems: { id: string; name: string; type: string; saves: string; minutes: number; preview: Preview; installed: boolean }[] };
+// What the setup page and the vault show: each System explained. No time-saved figures: Persona shows a time
+// only when it's measured on real runs.
+export type PackView = { id: string; name: string; who: string; systems: { id: string; name: string; type: string; preview: Preview; installed: boolean }[] };
 export function packView(ws: Workspace, pack: Pack): PackView {
   const have = new Set(ws.items.filter((i) => i.type === "built_system" && i.status === "active" && i.system && (!i.sample || ws.config.demoMode)).flatMap((i) => [i.system!.name.toLowerCase(), ...i.system!.trigger.task_types]));
-  const total = pack.systems.reduce((n, s) => n + weeklyMinutes(s), 0);
   return {
-    id: pack.id, name: pack.name, who: pack.who, total: `${hoursLabel(total)} a week`,
+    id: pack.id, name: pack.name, who: pack.who,
     systems: pack.systems.map((s) => {
       const sys = packSystem(s, pack.id);
-      return { id: s.id, name: s.name, type: s.type, saves: savesLine(sys.roi) ?? "", minutes: weeklyMinutes(s), preview: explainSystem(sys), installed: have.has(s.name.toLowerCase()) || have.has(s.type) };
+      return { id: s.id, name: s.name, type: s.type, preview: explainSystem(sys), installed: have.has(s.name.toLowerCase()) || have.has(s.type) };
     }),
   };
 }

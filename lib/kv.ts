@@ -1,7 +1,9 @@
 // The storage layer. Each collection is a Redis hash: one field per item, so
 // saving one item never rewrites another (that was the old overwrite problem).
-// With no database connected it uses memory (local testing only).
+// Which database, and what happens without one, is decided in db.ts: memory only with
+// PERSONA_MEMORY_MODE=1 (local dev); in production every call fails instead, never silently.
 import { Redis } from "@upstash/redis";
+import { dbConfig, DatabaseUnavailable } from "./db";
 
 export interface KV {
   hgetall<T>(key: string): Promise<Record<string, T>>;
@@ -18,8 +20,17 @@ export interface KV {
   keys(prefix: string): Promise<string[]>; // every key starting with prefix
 }
 
+// The last successful write, for the /admin health row: kept in memory, and saved at most once a minute.
+export const LAST_WRITE_KEY = "persona:meta:last-write";
+let lastWrite = 0, lastSaved = 0;
+export const lastWriteHere = () => (lastWrite ? new Date(lastWrite).toISOString() : undefined);
+
 class RedisKV implements KV {
   constructor(private r: Redis) {}
+  private wrote() {
+    lastWrite = Date.now();
+    if (lastWrite - lastSaved > 60_000) { lastSaved = lastWrite; this.r.set(LAST_WRITE_KEY, new Date(lastWrite).toISOString()).catch(() => { lastSaved = 0; }); }
+  }
   async hgetall<T>(key: string) {
     return ((await this.r.hgetall<Record<string, T>>(key)) ?? {}) as Record<string, T>;
   }
@@ -28,25 +39,31 @@ class RedisKV implements KV {
   }
   async hset(key: string, field: string, value: unknown) {
     await this.r.hset(key, { [field]: value });
+    this.wrote();
   }
   async hsetMany(key: string, fields: Record<string, unknown>) {
     if (Object.keys(fields).length) await this.r.hset(key, fields);
+    this.wrote();
   }
   async hdel(key: string, field: string) {
     await this.r.hdel(key, field);
+    this.wrote();
   }
   async get<T>(key: string) {
     return (await this.r.get<T>(key)) ?? null;
   }
   async set(key: string, value: unknown) {
     await this.r.set(key, value);
+    this.wrote();
   }
   async del(...keys: string[]) {
     if (keys.length) await this.r.del(...keys);
+    this.wrote();
   }
   async lpush(key: string, value: unknown, keep: number) {
     await this.r.lpush(key, value);
     await this.r.ltrim(key, 0, keep - 1);
+    this.wrote();
   }
   async lrange<T>(key: string, count: number) {
     return (await this.r.lrange<T>(key, 0, count - 1)) ?? [];
@@ -126,15 +143,32 @@ export class MemoryKV implements KV {
   }
 }
 
-// Vercel's Upstash integration names its keys KV_REST_API_*; Upstash's docs use UPSTASH_REDIS_REST_*.
-const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+// Every call fails with DatabaseUnavailable: production with no database never keeps anything in memory.
+export class UnavailableKV implements KV {
+  constructor(private missing: string[]) {}
+  private no(): never { throw new DatabaseUnavailable(this.missing); }
+  async hgetall<T>(..._: unknown[]): Promise<Record<string, T>> { this.no(); }
+  async hget<T>(..._: unknown[]): Promise<T | null> { this.no(); }
+  async hset(..._: unknown[]) { this.no(); }
+  async hsetMany(..._: unknown[]) { this.no(); }
+  async hdel(..._: unknown[]) { this.no(); }
+  async get<T>(..._: unknown[]): Promise<T | null> { this.no(); }
+  async set(..._: unknown[]) { this.no(); }
+  async del(..._: unknown[]) { this.no(); }
+  async lpush(..._: unknown[]) { this.no(); }
+  async lrange<T>(..._: unknown[]): Promise<T[]> { this.no(); }
+  async ping(..._: unknown[]) { return false; }
+  async keys(..._: unknown[]): Promise<string[]> { this.no(); }
+}
 
-export const storageMode: "redis" | "memory" = url && token ? "redis" : "memory";
+const db = dbConfig();
+// Which variables were used, or which are missing (names only): for the /admin health row.
+export const dbInfo = () => db;
+export const storageMode: "redis" | "memory" | "missing" = db.mode;
 
 const g = globalThis as unknown as { __personaKV?: KV };
 export function kv(): KV {
-  g.__personaKV ??= url && token ? new RedisKV(new Redis({ url, token })) : new MemoryKV();
+  g.__personaKV ??= db.mode === "redis" ? new RedisKV(new Redis({ url: db.url!, token: db.token! })) : db.mode === "memory" ? new MemoryKV() : new UnavailableKV(db.missing);
   return g.__personaKV;
 }
 

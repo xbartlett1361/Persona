@@ -22,6 +22,7 @@ import { proposeGroupings, groupSuggestion } from "@/lib/accounts";
 import { switchKit } from "@/lib/setup";
 import { activeWorkspace } from "@/lib/workspaces";
 import { pinned } from "@/lib/scope";
+import { guarded } from "@/lib/db";
 import { findKit } from "@/lib/kits";
 import { addPlace, moveKind, keepAsAccount } from "@/lib/projects";
 import { exportZip, skillName, suggestions, skipEntry } from "@/lib/systems";
@@ -428,7 +429,7 @@ async function payload(ws: Workspace) {
 }
 
 // Pinned to the workspace that was active when the request arrived.
-export const GET = (req: Request, ctx: Ctx) => pinned(() => getImpl(req, ctx));
+export const GET = (req: Request, ctx: Ctx) => guarded(() => pinned(() => getImpl(req, ctx)));
 
 // Pinned to the workspace that was active when the request arrived.
-export const POST = (req: Request, ctx: Ctx) => pinned(() => postImpl(req, ctx));
+export const POST = (req: Request, ctx: Ctx) => guarded(() => pinned(() => postImpl(req, ctx)));

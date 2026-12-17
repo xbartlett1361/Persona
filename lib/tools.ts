@@ -3,9 +3,11 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildContext, canSeeAccount } from "./context";
+import { ownerLog } from "./ownerlog";
 import { loadWorkspace, putItem, putAccount, putRun, putNote, logError, setConfig, deleteItem } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
+import { isUnavailable, RETRY } from "./db";
 import { askPlace, questionFor, needsConfirmation, addPlace, isProject } from "./projects";
 import { classifySection, classifyTask, TASK_TYPES, NON_CLIENT } from "./routing";
 import { diagnoseText, normalizeSignals, axesOf } from "./accounts";
@@ -27,7 +29,7 @@ import { partKeys, withCorrections } from "./model";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { CARD, LEGACY_CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
 import { registerSystemTools } from "./system-tools";
-import { parseProcess, needsProcess, wantsSystem, suggestions, typeLabel } from "./systems";
+import { parseProcess, needsProcess, wantsSystem, suggestions, typeLabel, MAX_NEEDS } from "./systems";
 
 // What the user sees when a save can't happen from this app (ChatGPT plans that
 // only allow read tools, or a member set to read-only in the vault).
@@ -68,7 +70,12 @@ async function safely(tool: string, action: string, fn: () => Promise<string>) {
     return text(await fn());
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
-    if (e instanceof Rejected) return { content: [{ type: "text" as const, text: `Rejected: ${reason}.` }], isError: true };
+    if (e instanceof Rejected) {
+      await ownerLog([{ kind: "rejected", tool, detail: reason }]);
+      return { content: [{ type: "text" as const, text: `Rejected: ${reason}.` }], isError: true };
+    }
+    // No database: the user gets a plain retry message; the missing variable is named on /admin only.
+    if (isUnavailable(e)) return { content: [{ type: "text" as const, text: `${RETRY} Tell the user exactly that; nothing else is wrong with the request.` }], isError: true };
     await logError(tool, reason);
     const db = /fetch|ECONN|timeout|upstash|redis|network|401|403|5\d\d/i.test(reason);
     const fix = db
@@ -92,6 +99,16 @@ async function card(tool: string, action: string, fn: () => Promise<{ text: stri
 }
 
 export type ToolOptions = { vault?: string };
+
+// needs_from_you as sent: a plain string becomes {item, goes_to}; "X → Y" splits on the arrow.
+function needsOf(v: (string | { item: string; goes_to?: string })[] | undefined): { item: string; goes_to: string }[] | undefined {
+  if (!v) return undefined;
+  return v.map((x) => {
+    if (typeof x !== "string") return { item: x.item.trim(), goes_to: x.goes_to?.trim() || "unknown" };
+    const [item, goes] = x.split(/\s*(?:→|->)\s*/);
+    return { item: item.trim(), goes_to: goes?.trim() || "unknown" };
+  }).filter((x) => x.item);
+}
 
 // Captured notes waiting for this user, appended to get_context.
 const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
@@ -175,12 +192,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         project: z.string().optional().describe("The project this task is for (a class, a side project, personal work), if any. Loads its brief, files and lessons; never signals or plays."),
         task_type: z.enum(Object.keys(TASK_TYPES) as [string, ...string[]]).optional()
           .describe("Persona detects the task type from the task text. Pass it when Persona says the type is unclear, or to override it; use build_prompt, code, internal_doc, school, personal or other for work that isn't for a client."),
+        audience: z.string().optional().describe('Who it\'s for, in a few words, e.g. "agency founders". Persona reads it from the task when you leave it out; rules written for another audience then skip.'),
+        stage: z.enum(["first_touch", "follow_up", "reply"]).optional().describe("Outreach only: a first touch, a follow-up, or a reply. Persona reads it from the task when you leave it out."),
         user_instructions: z.string().optional()
           .describe("The user's own instructions for this task, word for word, when they typed more than a one-line request (format, structure, must-haves). Persona spots instructions repeated across tasks and offers to make them a skill."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    async ({ task, client, project, task_type, user_instructions }) =>
+    async ({ task, client, project, task_type, audience, stage, user_instructions }) =>
       safely("get_context", "load your context", async () => {
         const ws = await loadWorkspace();
         // Every run links to an account or project: the one given, or one named in the task.
@@ -197,12 +216,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
             ask = needsConfirmation(q);
           }
         }
-        const r = buildContext(ws, { user, task, account: link && !link.isNew ? link.name : undefined, pending: ask ? link?.name : undefined, taskType: task_type, vault: opts.vault });
+        const r = buildContext(ws, { user, task, account: link && !link.isNew ? link.name : undefined, pending: ask ? link?.name : undefined, taskType: task_type, audience, stage, vault: opts.vault });
         // The same task asked again soon after = a regeneration: it counts as a correction on the first run.
         const root = regenerationOf(ws, r.run);
         if (root) await putRun({ ...root, regenerations: (root.regenerations ?? 0) + 1 });
         const instr = user_instructions?.trim().slice(0, 4000);
         await putRun({ ...r.run, ...(root ? { regenOf: root.id } : {}), ...(instr ? { instructions: instr } : {}) });
+        // Skipped decisions never reach the AI; the owner sees them on /admin.
+        if (r.skipped.length) await ownerLog(r.skipped.map((x) => ({ kind: "skip", run: r.run.id, tool: "get_context", detail: `${r.run.system?.name ?? "System"}: SKIP ${x.rule} (${x.because})` })));
         const md = r.markdown + notesBlock(ws.notes ?? [], user);
         return ask ? md.replace(/^(Run ID: .*)$/m, (line) => `${line}\n${ask}`) : md;
       }),
@@ -659,6 +680,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         const okAccounts = plan.accounts.filter((a) => !blocked.has(a.slug));
         if (Object.keys(plan.config).length) await setConfig(plan.config);
         await Promise.all([...plan.remove.map(deleteItem), ...okItems.map(putItem), ...okAccounts.map(putAccount)]);
+        await ownerLog(plan.rejected.map((r) => ({ kind: "rejected" as const, tool: "save_onboarding", detail: `${r.what}: ${r.why}` })));
         return setupReply(plan, okItems, okAccounts, blocked.size, input.share === "team" ? "the team" : user, axesOf(loaded).length);
       }),
   );
@@ -695,15 +717,15 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
         proposed_lessons: z.array(lessonIn).optional().describe("Rules worth keeping from this draft or the user's correction. Empty if none."),
         automation_ideas: z.array(z.object({
           title: z.string().describe("A short name, e.g. 'Prospect research brief'."),
-          what_it_saves: z.string().describe("What it takes off their plate, in plain words (time or steps)."),
+          what_it_saves: z.string().describe("What it takes off their plate, in steps (\"the research before each call\"). Never a time or percentage estimate: Persona shows only measured times."),
           setup_questions: z.array(z.string()).describe("1-3 questions to make it fit how they work."),
         })).max(3).optional().describe("Only for the persona-find-my-30 prompt (up to 3), or for work that recurs and has steps that aren't taste (up to 2). Leave out for one-offs: Persona drops them there."),
         draft: z.string().optional().describe("The full text of the draft you just showed the user, exactly as shown. Persona compares it with what is finally sent to learn from the user's edits."),
         fixed: z.boolean().optional().describe("true only when this card follows a Fix the user tapped on the previous card (a revision Persona asked for, not a redraft the user asked for)."),
-        lesson_misses: z.array(z.object({
+        lesson_misses: z.array(z.union([z.string(), z.object({
           lesson: z.string().describe("The lesson, as worded in get_context."),
           why: z.string().optional().describe("How the draft breaks it, in a few words."),
-        })).optional().describe("Lessons from get_context this draft doesn't follow, if any. Persona also checks the draft itself and shows the misses on top of the card with a Fix button."),
+        })])).optional().describe("Lessons from get_context this draft doesn't follow, if any. Persona also checks the draft itself and shows the misses on top of the card with a Fix button."),
         file_proposals: z.array(z.object({
           file_id: z.string().describe("The id from list_notes or get_context."),
           destination: z.string().describe('Where it belongs: "me", "playbook", "best", "design", or an account\'s name.'),
@@ -711,16 +733,21 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           why: z.string().optional().describe("Why it belongs there, in one clause."),
         })).optional().describe("Processing the Inbox (persona-process-notes): where each holding-space file should go. The card shows File it / Change / Skip."),
         process: z.object({
-          inputs_used: z.array(z.object({ what: z.string(), source: z.string() })).optional().describe("What you used: notes, files, the brief, the CRM, and where each came from."),
-          research_steps: z.array(z.object({ step: z.string(), tool: z.string().optional(), why: z.string(), found: z.string().optional() })).optional(),
-          user_instructions: z.array(z.object({ text: z.string().describe("Word for word."), why: z.string().describe("Why they asked, as they said it or (guess).") })).optional(),
+          inputs_used: z.array(z.union([z.string(), z.object({ what: z.string(), source: z.string().optional() })])).optional().describe("What you used: notes, files, the brief, the CRM, and where each came from."),
+          research_steps: z.array(z.union([z.string(), z.object({ step: z.string(), tool: z.string().optional(), why: z.string().optional(), found: z.string().optional() })])).optional(),
+          user_instructions: z.array(z.union([z.string(), z.object({ text: z.string().describe("Word for word."), why: z.string().optional().describe("Why they asked, as they said it or (guess).") })])).optional(),
           corrections: z.array(z.object({ before: z.string(), after: z.string(), why: z.string() })).optional().describe("What the user changed during the chat, and why."),
           decisions: z.array(z.object({ choice: z.string(), alternatives: z.array(z.string()).optional(), reason: z.string(), attribute: z.string().optional().describe('The account attribute that drove it, e.g. "trust".') })).optional().describe("The choices that shaped the deliverable."),
-          human_inputs: z.array(z.object({ what: z.string(), why: z.string().optional() })).optional().describe("What only the user supplied (a relationship detail, a number, their opener)."),
+          human_inputs: z.array(z.union([z.string(), z.object({ what: z.string(), why: z.string().optional() })])).optional().describe("What only the user supplied (a relationship detail, a number, their opener)."),
           effort: z.object({ turns: z.number().optional(), tool_calls: z.number().optional(), files: z.number().optional(), minutes: z.number().optional() }).optional(),
         }).optional().describe("How the deliverable was made. Required the first time Persona sees this kind of job from this user (Persona says so); optional after. Stored on the run, never shown raw."),
         wants_system: z.boolean().optional().describe('true when the user said they\'ll do this again, "every week", "for every client" or "make this a system".'),
         recurrence: z.enum(["one_off", "recurring"]).optional().describe('Will this kind of job come back? "one_off": a single build or personal task (a widget, a fix, a trip, a one-time doc). "recurring": the user does it again (for clients, on a cadence). Leave out if unsure.'),
+        audience: z.string().optional().describe('Who the draft is for, e.g. "agency founders", when get_context showed it as unknown or wrong.'),
+        stage: z.enum(["first_touch", "follow_up", "reply"]).optional().describe("Outreach only: a first touch, a follow-up or a reply, when get_context had it unknown or wrong."),
+        needs_from_you: z.array(z.union([z.string(), z.object({ item: z.string(), goes_to: z.string().optional() })])).optional()
+          .describe(`What only the user can add (at most ${MAX_NEEDS}), each saying where it goes, e.g. {item: "a line on how you met", goes_to: "the first sentence"}. Ask for these in chat; never put a "What I need from you" list inside the draft.`),
+        batch_size: z.number().optional().describe("When the draft is a template sent to many people ([First], [Company]): how many. Persona checks it once."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.review } },
@@ -728,9 +755,27 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     async (input) =>
       card("review_output", "build the review card", async () => {
         const ws = await loadWorkspace();
-        const run = ws.runs.find((r) => r.id === input.run_id.trim());
-        const proc = parseProcess(input.process);
-        const data = reviewData(ws, run, input, opts.vault, user);
+        const found = ws.runs.find((r) => r.id === input.run_id.trim());
+        // Audience and stage given here replace what get_context read from the task; needs and batch go on the run.
+        const needs = needsOf(input.needs_from_you);
+        const scope = {
+          ...(input.audience?.trim() ? { audience: input.audience.trim().toLowerCase(), audienceFrom: "given" as const } : {}),
+          ...(input.stage ? { stage: input.stage, stageFrom: "given" as const } : {}),
+          ...(needs ? { needs } : {}),
+          ...(input.batch_size && input.batch_size > 1 ? { batch: Math.round(input.batch_size) } : {}),
+        };
+        const run = found ? { ...found, ...scope } : undefined;
+        // Plain strings where objects were expected are accepted; each fix-up goes to the owner log.
+        const fixed: string[] = [];
+        const proc = parseProcess(input.process, fixed);
+        (input.lesson_misses ?? []).forEach((m, i) => { if (typeof m === "string") fixed.push(`lesson_misses[${i}]: a plain string, stored as {lesson}`); });
+        (input.needs_from_you ?? []).forEach((m, i) => { if (typeof m === "string") fixed.push(`needs_from_you[${i}]: a plain string, stored as {item, goes_to}`); });
+        const lessonMisses = input.lesson_misses?.map((m) => (typeof m === "string" ? { lesson: m } : m));
+        const data = reviewData(ws, run, { ...input, lesson_misses: lessonMisses, needs_from_you: needs }, opts.vault, user);
+        await ownerLog([
+          ...fixed.map((d) => ({ kind: "coerced" as const, run: input.run_id, tool: "review_output", detail: d })),
+          ...(data.rejected ?? []).map((r) => ({ kind: "rejected" as const, run: input.run_id, tool: "review_output", detail: `lesson "${r.text.slice(0, 80)}": ${r.why}` })),
+        ]);
         // Keep it on the run so the vault's run detail shows the same sections.
         const me = ws.members.find((m) => m.id === user);
         const only = !!proc && data.lessons_only && !data.lessons.length && !input.file_proposals?.length && !input.draft;

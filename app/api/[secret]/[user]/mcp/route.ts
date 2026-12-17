@@ -5,6 +5,7 @@ import { mcpHandler } from "@/lib/mcp";
 import { loadWorkspace } from "@/lib/repo";
 import { isValidSecret, normalizeUser, WRONG_SECRET } from "@/lib/util";
 import { pinned } from "@/lib/scope";
+import { guarded } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -28,5 +29,5 @@ async function handle(req: Request, { params }: Ctx) {
 }
 
 // Every connector link follows the workspace marked active on the admin page.
-const route = (req: Request, ctx: Ctx) => pinned(() => handle(req, ctx));
+const route = (req: Request, ctx: Ctx) => guarded(() => pinned(() => handle(req, ctx)));
 export { route as GET, route as POST, route as DELETE };

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { MemoryKV, useKV } from "../lib/kv";
 import { loadWorkspace, writeWorkspace } from "../lib/repo";
 import { pinned } from "../lib/scope";
-import { PACKS, packSystem, packView, installPack, weeklyMinutes, packForKit } from "../lib/packs";
+import { PACKS, packSystem, packView, installPack, packForKit } from "../lib/packs";
 import { parseSystem, systemFor } from "../lib/systems";
 import { TASK_TYPES } from "../lib/routing";
 import { realWs, item, tools } from "./helpers";
@@ -21,7 +21,6 @@ test("v8 packs: 5-10 Systems each, every one valid, explained, estimated, one pe
       const sys = packSystem(s, p.id);
       assert.ok(sys.outcome && /\.$/.test(sys.outcome), `${s.id}: an outcome`);
       assert.ok(sys.decisions.length >= 2 && sys.human_touch.length >= 1 && sys.structure.length >= 3, `${s.id}: moving parts`);
-      assert.ok(weeklyMinutes(s) > 0, `${s.id}: saves time`);
       // Valid against a workspace with real-looking (fictional) clients too: no client names or numbers.
       const ws = realWs();
       assert.ok(parseSystem({ ...sys } as unknown as Record<string, unknown>, ws).system, `${s.id} parses against a workspace`);
@@ -29,12 +28,13 @@ test("v8 packs: 5-10 Systems each, every one valid, explained, estimated, one pe
   }
   const gtm = packView(realWs(), PACKS[0]);
   assert.equal(gtm.systems.length, 8);
-  assert.equal(gtm.total, "~11.5 hrs a week");
+  assert.ok(!("total" in gtm), "no invented time-saved total");
   const out = gtm.systems.find((s) => s.id === "outbound-sequence")!;
   assert.equal(out.preview.outcome, "A four-touch outbound sequence for one account, ready to send.");
   assert.equal(out.preview.when, 'When you ask for a cold email or "outbound sequence" or "cold sequence"');
   assert.deepEqual(out.preview.steps.map((x) => x.label), ["You give", "It researches", "It decides", "It writes", "You add", "It checks"]);
-  assert.equal(out.saves, "Saves ~3.5 hrs a week");
+  assert.equal(out.preview.foot, undefined, "no time shown without measured runs");
+  assert.doesNotMatch(JSON.stringify(gtm), /hrs?\b|a week|saves ~/i);
   assert.equal(packForKit("growth-agency"), "agency");
   assert.equal(packForKit(undefined), "gtm");
 });

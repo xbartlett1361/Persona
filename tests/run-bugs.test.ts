@@ -9,7 +9,7 @@ import { loadWorkspace, writeWorkspace } from "../lib/repo";
 import { pinned } from "../lib/scope";
 import { buildContext } from "../lib/context";
 import { classifyTask } from "../lib/routing";
-import { companyFromTask } from "../lib/linking";
+import { linkAccount, placeName } from "../lib/linking";
 import { parseSpec } from "../lib/specs";
 import type { Workspace } from "../lib/types";
 import { realWs, item, tools, spec } from "./helpers";
@@ -52,9 +52,12 @@ test("bug 1. a cold email is a cold email: no reply rules, no Call prep skill or
 });
 
 test("bug 2. a number in the task is never an account", async () => {
-  assert.equal(companyFromTask("Write cold emails to 19 agencies"), undefined);
-  assert.equal(companyFromTask("Book a call at 3pm with Juniper Clinic"), "Juniper Clinic");
-  assert.equal(companyFromTask("Draft an email to 37signals"), "37signals");
+  // Accounts come only from the client argument or an existing account's whole name: never guessed from text.
+  assert.equal(linkAccount(realWs(), "Write cold emails to 19 agencies"), undefined);
+  assert.equal(linkAccount(realWs(), "Book a call at 3pm with Juniper Clinic"), undefined, "an unknown name in the text is never a question either");
+  assert.equal(placeName("19"), undefined);
+  assert.equal(placeName("AI'"), undefined);
+  assert.equal(placeName("37signals"), "37signals");
   const ws = realWs();
   ws.items = ws.items.filter((i) => !i.sample); ws.accounts = [];
   await seed(ws);
@@ -78,9 +81,9 @@ test("bug 3. a lesson's spec is read however it's sent; a refusal says what's mi
   // "DMs" is a channel Persona knows.
   assert.deepEqual(parseSpec({ ...base, checks: [{ type: "judgment", test: "One idea first?" }], applies_when: { channel: "LinkedIn DMs" } }).spec?.applies_when.task_types, ["email"]);
   // Nothing at all: the error says so, plainly.
-  assert.match(parseSpec({ ...base, applies_when: { audience: "agency founders" } }).errors.join(), /it had audience "agency founders"\. Add task_types/);
-  assert.match(parseSpec({ ...base }).errors.join(), /the spec has no applies_when/);
-  assert.match(parseSpec(undefined).errors.join(), /no spec was sent/);
+  assert.match(parseSpec({ ...base, applies_when: { audience: "agency founders" } }).errors.join(), /spec\.applies_when\.task_types: missing \(it had audience "agency founders"\)\. Add task types, e\.g\. \["cold_email"\]/);
+  assert.match(parseSpec({ ...base }).errors.join(), /spec\.applies_when: missing\. Add where it applies, e\.g\./);
+  assert.match(parseSpec(undefined).errors.join(), /^spec: missing\./);
   // Through the tool, with the spec as a string and the run's type.
   const ws = realWs();
   ws.items = ws.items.filter((i) => !i.sample);

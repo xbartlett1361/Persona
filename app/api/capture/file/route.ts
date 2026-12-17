@@ -17,6 +17,7 @@ import { loadWorkspace, logError } from "@/lib/repo";
 import { pinned, inWorkspace } from "@/lib/scope";
 import { urlFetcher } from "@/lib/fetch-url";
 import type { Destination, FileSource } from "@/lib/types";
+import { guarded } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -39,7 +40,8 @@ function reply(req: Request, status: number, body: { ok: boolean; message: strin
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS });
 }
-export async function GET(req: Request) {
+export const GET = (req: Request) => guarded(() => getImpl(req), CORS);
+async function getImpl(req: Request) {
   return reply(req, 403, { ok: false, message: READ_REFUSED });
 }
 
@@ -75,7 +77,8 @@ async function parse(req: Request): Promise<Parsed> {
   };
 }
 
-export async function POST(req: Request) {
+export const POST = (req: Request) => guarded(() => postImpl(req), CORS);
+async function postImpl(req: Request) {
   const token = bearer(req);
   const upload = token?.startsWith("pup_") ? readUploadToken(token) : undefined;
   if (upload === "expired") return reply(req, 401, { ok: false, message: `Not saved. ${EXPIRED_TOKEN}` });

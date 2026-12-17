@@ -14,6 +14,7 @@ import { saveFile } from "@/lib/files";
 import { parseDestination, TEAM_INBOX } from "@/lib/files-shared";
 
 import { pinned } from "@/lib/scope";
+import { guarded } from "@/lib/db";
 import { learnFromSent, saveFeedback } from "@/lib/learn-store";
 import { runTag } from "@/lib/learn";
 
@@ -70,7 +71,7 @@ async function postImpl(req: Request, { params }: { params: Promise<{ secret: st
 }
 
 // Pinned to the workspace that was active when the request arrived.
-export const POST = (req: Request, ctx: { params: Promise<{ secret: string }> }) => pinned(() => postImpl(req, ctx));
+export const POST = (req: Request, ctx: { params: Promise<{ secret: string }> }) => guarded(() => pinned(() => postImpl(req, ctx)));
 
 // The forwarded part of an email (after the "Forwarded message" header block), else the whole text.
 function forwardedBody(text: string): string {

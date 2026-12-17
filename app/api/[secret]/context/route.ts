@@ -8,6 +8,7 @@ import { loadWorkspace } from "@/lib/repo";
 import { buildContext } from "@/lib/context";
 
 import { pinned } from "@/lib/scope";
+import { guarded } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -29,4 +30,4 @@ async function getImpl(req: Request, { params }: { params: Promise<{ secret: str
 }
 
 // Pinned to the workspace that was active when the request arrived.
-export const GET = (req: Request, ctx: { params: Promise<{ secret: string }> }) => pinned(() => getImpl(req, ctx));
+export const GET = (req: Request, ctx: { params: Promise<{ secret: string }> }) => guarded(() => pinned(() => getImpl(req, ctx)));

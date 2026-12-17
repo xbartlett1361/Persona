@@ -6,7 +6,7 @@ import { MemoryKV, useKV, kv } from "../lib/kv";
 import { loadWorkspace, writeWorkspace, putAccount } from "../lib/repo";
 import { registerTools, READ_ONLY } from "../lib/tools";
 import { groupSuggestion } from "../lib/accounts";
-import { fuzzyAccount, companyFromTask, linkAccount } from "../lib/linking";
+import { fuzzyAccount, linkAccount } from "../lib/linking";
 import { createWorkspace, deleteWorkspace, setActive, listWorkspaces, purgeExpired } from "../lib/workspaces";
 import { inWorkspace, pinned, activeId, MAIN } from "../lib/scope";
 import { realWs, item, account, at, spec } from "./helpers";
@@ -27,11 +27,15 @@ const axes = [
   { id: "deal_size", name: "Deal size" },
 ];
 
-test("'draft a proposal for Acme' asks before creating Acme, then links the run to it", async () => {
+test("client 'Acme' asks before creating Acme, then links the run to it; task text alone never asks", async () => {
   useKV(new MemoryKV());
   await writeWorkspace(realWs());
   const call = tools();
-  const r = await call("get_context", { task: "Draft a proposal for Acme" });
+  // Task text never creates or proposes an account: only the client/project argument does.
+  const bare = await call("get_context", { task: "Draft a proposal for Acme" });
+  assert.doesNotMatch(bare.text, /needs_confirmation|New account/);
+  assert.equal((await loadWorkspace()).config.placeQuestions?.length ?? 0, 0);
+  const r = await call("get_context", { task: "Draft a proposal for Acme", client: "Acme" });
   assert.equal(r.error, false, r.text);
   assert.match(r.text, /needs_confirmation: "Acme" isn't in Persona yet/);
   assert.match(r.text, /New account: Acme\? Account \/ Project \/ Neither/);
@@ -40,7 +44,7 @@ test("'draft a proposal for Acme' asks before creating Acme, then links the run 
   assert.equal(ws.runs.at(-1)?.account, undefined);
   assert.equal(ws.config.placeQuestions?.[0]?.name, "Acme", "the question waits in the vault Inbox");
   assert.match((await call("add_place", { name: "Acme", kind: "account" })).text, /Account Acme added/);
-  await call("get_context", { task: "Draft a proposal for Acme" });
+  await call("get_context", { task: "Draft a proposal for Acme", client: "Acme" });
   ws = await loadWorkspace();
   const acme = ws.accounts.find((a) => a.name === "Acme");
   assert.ok(acme, "account created after the answer");
@@ -61,10 +65,11 @@ test("a short name finds the existing account ('Acme' → 'Acme Robotics'), and 
   assert.equal(fuzzyAccount(ws, "Brightlne Health")?.slug, "brightline", "small typo");
   const two = { accounts: [account("acme-robotics", "Acme Robotics"), account("acme-foods", "Acme Foods")] };
   assert.equal(fuzzyAccount(two, "Acme"), undefined);
-  assert.equal(companyFromTask("Write a cold email to Gamma Labs about their launch"), "Gamma Labs");
-  assert.equal(companyFromTask("Summarize my week for me"), undefined);
   const full = { ...realWs(), accounts: [account("acme-robotics", "Acme Robotics")] };
-  assert.equal(linkAccount(full, "Draft a proposal for Acme")?.account?.slug, "acme-robotics");
+  // From the task text, only an existing account's whole name counts; a partial one is never guessed.
+  assert.equal(linkAccount(full, "Draft a proposal for Acme Robotics")?.account?.slug, "acme-robotics");
+  assert.equal(linkAccount(full, "Draft a proposal for Acme"), undefined);
+  assert.equal(linkAccount(full, "Write a cold email to Gamma Labs about their launch"), undefined);
   assert.equal(linkAccount(full, "prep notes", "acme")?.account?.slug, "acme-robotics", "client argument wins");
 });
 

@@ -54,7 +54,15 @@ export type ReviewInput = {
   process?: unknown; // v7: how the deliverable was made (parsed by parseProcess)
   wants_system?: boolean;
   recurrence?: "one_off" | "recurring"; // v8: will this kind of job come back?
+  audience?: string; // who it's for, when get_context didn't know (or got it wrong)
+  stage?: "first_touch" | "follow_up" | "reply";
+  needs_from_you?: { item: string; goes_to: string }[]; // what only the user can add, for chat (never inside the email)
+  batch_size?: number; // a template sent to this many people
 };
+
+// A template: placeholders like [First], [Company], {{first_name}}. Checked once, however many it goes to.
+const PLACEHOLDER = /\[(first|first ?name|name|last ?name|company|company ?name|title|role|city)\]|\{\{\s*\w+\s*\}\}/i;
+export const isTemplate = (draft?: string, size?: number) => (size ?? 0) > 1 || PLACEHOLDER.test(draft ?? "");
 
 // v8: a System's explainer as plain text (for chat apps without cards). full: each step's details too.
 export function explainText(p: Pick<Preview, "outcome" | "when" | "foot"> & { steps: { label: string; line: string; items: string[] }[] }, pad = "", full = false): string[] {
@@ -104,7 +112,7 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
   const sysItem = run?.system ? ws.items.find((i) => i.id === run.system!.id && i.type === "built_system" && i.system) : undefined;
   const draftText = input.draft?.trim() || run?.output;
   if (sysItem && !lessonsOnly && draftText) {
-    const sc = scoreDraft(sysItem.system!, draftText);
+    const sc = scoreDraft(ws, sysItem.system!, draftText, run, input.needs_from_you);
     for (const m of sc.misses) if (!misses.some((x) => x.title === m.title)) misses.push({ id: `sys:${sysItem.id}`, title: m.title, why: m.why });
     for (const q of sc.questions) questions.push({ id: `sys:${sysItem.id}`, test: q, title: `System: ${sysItem.system!.name}` });
   }
@@ -135,6 +143,7 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
   return {
     kind: "review",
     run_id: input.run_id,
+    ...(!lessonsOnly && isTemplate(draftText, input.batch_size) ? { batch: { template: true as const, ...(input.batch_size && input.batch_size > 1 ? { size: Math.round(input.batch_size) } : {}) } } : {}),
     ...(rec?.text || (sysItem && !lessonsOnly) ? { receipt: [rec?.text?.replace(/\.$/, ""), sysItem && !lessonsOnly ? `System: ${sysItem.system!.name} v${run!.system!.version}` : ""].filter(Boolean).join(" · ") + (sysItem && !lessonsOnly ? "" : ".") } : {}),
     ...(sysItem ? { system: { id: sysItem.id, name: sysItem.system!.name, version: sysItem.system!.version } } : {}),
     ...(misses.length ? { misses, misses_line: missesLine(misses), fix: fixPrompt(input.run_id, misses) } : {}),
@@ -203,11 +212,12 @@ export function reviewText(d: ReviewData): string {
     ...(d.misses_line ? [d.misses_line.replace(/ Fix\?$/, " Reply \"fix\" and the AI revises it.")] : []),
     `Persona card${d.account ? ` · ${d.account.name}` : ""} (run ${d.run_id})`, "", CARD_NOTE, "", "--- plain-text version ---",
     ...(d.receipt ? ["", d.receipt] : []),
+    ...(d.batch ? [`Template${d.batch.size ? ` · sent to ${d.batch.size}` : ""} (checked once, not per person)`] : []),
   ];
   if (d.work?.tier === "one_off") out.push("", "ONE-OFF: Persona keeps nothing from this job unless the user corrects you (then propose that lesson). No System, no automation ideas.");
   if (d.misses?.length) out.push("", "BREAKS A LESSON", ...d.misses.map((m) => `- ${m.title} (now: ${m.why})`), 'If the user replies "fix": revise the draft to follow these, then call review_output again with fixed: true and the new draft.');
   if (d.questions?.length) out.push("", "CHECK YOURSELF (judgment rules: answer each honestly; if one fails, revise and call review_output again)", ...d.questions.map((q) => `- ${q}`));
-  if (d.rejected?.length) out.push("", "NOT PROPOSED (fix the spec and call review_output again with only these lessons)", ...d.rejected.map((r) => `- "${r.text}": ${r.why}`));
+  if (d.rejected?.length) out.push("", "NEEDS A FIX (shown on the card as Needs a fix; fix the spec and call review_output again with only these lessons)", ...d.rejected.map((r) => `- "${r.text}": ${r.why}`));
   if (d.rationale && !d.lessons_only) {
     out.push("", "WHY IT LOOKS LIKE THIS", `- Account type: ${d.rationale.account_type}`);
     out.push(`- Matched past work: ${d.rationale.matched?.name ?? d.rationale.matched_past_work ?? "none"}`);

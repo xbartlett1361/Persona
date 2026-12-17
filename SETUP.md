@@ -99,6 +99,8 @@ The code is already in your GitHub repo `xbartlett1361/Persona`. You don't need 
 
 Changed a setting later? Env vars only take effect after a **Redeploy** (step 7).
 
+**Database check.** Open `https://YOUR-PROJECT.vercel.app/admin/YOUR_SECRET`. The top row says **Database · Connected**, the last write time, and a key count per workspace. Persona reads either naming scheme: `KV_REST_API_URL` + `KV_REST_API_TOKEN` (what the Vercel Storage tab adds) or `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`, with or without a custom prefix (`STORAGE_KV_REST_API_URL`…), or an Upstash `KV_URL` / `REDIS_URL` connection string. With none of them, production never falls back to memory: saves fail with "Persona couldn't reach its database just now, so nothing was saved. Try again in a minute.", and /admin shows a red line naming the variables to add and the storage-like ones it did find. Memory-only mode exists for tests and local demos only, behind `PERSONA_MEMORY_MODE=1`; never set it on Vercel.
+
 ---
 
 ## 2. Connect the AI tools
@@ -500,6 +502,17 @@ The schema rejects a decision without a why or `applies_when`, an empty human to
 **Demo:** `docs/DEMO.md` is a 12-minute call script; its files in `public/demo/` are fictional.
 
 ---
+
+### Trust fixes (what loads, what's checked)
+
+- **Accounts.** A run links to an account only from the `client` / `project` argument, or when the task contains an existing account's whole name. Persona never creates or proposes an account from task text, and never treats numbers, words under 3 letters or tokens with stray punctuation as names.
+- **Systems load by task type.** The task's main type is the one it names first ("a cold email … inviting them to a call" is a cold email, not call prep). One System loads: the one for that type.
+- **Every decision is resolved for the run:** APPLIES, ADAPT (how), CHECK (what would decide it, e.g. "applies only if the audience is gym owners") or SKIP. Skips never reach the AI; the owner sees them on /admin under **Owner log**.
+- **Audience and stage.** `get_context` and `review_output` take optional `audience` ("agency founders") and `stage` (`first_touch`, `follow_up`, `reply`). Left out, Persona reads them from the task (then the account). A rule or decision for another audience or stage doesn't load; an unknown one becomes a question after the draft ("Is this for gym owners? If so, it's 141 words (limit 80)."), never a red banner.
+- **What I need from you** goes in `review_output`'s `needs_from_you` (at most 7, each with where it goes), for the user in chat. The System check verifies that field and never searches the email.
+- **Templates.** A draft with `[First]` / `[Company]` (or `batch_size`) is checked once; the card says "Template · sent to 20".
+- **Lenient inputs.** A plain string where Persona expected a one-field object is accepted (`research_steps: ["Searched their site"]`). A lesson spec that fails names the field and an example (`spec.examples.does_not_fire_on: missing. Add situations it must not fire on, e.g. "a thank-you note".`); the card shows that lesson as **Needs a fix** and keeps the rest. Every fix-up and rejection is in the /admin Owner log with its run ID.
+- **No invented numbers.** Times appear only when measured on real runs (`process.effort.minutes`), as "~2 hrs avg of 3 runs"; otherwise the run count. Moving parts = distinct inputs used + research steps + files produced (`countMovingParts`), the same number for the System threshold and the card. Starter packs show no time-saved estimates.
 
 ## Decisions made (and why)
 

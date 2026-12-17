@@ -49,6 +49,7 @@ export default function VaultView({ secret }: { secret: string }) {
   const sheet = useSaveSheet();
   const dropping = useVaultDrop(sheet.onFiles);
   const [online, setOnline] = useState(true);
+  const [down, setDown] = useState<string | null>(null); // the database is unreachable: the plain retry message
   const [flash, setFlash] = useState<Set<string>>(new Set());
   // What the drawer shows: a stack, so a lesson opened from a sheet goes back to the sheet when closed.
   const [stack, setStack] = useState<string[]>([]);
@@ -109,7 +110,9 @@ export default function VaultView({ secret }: { secret: string }) {
       busy = true;
       try {
         const r = await fetch(api, { cache: "no-store" });
+        if (r.status === 503) { setDown((await r.json().catch(() => ({}))).error ?? "Persona couldn't reach its database just now. Try again in a minute."); setOnline(false); return; }
         if (!r.ok) throw new Error(String(r.status));
+        setDown(null);
         const raw = await r.text();
         if (raw !== lastRaw.current) { lastRaw.current = raw; receive(JSON.parse(raw)); } // unchanged: don't re-render
         setOnline(true);
@@ -143,7 +146,7 @@ export default function VaultView({ secret }: { secret: string }) {
     return data;
   };
 
-  if (!ws) return <main className="vault"><p className="muted">…</p></main>;
+  if (!ws) return <main className="vault"><p className={down ? "down" : "muted"} role={down ? "alert" : undefined}>{down ?? "…"}</p></main>;
   const isFlash = (k: string) => flash.has(k);
   const active = ws.members.filter((m) => m.status === "active");
   // Default to the first real person, not the sample "teammate".
@@ -163,7 +166,7 @@ export default function VaultView({ secret }: { secret: string }) {
         </div>
       </header>
 
-      {storage !== "redis" && <div className="warn">No database · memory only</div>}
+      {down && <div className="warn" role="alert">{down}</div>}
       <ReviewStrip ws={ws} ideas={ideas} suggestion={suggestion} openKey={setOpen} isFlash={isFlash} />
       <div className="three">
         <SystemsSection ws={ws} viewer={viewer} openKey={setOpen} isFlash={isFlash} />
@@ -178,6 +181,7 @@ export default function VaultView({ secret }: { secret: string }) {
       {open && open !== "settings" && <DrawerFor k={open} ws={ws} send={send} isFlash={isFlash} api={api} secretPath={safe} openKey={setOpen} close={() => setOpen(null)} viewer={viewer} captureKeys={captureKeys} toast={toast} fenv={fenv} suggestion={suggestion} ideas={ideas} />}
       </DrawerBack.Provider>
       <Toasts toasts={toasts} dismiss={dismiss} />
+      <footer className="vault-foot" data-testid="db-foot">{storage === "redis" ? "Database connected · everything here is saved" : storage === "memory" ? "Local test mode" : ""}</footer>
     </main>
   );
 }

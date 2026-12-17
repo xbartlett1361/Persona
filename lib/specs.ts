@@ -4,6 +4,7 @@
 import type { Item, RuleCheck, RuleSpec, Workspace } from "./types";
 import { TASK_TYPES, NON_CLIENT, classifyTask, shortLabel } from "./routing";
 import { contentWords, stem } from "./brain";
+import { audienceFit, inferStage, OUTREACH, STAGE_LABEL, STAGES, type Stage } from "./audience";
 
 export const PRECEDENCE = "account > segment > team; newer beats older on the same scope";
 export const SPEC_TYPES = [...Object.keys(TASK_TYPES), "any"];
@@ -69,6 +70,8 @@ export type RuleCtx = {
   taskTypes: string[];
   account?: { slug: string; name: string; group?: string; brief?: string; kind?: string };
   text?: string; // the task and/or the draft: audience words are looked for here
+  audience?: string; // who the run is for, passed or read from the task ("agency founders")
+  stage?: Stage; // outreach only: first_touch, follow_up or reply
 };
 export type Fit = { fit: "yes" | "maybe" | "no"; why: string };
 
@@ -87,6 +90,23 @@ function placeHit(spec: RuleSpec, ctx: RuleCtx): boolean {
 
 const REPLIES = /\b(repl(?:y|ies|ying)|respond(?:ing)?|inbound|dms?|direct messages?|ask(?:s|ed|ing)?\b|who (?:dm|message|messages|write|writes|wrote|email|emails|emailed|reach(?:es)? out))/i;
 export const forReplies = (spec: RuleSpec) => REPLIES.test(`${spec.applies_when.audience ?? ""} ${spec.applies_when.channel ?? ""}`);
+// The stages a rule is for: written in its spec, or "reply" for a rule about people who wrote first.
+export const stagesOf = (spec: RuleSpec): string[] | undefined => (spec.applies_when.stage?.length ? spec.applies_when.stage : forReplies(spec) ? ["reply"] : undefined);
+const stageWords = (st: string[]) => st.map((x) => STAGE_LABEL[x as Stage] ?? x).join(" or ");
+
+// A rule never fires on its own does_not_fire_on situations. At check time the run's task type and stage
+// are compared with each example: "a first cold email" keeps a follow-up rule off every first touch.
+export function excludedBy(spec: RuleSpec, ctx: RuleCtx): string | undefined {
+  const main = ctx.taskTypes.find((t) => t && t !== "unclear");
+  if (!main || !ctx.stage) return undefined;
+  for (const c of cases(spec.examples.does_not_fire_on)) {
+    const types = classifyTask(c);
+    if (!types.includes(main)) continue;
+    if (inferStage(c, types, true) === ctx.stage) return c;
+  }
+  return undefined;
+}
+
 export function fit(spec: RuleSpec, ctx: RuleCtx): Fit {
   const tt = ctx.taskTypes.filter((t) => t && t !== "unclear");
   const types = spec.applies_when.task_types;
@@ -101,9 +121,32 @@ export function fit(spec: RuleSpec, ctx: RuleCtx): Fit {
   } else if (types.length && !types.includes("any")) {
     return { fit: "no", why: "task type unclear" };
   }
-  const limited = !!spec.applies_when.audience?.trim() || !!spec.applies_when.accounts_or_segments?.length;
-  if (limited && !placeHit(spec, ctx)) return { fit: "maybe", why: `for ${appliesTo(spec, { short: true })}` };
+  const ex = excludedBy(spec, ctx);
+  if (ex) return { fit: "no", why: `its spec says it doesn't fire on "${ex}"` };
+  // Stage: a follow-up rule stays off a first touch; unknown stage makes it a question, not a banner.
+  const want = stagesOf(spec);
+  if (want && (tt.some((t) => OUTREACH.has(t)) || !tt.length)) {
+    if (ctx.stage && !want.includes(ctx.stage)) return { fit: "no", why: `for ${stageWords(want)}; this is ${STAGE_LABEL[ctx.stage]}` };
+    if (!ctx.stage) return { fit: "maybe", why: `applies only if this is ${stageWords(want)}` };
+  }
+  // Audience: known and different -> not loaded; unknown -> a question ("applies only if the audience is gym owners").
+  const aud = spec.applies_when.audience?.trim();
+  const limited = !!aud || !!spec.applies_when.accounts_or_segments?.length;
+  if (limited) {
+    if (aud && !forReplies(spec)) {
+      const f = audienceFit(aud, ctx.audience);
+      if (f === "yes") return { fit: "yes", why: "" };
+      if (f === "no" && !placeHitAccount(spec, ctx)) return { fit: "no", why: `for ${aud}; this is for ${ctx.audience}` };
+    }
+    if (!placeHit(spec, ctx)) return { fit: "maybe", why: aud ? `applies only if the audience is ${aud}` : `for ${appliesTo(spec, { short: true })}` };
+  }
   return { fit: "yes", why: "" };
+}
+
+// The rule names this account or its segment outright.
+function placeHitAccount(spec: RuleSpec, ctx: RuleCtx): boolean {
+  const a = ctx.account;
+  return !!a && (spec.applies_when.accounts_or_segments ?? []).some((w) => { const n = norm(w); return !!n && (n === norm(a.name) || n === norm(a.slug) || (!!a.group && n === norm(a.group))); });
 }
 
 // ---------- the guess for a lesson with no spec yet (narrow by default) ----------
@@ -147,7 +190,7 @@ export const specOf = (ws: Workspace, l: Item): RuleSpec => l.spec ?? deriveSpec
 
 export type SpecInput = {
   why?: string;
-  applies_when?: { task_types?: string[]; audience?: string; accounts_or_segments?: string[]; channel?: string };
+  applies_when?: { task_types?: string[]; audience?: string; accounts_or_segments?: string[]; channel?: string; stage?: string[] | string };
   never_applies_to?: string[];
   checks?: { type: string; max?: number; pattern?: string; test?: string }[];
   strength?: string;
@@ -159,7 +202,8 @@ const cases = (s: string) => s.split(/;|\n/).map((x) => x.trim()).filter(Boolean
 
 // Run the rule on one example the way the pre-send check would (the example stands in for task and draft).
 export function firesOn(spec: RuleSpec, example: string): string | undefined {
-  const f = fit(spec, { taskTypes: classifyTask(example), text: example });
+  const tt = classifyTask(example);
+  const f = fit(spec, { taskTypes: tt, text: example, stage: inferStage(example, tt) });
   if (f.fit !== "yes") return undefined;
   for (const c of spec.checks) { const why = verify(c, example); if (why) return why; }
   return undefined;
@@ -169,7 +213,7 @@ export function firesOn(spec: RuleSpec, example: string): string | undefined {
 export function selfTest(spec: RuleSpec): string | undefined {
   for (const c of cases(spec.examples.does_not_fire_on)) {
     const why = firesOn(spec, c);
-    if (why) return `its check fires on its own "does not fire" example ("${c.slice(0, 80)}": ${why}). Narrow applies_when or add to never_applies_to`;
+    if (why) return `spec.examples.does_not_fire_on: its check fires on its own example ("${c.slice(0, 80)}": ${why}). Narrow applies_when or add to never_applies_to`;
   }
   return undefined;
 }
@@ -197,6 +241,7 @@ export function normalizeSpec(input: unknown): SpecInput | undefined {
     ...(typeof pick("audience") === "string" ? { audience: pick("audience") as string } : {}),
     accounts_or_segments: asList(pick("accounts_or_segments") ?? pick("accounts") ?? pick("segments")),
     ...(typeof pick("channel") === "string" ? { channel: pick("channel") as string } : {}),
+    ...(asList(pick("stage") ?? pick("stages")).length ? { stage: asList(pick("stage") ?? pick("stages")) } : {}),
   };
   const any = out.task_types!.length || out.audience || out.accounts_or_segments!.length || out.channel;
   return { ...(o as SpecInput), never_applies_to: asList(o.never_applies_to), applies_when: any ? out : undefined };
@@ -208,8 +253,8 @@ export function parseSpec(given: SpecInput | string | undefined, opts: { source?
   const errors: string[] = [];
   const input = normalizeSpec(given);
   const aw = input?.applies_when;
-  if (!input) return { errors: [given === undefined ? "no spec was sent: a lesson needs its spec (why, applies_when, checks, both examples)" : "the spec couldn't be read: send it as an object with why, applies_when, checks and examples"] };
-  if (!aw) return { errors: ["the spec has no applies_when. Put task_types (and audience or accounts_or_segments if it's narrower) inside applies_when. If you can't tell where it applies, use the task type of the run it came from; never everywhere"] };
+  if (!input) return { errors: [given === undefined ? 'spec: missing. Send the lesson\'s spec: why, applies_when, checks and examples, e.g. {why: "…", applies_when: {task_types: ["cold_email"]}, checks: [{type: "judgment", test: "…"}], examples: {fires_on: "…", does_not_fire_on: "…"}}.' : 'spec: couldn\'t be read. Send it as an object, e.g. {why: "…", applies_when: {task_types: ["cold_email"]}, checks: […], examples: {…}}.'] };
+  if (!aw) return { errors: ['spec.applies_when: missing. Add where it applies, e.g. {task_types: ["cold_email"], audience: "gym owners"}; if you can\'t tell, use the task type of the run it came from, never everywhere.'] };
   // No task type named: the channel or audience may name one ("DMs", "cold emails"), else the run's own type.
   if (!aw.task_types?.length && !aw.accounts_or_segments?.length) {
     const guess = [...new Set([aw.channel, aw.audience].map((x) => x?.trim() ? toType(x) : undefined).filter((t): t is string => !!t && t !== "any"))];
@@ -219,29 +264,33 @@ export function parseSpec(given: SpecInput | string | undefined, opts: { source?
   const raw = (aw.task_types ?? []).map((t) => String(t));
   const types = [...new Set(raw.map(toType).filter((t): t is string => !!t))];
   const unknown = raw.filter((t) => !toType(t));
-  if (unknown.length) errors.push(`unknown task_types ${unknown.map((u) => `"${u}"`).join(", ")}: use ${SPEC_TYPES.join(", ")}`);
+  if (unknown.length) errors.push(`spec.applies_when.task_types: unknown ${unknown.map((u) => `"${u}"`).join(", ")}. Use ${SPEC_TYPES.join(", ")}, e.g. ["cold_email"].`);
   const where = (aw.accounts_or_segments ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
   const audience = aw.audience?.trim() || undefined;
-  if (!types.length && !where.length) errors.push(`applies_when needs task_types (or accounts_or_segments); it had ${[aw.audience ? `audience "${aw.audience}"` : "", aw.channel ? `channel "${aw.channel}"` : ""].filter(Boolean).join(" and ") || "nothing"}. Add task_types, e.g. ["cold_email"]`);
+  const stageIn = asList(aw.stage);
+  const stages = [...new Set(stageIn.map((x) => x.trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/^(first|cold)$/, "first_touch").replace(/^followup$/, "follow_up")).filter((x) => (STAGES as readonly string[]).includes(x)))];
+  if (stageIn.length && stages.length < stageIn.length) errors.push(`spec.applies_when.stage: ${stageIn.map((x) => `"${x}"`).join(", ")} isn't a stage. Use ${STAGES.join(", ")}, e.g. ["follow_up"].`);
+  if (!types.length && !where.length) errors.push(`spec.applies_when.task_types: missing (it had ${[aw.audience ? `audience "${aw.audience}"` : "", aw.channel ? `channel "${aw.channel}"` : ""].filter(Boolean).join(" and ") || "nothing"}). Add task types, e.g. ["cold_email"].`);
   const never = [...new Set((input.never_applies_to ?? []).map(toType).filter((t): t is string => !!t && t !== "any"))];
-  if (types.includes("any") && !never.length && !where.length && !audience) errors.push('"any" is everywhere: name the task types, or list never_applies_to (e.g. build_prompt, code, school)');
+  if (types.includes("any") && !never.length && !where.length && !audience) errors.push('spec.applies_when.task_types: "any" is everywhere. Name the task types, e.g. ["cold_email", "email"], or add never_applies_to, e.g. ["build_prompt", "code", "school"].');
   const why = input.why?.trim();
-  if (!why) errors.push("why is missing: one line on why the rule exists");
+  if (!why) errors.push('spec.why: missing. Add one line on why the rule exists, e.g. "Gym owners read on their phone between classes".');
   const checks: RuleCheck[] = [];
-  for (const c of input.checks ?? []) {
+  for (const [i, c] of (input.checks ?? []).entries()) {
     if (c.type === "word_limit" && Number.isFinite(c.max) && c.max! > 0 && c.max! <= 20000) checks.push({ type: "word_limit", max: Math.round(c.max!) });
     else if ((c.type === "must_not_include" || c.type === "must_include") && c.pattern?.trim() && alternatives(c.pattern).length) checks.push({ type: c.type, pattern: alternatives(c.pattern.slice(0, 200)).join("|") });
     else if (c.type === "judgment" && c.test?.trim()) checks.push({ type: "judgment", test: c.test.trim().slice(0, 300) });
-    else errors.push(`check ${JSON.stringify(c).slice(0, 80)} isn't valid: word_limit needs max, must_not_include/must_include need pattern, judgment needs test`);
+    else errors.push(`spec.checks[${i}]: ${JSON.stringify(c).slice(0, 60)} isn't valid. word_limit needs max, must_not_include and must_include need pattern, judgment needs test, e.g. {type: "word_limit", max: 80}.`);
   }
-  if (!checks.length && !(input.checks ?? []).length) errors.push("checks is empty: add at least one (word_limit, must_not_include, must_include or judgment)");
+  if (!checks.length && !(input.checks ?? []).length) errors.push('spec.checks: missing. Add at least one, e.g. {type: "judgment", test: "Does it open with something true about them?"}.');
   const fires = input.examples?.fires_on?.trim(), not = input.examples?.does_not_fire_on?.trim();
-  if (!fires || !not) errors.push("examples needs both fires_on and does_not_fire_on");
+  if (!fires) errors.push('spec.examples.fires_on: missing. Add a situation it fires on, e.g. "a first cold email to a gym owner".');
+  if (!not) errors.push('spec.examples.does_not_fire_on: missing. Add situations it must not fire on, e.g. "a thank-you note".');
   if (errors.length) return { errors };
   const strength = input.strength === "hard" || input.strength === "soft" ? input.strength : "default";
   const spec: RuleSpec = {
     why: why!.slice(0, 300),
-    applies_when: { task_types: types, ...(audience ? { audience: audience.slice(0, 80) } : {}), ...(where.length ? { accounts_or_segments: where } : {}), ...(aw.channel?.trim() ? { channel: aw.channel.trim().slice(0, 40) } : {}) },
+    applies_when: { task_types: types, ...(audience ? { audience: audience.slice(0, 80) } : {}), ...(stages.length ? { stage: stages } : {}), ...(where.length ? { accounts_or_segments: where } : {}), ...(aw.channel?.trim() ? { channel: aw.channel.trim().slice(0, 40) } : {}) },
     never_applies_to: never,
     checks, strength,
     ...(input.bends_when?.trim() ? { bends_when: input.bends_when.trim().slice(0, 300) } : {}),

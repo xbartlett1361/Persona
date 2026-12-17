@@ -156,7 +156,7 @@ PERSONA_PROMPTS.push(
     ],
     text: (a) => `Run my ${fill(a.system, "system")} System for ${fill(a.account, "account")}.
 
-1. Call get_context with task "Run my ${fill(a.system, "system")} System for ${fill(a.account, "account")}" and client "${fill(a.account, "account")}". It returns the System resolved for this account: each decision marked applies, adapted (and how) or doesn't apply, with the attribute that decided it.
+1. Call get_context with task "Run my ${fill(a.system, "system")} System for ${fill(a.account, "account")}" and client "${fill(a.account, "account")}". It returns the System resolved for this account: each decision marked applies, adapt (and how) or check (what would decide it), with the attribute that decided it.
 2. Ask me only the "Ask first" questions it lists, in one message.
 3. Do the research at the depth it gives for this account's stage.
 4. Draft in the System's structure. Follow each decision as resolved; never drop one silently.

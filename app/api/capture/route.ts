@@ -7,6 +7,7 @@
 import { findCaptureKey, captureNote, annotateNote, bearer, INVALID_KEY, WRITE_ONLY, type CaptureInput } from "@/lib/capture";
 import { pinned } from "@/lib/scope";
 import { logError } from "@/lib/repo";
+import { guarded } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,8 @@ export async function OPTIONS() {
 }
 
 // Reads are never allowed with a capture key.
-export async function GET(req: Request) {
+export const GET = (req: Request) => guarded(() => getImpl(req), CORS);
+async function getImpl(req: Request) {
   return reply(req, 403, { ok: false, message: WRITE_ONLY });
 }
 
@@ -47,7 +49,8 @@ async function readBody(req: Request): Promise<CaptureInput & { id?: unknown; co
   return { text: raw };
 }
 
-export async function POST(req: Request) {
+export const POST = (req: Request) => guarded(() => postImpl(req), CORS);
+async function postImpl(req: Request) {
   const key = await findCaptureKey(bearer(req)).catch(() => undefined);
   if (!key) return reply(req, 401, { ok: false, message: INVALID_KEY });
   return pinned(async () => {

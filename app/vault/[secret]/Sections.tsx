@@ -5,7 +5,7 @@
 import { useState } from "react";
 import type { Workspace, Item, Account, Run, Member } from "@/lib/types";
 import type { Preview } from "@/lib/systems";
-import { visibleSystems, outcomeOf, timeLabel, weekSaved } from "@/lib/systems";
+import { visibleSystems, outcomeOf } from "@/lib/systems";
 import { POSITIVE, OUTCOME_LABEL } from "@/lib/judging";
 import { bucketAccounts, GROUP } from "@/lib/grouping-shared";
 import { displayName as who } from "@/lib/names-shared";
@@ -79,10 +79,7 @@ export function placesOf(ws: Workspace) {
   return [...ws.accounts].sort((a, b) => (at.get(b.slug)! > at.get(a.slug)! ? 1 : at.get(b.slug)! < at.get(a.slug)! ? -1 : a.name.localeCompare(b.name)));
 }
 // "~1.5 hrs/wk": what a starter System's estimate says it gives back (until it has real uses to show).
-function savesShort(i: Item) {
-  const m = weekSaved(i.system?.roi);
-  return m ? `${timeLabel(m)}/wk` : "";
-}
+
 const runsBy = (ws: Workspace, id: string) => ws.runs.filter((r) => r.user === id).length;
 const lessonsBy = (ws: Workspace, id: string) => ws.items.filter((i) => i.type === "lesson" && i.owner === id && i.status !== "pending").length;
 
@@ -158,8 +155,7 @@ export function SystemsSection({ ws, viewer, openKey, isFlash }: { ws: Workspace
       counts={[{ n: systems.length, label: "Systems", tone: "violet" }, { n: lessons.length, label: "lessons", tone: "amber" }]}>
       {systems.slice(0, 4).map((i, n) => {
         const uses = usesOf(ws, i);
-        const saves = savesShort(i);
-        const meta = uses ? `v${i.system!.version} · ${uses} use${uses === 1 ? "" : "s"}` : saves ? `saves ${saves}` : `v${i.system!.version}`;
+        const meta = uses ? `v${i.system!.version} · ${uses} use${uses === 1 ? "" : "s"}` : `v${i.system!.version}`;
         return <Row key={i.id} k={`item:${i.id}`} title={i.system!.name} meta={meta} tone="violet" extra={n >= 2} flash={isFlash(`item:${i.id}`)} onOpen={() => openKey(`item:${i.id}`)} />;
       })}
       {!systems.length && (
@@ -246,11 +242,11 @@ export function SystemsSheet({ ws, viewer, ideas, secret, openKey, isFlash, clos
           <p className="sheet-note">A System is a job Persona runs the same way every time: you give the account, it researches, decides and writes, you add the last touch. Tap one to see its steps.</p>
           <ul className="sys-list" aria-label="Systems">
             {systems.map((i) => {
-              const uses = usesOf(ws, i), saves = savesShort(i);
+              const uses = usesOf(ws, i);
               return (
                 <li key={i.id}>
                   <button className={`sys-item ${isFlash(`item:${i.id}`) ? "flash" : ""}`} data-key={`item:${i.id}`} onClick={() => openKey(`item:${i.id}`)}>
-                    <span className="sys-item-top"><b>{i.system!.name}</b><span className="r-meta">v{i.system!.version}{uses ? ` · ${uses} use${uses === 1 ? "" : "s"}` : saves ? ` · saves ${saves}` : ""}</span></span>
+                    <span className="sys-item-top"><b>{i.system!.name}</b><span className="r-meta">v{i.system!.version}{uses ? ` · ${uses} use${uses === 1 ? "" : "s"}` : ""}</span></span>
                     <span className="sys-item-out">{outcomeOf(i.system!)}</span>
                   </button>
                 </li>

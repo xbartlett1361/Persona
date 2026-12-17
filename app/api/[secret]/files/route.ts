@@ -9,6 +9,7 @@ import { parseDestination } from "@/lib/files-shared";
 import { blobFolder, blobMode, getBlob, isOwnBlobUrl, MAX_FILE_BYTES, delBlobs, StorageError, STORAGE_RETRY } from "@/lib/blobstore";
 import { loadWorkspace, logError } from "@/lib/repo";
 import { pinned, currentId } from "@/lib/scope";
+import { guarded } from "@/lib/db";
 import type { Choice } from "@/lib/files-shared";
 
 export const dynamic = "force-dynamic";
@@ -85,4 +86,4 @@ async function postImpl(req: Request, { params }: Ctx) {
   }
 }
 
-export const POST = (req: Request, ctx: Ctx) => pinned(() => postImpl(req, ctx));
+export const POST = (req: Request, ctx: Ctx) => guarded(() => pinned(() => postImpl(req, ctx)));

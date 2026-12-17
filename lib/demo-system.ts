@@ -1,7 +1,7 @@
 // The on-call demo (v7 Phase 8) and the card previews: a made-up agency, its best proposal, the call notes
 // behind it, and the System built from them. Everything here is fictional (the repo is public).
 import type { Account, Workspace } from "./types";
-import { parseSystem, dryRunText, previewOf, fixtureAccount } from "./systems";
+import { parseSystem, dryRunText, previewOf, fixtureAccount, decisionLine, decisionCounts } from "./systems";
 import type { SystemCardData, InterviewData, SystemSuggestion } from "../cards/card";
 
 export const DEMO_AGENCY = "Northlight Growth (fictional)";
@@ -68,14 +68,13 @@ export function demoCards(vault?: string) {
   const sys = parseSystem(DEMO_SYSTEM, ws).system!;
   const card = (account: Account, id: string): SystemCardData["drafts"][number] => {
     const { resolved } = dryRunText(ws, sys, account);
-    const n = (s: string) => resolved.decisions.filter((x) => x.status === s).length;
     return {
       draft_id: id, name: sys.name, version: 1, scope: "Team", preview: previewOf(sys),
       dry: {
         account: `${account.name}: ${resolved.diagnosis}`,
-        counts: `${n("applies")} apply · ${n("adapted")} adapted · ${n("doesn't apply")} skip`,
+        counts: decisionCounts(resolved),
         lines: [
-          ...resolved.decisions.map((x) => `${x.status === "applies" ? "Applies" : x.status === "adapted" ? "Adapted" : "Doesn't apply"}: ${x.d.rule} (${x.because})${x.status === "adapted" && x.adapt ? `. How: ${x.adapt}` : ""}`),
+          ...resolved.decisions.map(decisionLine),
           ...resolved.research.map((r) => `Research: ${r.step}${r.depth ? ` (${r.depth})` : ""}`),
           ...resolved.ask.map((q) => `Ask first: ${q}`),
         ],
@@ -98,6 +97,6 @@ export function demoCards(vault?: string) {
       { q: "What does a returning client's plan skip?", why: "Research depth by stage" },
     ],
   };
-  const suggestion: SystemSuggestion = { task_type: "proposal", label: "Proposal", line: "Make this a system? Proposal", reason: "3 in 60 days · ~2 hrs each · 5 moving parts · changes per account", preview: previewOf(sys) };
+  const suggestion: SystemSuggestion = { task_type: "proposal", label: "Proposal", line: "Make this a system? Proposal", reason: "3 runs in 60 days · 5 moving parts · changes per account", preview: previewOf(sys) };
   return { dry, migration, interview, suggestion, system: sys };
 }

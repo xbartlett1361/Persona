@@ -3,6 +3,7 @@
 // any workspace explicitly with inWorkspace().
 import { AsyncLocalStorage } from "node:async_hooks";
 import { kv } from "./kv";
+import { isUnavailable } from "./db";
 
 export const MAIN = "main"; // your own workspace: keeps the original storage keys
 const ACTIVE_KEY = "persona:active";
@@ -13,7 +14,8 @@ const als = new AsyncLocalStorage<string>();
 export const prefixOf = (id: string) => (id === MAIN ? "persona:v2" : `persona:w:${id}`);
 
 export async function activeId(): Promise<string> {
-  return (await kv().get<string>(ACTIVE_KEY)) ?? MAIN;
+  // No database: carry on as "main" so the request fails at its first real read with the plain retry message.
+  try { return (await kv().get<string>(ACTIVE_KEY)) ?? MAIN; } catch (e) { if (isUnavailable(e)) return MAIN; throw e; }
 }
 export async function setActiveId(id: string) {
   await kv().set(ACTIVE_KEY, id);

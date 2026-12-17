@@ -95,7 +95,6 @@ export type SystemSpec = {
   changelog: { version: number; diff: string; at: string }[];
   uses?: number;
   tests?: { at: string; run: string; passed: number; total: number; misses: string[] }[]; // backtests
-  roi?: { minutes_before: number; minutes_after: number; per_week: number }; // v8: a pack's estimate of time saved
   pack?: string; // v8: the System pack it was installed from
 };
 
@@ -126,6 +125,7 @@ export type RuleSpec = {
   applies_when: {
     task_types: string[]; // task type ids; "any" = every type not in never_applies_to
     audience?: string; // "gym owners"
+    stage?: string[]; // outreach only: first_touch, follow_up, reply ("every follow-up adds one new thing": ["follow_up"])
     accounts_or_segments?: string[]; // "account: Acme", "segment: Owner-led SMB"
     channel?: string; // "email"
   };
@@ -247,6 +247,13 @@ export type Run = {
   system?: { id: string; version: number; name: string }; // the System get_context resolved for this run
   wantsSystem?: boolean; // the user said "I'll do this again", "every week", "make this a system"...
   recurrence?: "one_off" | "recurring"; // v8: the AI's read on whether this kind of job comes back
+  audience?: string; // who it's for ("agency founders"): passed by the AI, or read from the task
+  audienceFrom?: "given" | "task" | "account";
+  stage?: "first_touch" | "follow_up" | "reply"; // outreach only: passed, or read from the task
+  stageFrom?: "given" | "task";
+  batch?: number; // a template sent to this many people
+  maybe?: string[]; // lessons whose scope Persona couldn't tell (audience or stage unknown): asked about after the draft, never a banner
+  needs?: { item: string; goes_to: string }[]; // "What I need from you": for the user in chat, never inside the email
 };
 
 // What changed between the AI's draft and the email that was sent (summaries only; the sent email isn't kept).

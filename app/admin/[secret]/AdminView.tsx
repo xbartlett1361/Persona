@@ -8,7 +8,14 @@ type W = {
   id: string; name: string; kind: "mine" | "prospect"; kit?: string; owner: string; createdAt: string; deleteAt?: string;
   active: boolean; stats: { accounts: number; lessons: number; runs: number };
 };
-type State = { workspaces: W[]; kits: { id: string; name: string }[]; purged: string[]; storage?: string };
+type Health = { connected: boolean; mode: string; via?: string; found: string[]; missing: string[]; problem?: string; lastWrite?: string; workspaces: { id: string; name: string; keys: number }[] };
+type Log = { at: string; kind: "skip" | "coerced" | "rejected"; run?: string; tool?: string; detail: string };
+type State = { workspaces: W[]; kits: { id: string; name: string }[]; purged: string[]; storage?: string; health?: Health; log?: Log[] };
+const ago = (iso?: string) => {
+  if (!iso) return "none yet";
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString();
+};
 
 const date = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 
@@ -50,6 +57,15 @@ export default function AdminView({ secret }: { secret: string }) {
         <Brand><span className="ws-name">Workspaces</span></Brand>
         <a className="btn" href={`/vault/${s}`}>Vault</a>
       </header>
+      {st.health && (
+        <section className={`health-row ${st.health.connected && st.health.mode === "redis" ? "ok" : "bad"}`} data-testid="db-health">
+          <div className="hr-line"><b>Database</b><span>{st.health.connected ? (st.health.mode === "memory" ? "Memory only" : "Connected") : "Not connected"}</span></div>
+          {st.health.connected && <div className="hr-line"><b>Last write</b><span>{ago(st.health.lastWrite)}</span></div>}
+          {st.health.workspaces.map((w) => <div className="hr-line" key={w.id}><b>{w.name}</b><span>{w.keys} keys</span></div>)}
+          {st.health.via && <p className="hr-note">Using {st.health.via}</p>}
+          {st.health.problem && <p className="hr-problem" data-testid="db-problem">{st.health.problem}</p>}
+        </section>
+      )}
       {msg && <div className="notice-ok" role="status">{msg}</div>}
       {st.storage && <div className="warn" data-testid="owner-storage">{st.storage}</div>}
 
@@ -108,6 +124,19 @@ export default function AdminView({ secret }: { secret: string }) {
           if (await act({ action: "create", name: form.name, kind: form.kind, from, days: Number(form.days) || null })) setForm({ ...form, name: "" });
         }}>Create</button>
       </details>
+      {!!st.log?.length && (
+        <details className="owner-log" data-testid="owner-log">
+          <summary>Owner log · {st.log.length} recent (skipped decisions, fixed and turned-down inputs)</summary>
+          <ul>
+            {st.log.map((e, i) => (
+              <li key={i} data-kind={e.kind}>
+                <b>{e.kind === "skip" ? "Skipped" : e.kind === "coerced" ? "Fixed input" : "Turned down"}</b> {e.detail}
+                <small>{[e.tool, e.run, ago(e.at)].filter(Boolean).join(" · ")}</small>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </main>
   );
 }
