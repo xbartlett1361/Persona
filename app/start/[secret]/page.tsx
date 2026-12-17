@@ -1,6 +1,8 @@
 // Onboarding: /start/YOUR_SECRET. Upload or paste your work, see what Persona
 // learned, correct it, then draft for this week's prospect.
-import { isValidSecret, cleanSecret, decodeSegment, normalizeUser } from "@/lib/util";
+import { normalizeUser } from "@/lib/util";
+import { pageAccess } from "@/lib/access";
+import { inWorkspace } from "@/lib/scope";
 import { hasKey, NO_KEY } from "@/lib/llm";
 import { googleEnabled } from "@/lib/google";
 import { loadWorkspace } from "@/lib/repo";
@@ -14,7 +16,8 @@ type Props = { params: Promise<{ secret: string }>; searchParams: Promise<Record
 export default async function StartPage({ params, searchParams }: Props) {
   const { secret } = await params;
   const q = await searchParams;
-  if (!isValidSecret(secret)) {
+  const p = await pageAccess(secret);
+  if (!p) {
     return (
       <main className="home">
         <h1>Wrong secret</h1>
@@ -22,11 +25,11 @@ export default async function StartPage({ params, searchParams }: Props) {
       </main>
     );
   }
-  const id = normalizeUser(q.user ?? "") || "xander";
-  const ws = await loadWorkspace().catch(() => null);
+  const id = normalizeUser(q.user ?? "") || p.user;
+  const ws = await inWorkspace(p.access.ws, loadWorkspace).catch(() => null);
   return (
     <StartView
-      secret={cleanSecret(decodeSegment(secret))}
+      secret={p.secret}
       initialUser={ws ? displayName(ws, id) : id}
       importId={q.import}
       google={googleEnabled()}

@@ -14,7 +14,7 @@ export async function sendReports(at = Date.now(), fetchImpl: typeof fetch = fet
   if (!token || !from) return [{ workspace: "*", sent: false, why: "email not set up (POSTMARK_SERVER_TOKEN, REPORT_FROM)" }];
   const week = weekOf(new Date(at).toISOString());
   const out: SendResult[] = [];
-  for (const meta of (await listWorkspaces()).filter((w) => w.kind === "mine")) {
+  for (const meta of (await listWorkspaces()).filter((w) => w.kind === "mine" || !!w.guest)) {
     out.push(await inWorkspace(meta.id, async () => {
       const ws = await loadWorkspace();
       const to = ws.members.find((m) => m.id === meta.owner && m.status === "active")?.email;

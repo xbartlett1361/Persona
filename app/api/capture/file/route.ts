@@ -9,12 +9,12 @@
 //   JSON {check: true}: test the key, save nothing
 //   ?reply=text: a one-line plain-text answer (Shortcuts shows it)
 // The key can add files and nothing else: it never reads a file or the vault.
-import { findCaptureKey, bearer, keyPrint, INVALID_KEY, readUploadToken, EXPIRED_TOKEN } from "@/lib/capture";
+import { keyWorkspace, findCaptureKey, bearer, keyPrint, INVALID_KEY, readUploadToken, EXPIRED_TOKEN } from "@/lib/capture";
 import { saveFile, sourceOf, moveFile, updateFile, message } from "@/lib/files";
 import { parseDestination, destinationLine } from "@/lib/files-shared";
 import { MAX_DIRECT_BYTES, MAX_FILE_BYTES, mb, StorageError, STORAGE_RETRY } from "@/lib/blobstore";
 import { loadWorkspace, logError } from "@/lib/repo";
-import { pinned, inWorkspace } from "@/lib/scope";
+import { inWorkspace } from "@/lib/scope";
 import { urlFetcher } from "@/lib/fetch-url";
 import type { Destination, FileSource } from "@/lib/types";
 import { guarded } from "@/lib/db";
@@ -82,10 +82,10 @@ async function postImpl(req: Request) {
   const token = bearer(req);
   const upload = token?.startsWith("pup_") ? readUploadToken(token) : undefined;
   if (upload === "expired") return reply(req, 401, { ok: false, message: `Not saved. ${EXPIRED_TOKEN}` });
-  const key = upload ? { key: token!, user: upload.user } : await findCaptureKey(token).catch(() => undefined);
+  const key = upload ? { key: token!, user: upload.user, ws: upload.ws } : await findCaptureKey(token).catch(() => undefined);
   if (!key) return reply(req, 401, { ok: false, message: INVALID_KEY });
-  // A save box's token is tied to the workspace it was opened in; a capture key follows the active one.
-  const scoped = <T,>(fn: () => Promise<T>) => (upload ? inWorkspace(upload.ws, fn) : pinned(fn));
+  // A save box's token is tied to the workspace it was opened in; a capture key to the workspace it was made in.
+  const scoped = <T,>(fn: () => Promise<T>) => inWorkspace(keyWorkspace(key), fn);
   const len = Number(req.headers.get("content-length") ?? 0);
   if (len > MAX_DIRECT_BYTES + 200_000) {
     return reply(req, 413, { ok: false, message: `Not saved: this file is ${mb(len)}. Uploads from here are limited to ${mb(MAX_DIRECT_BYTES)}; drag bigger files (up to ${mb(MAX_FILE_BYTES)}) into the vault.` });

@@ -3,9 +3,9 @@
 //   Body: JSON {text, source_url?, source_title?, app?, hint?} or plain text.
 //   Body {check: true}: tests the key and saves nothing (the extension's "Save and test").
 //   Add ?reply=text to get a one-line plain-text answer (the Mac shortcut shows it).
-// A capture key is write-only: every read gets 403. Notes go to the active workspace.
-import { findCaptureKey, captureNote, annotateNote, bearer, INVALID_KEY, WRITE_ONLY, type CaptureInput } from "@/lib/capture";
-import { pinned } from "@/lib/scope";
+// A capture key is write-only: every read gets 403. Notes go to the key's own workspace.
+import { keyWorkspace, findCaptureKey, captureNote, annotateNote, bearer, INVALID_KEY, WRITE_ONLY, type CaptureInput } from "@/lib/capture";
+import { inWorkspace } from "@/lib/scope";
 import { logError } from "@/lib/repo";
 import { guarded } from "@/lib/db";
 
@@ -53,7 +53,7 @@ export const POST = (req: Request) => guarded(() => postImpl(req), CORS);
 async function postImpl(req: Request) {
   const key = await findCaptureKey(bearer(req)).catch(() => undefined);
   if (!key) return reply(req, 401, { ok: false, message: INVALID_KEY });
-  return pinned(async () => {
+  return inWorkspace(keyWorkspace(key), async () => {
     try {
       const body = await readBody(req);
       // The extension's "Save and test": says the key works, saves nothing.

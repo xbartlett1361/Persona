@@ -15,3 +15,6 @@ Systems (v7) are the unit everything below would build on. None of these is buil
 - **Audience from the CRM.** Read the audience from the account's CRM record instead of the task text and brief.
 - **Measured time without the AI's say-so.** Time runs from the vault (start/stop) so "avg of N runs" doesn't depend on the AI reporting effort.minutes.
 - **Owner log filters and export.** Filter /admin's log by run, tool or kind; download it.
+- **Sign-in beyond an invite link.** Passwords, Google sign-in, teams inside a workspace, roles. Today: one link, one cookie, one workspace.
+- **Sharing a playbook into someone's workspace.** A workspace made for someone starts empty or from a starter kit, never from your playbook.
+- **Metrics over time.** Charts and goals on the /admin numbers; today it's a weekly table.

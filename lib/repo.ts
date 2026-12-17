@@ -30,9 +30,10 @@ export async function keys() {
   };
 }
 const ERRORS = "persona:v2:errors";
+const EMPTY_V1: Vault = { profiles: {}, team: {}, clients: {}, lessons: [], examples: [] };
 
-// First request after the upgrade: build v2 from the old data (or the sample
-// workspace on a fresh install). Config is written last, so a half-finished
+// First request after the upgrade: build v2 from the old data (or an empty
+// workspace on a fresh install: sample data lives only in the Demo workspace). Config is written last, so a half-finished
 // migration simply runs again (IDs are deterministic, so nothing duplicates).
 async function ensureConfig(forWrite = false): Promise<Config> {
   const K = await keys();
@@ -54,7 +55,7 @@ async function ensureConfig(forWrite = false): Promise<Config> {
     return config;
   }
   const v1 = await kv().get<Vault>(K.v1);
-  const ws = v1 ? migrateV1(v1) : sampleWorkspace();
+  const ws = migrateV1(v1 ?? EMPTY_V1);
   await writeWorkspace(ws);
   return ws.config;
 }
@@ -133,6 +134,10 @@ export async function deleteAccount(slug: string) {
   const K = await keys();
   await kv().hdel(K.accounts, slug);
 }
+export async function deleteRun(id: string) {
+  const K = await keys();
+  await kv().hdel(K.runs, id);
+}
 export async function putMember(m: Member) {
   const K = await keys();
   await ensureConfig(true);
@@ -199,6 +204,8 @@ export async function saveAsDemoStart() {
 // Restore the saved demo start; else the old v1 demo start; else the sample workspace.
 export async function resetToDemoStart() {
   const K = await keys();
+  // My workspace never gets demo data back. "Reset demo" lives in the Demo workspace.
+  if (K.prefix === prefixOf(MAIN)) throw new Error("My workspace has no demo to reset. Switch to the Demo workspace on /admin");
   const start = await kv().get<Workspace>(K.start);
   if (!start && K.prefix !== prefixOf(MAIN)) throw new Error("this workspace has no demo start saved yet");
   const v1start = start ? null : await kv().get<Vault>(K.v1start);

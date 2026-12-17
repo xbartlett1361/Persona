@@ -4,14 +4,14 @@
 //   POST {action: "save", user, learned, corrections}
 //   POST {action: "pitch", user, prospect, notes, kind}
 //   POST {action: "correct", user, prospect, notes, kind, text, scope}
-import { isValidSecret, WRONG_SECRET, normalizeUser } from "@/lib/util";
+import { WRONG_SECRET, normalizeUser } from "@/lib/util";
 import { loadWorkspace, putMember, logError } from "@/lib/repo";
 import { extractFile, type Doc } from "@/lib/extract";
 import { learnFromDocs, saveLearned, pitch, correctAndRegenerate, type Part } from "@/lib/onboard";
 import { takeImport } from "@/lib/google";
 import type { Learned } from "@/lib/prompts";
 
-import { pinned } from "@/lib/scope";
+import { scoped, currentAccess, denied } from "@/lib/access";
 import { guarded } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,7 @@ export const maxDuration = 300; // Claude can take a minute or two on a big batc
 type Ctx = { params: Promise<{ secret: string }> };
 
 async function postImpl(req: Request, { params }: Ctx) {
-  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 403 });
+  if (!currentAccess()) return Response.json({ error: WRONG_SECRET }, { status: 403 });
   let step = "learn";
   try {
     if ((req.headers.get("content-type") ?? "").includes("multipart/form-data")) {
@@ -65,4 +65,4 @@ async function postImpl(req: Request, { params }: Ctx) {
 }
 
 // Pinned to the workspace that was active when the request arrived.
-export const POST = (req: Request, ctx: Ctx) => guarded(() => pinned(() => postImpl(req, ctx)));
+export const POST = (req: Request, ctx: Ctx) => guarded(async () => scoped((await ctx.params).secret, () => postImpl(req, ctx), denied, req));

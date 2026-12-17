@@ -2,9 +2,9 @@
 // email, sent only when the user taps. Persona finds the run whose draft it was,
 // keeps the differences as candidate lessons, and answers with what changed.
 // Like every capture-key route, nothing in the vault is returned.
-import { findCaptureKey, bearer, INVALID_KEY, WRITE_ONLY } from "@/lib/capture";
+import { keyWorkspace, findCaptureKey, bearer, INVALID_KEY, WRITE_ONLY } from "@/lib/capture";
 import { learnFromSent } from "@/lib/learn-store";
-import { pinned } from "@/lib/scope";
+import { inWorkspace } from "@/lib/scope";
 import { logError } from "@/lib/repo";
 import { guarded } from "@/lib/db";
 
@@ -29,7 +29,7 @@ export const POST = (req: Request) => guarded(() => postImpl(req), CORS);
 async function postImpl(req: Request) {
   const key = await findCaptureKey(bearer(req)).catch(() => undefined);
   if (!key) return reply(401, { ok: false, message: INVALID_KEY });
-  return pinned(async () => {
+  return inWorkspace(keyWorkspace(key), async () => {
     try {
       const b = (await req.json().catch(() => ({}))) as { text?: unknown; subject?: unknown; to?: unknown };
       const text = typeof b.text === "string" ? b.text.slice(0, 40_000) : "";

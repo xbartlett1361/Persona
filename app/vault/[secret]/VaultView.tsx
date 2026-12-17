@@ -38,7 +38,7 @@ const POLL_MS = 2000;
 const FLASH_MS = 4000;
 const TOAST_MS = 7000;
 
-export default function VaultView({ secret }: { secret: string }) {
+export default function VaultView({ secret, owner = true }: { secret: string; owner?: boolean }) {
   const [ws, setWs] = useState<Workspace | null>(null);
   const [storage, setStorage] = useState("redis");
   const [meta, setMeta] = useState<{ id: string; name: string; kind: string; deleteAt?: string } | null>(null);
@@ -152,7 +152,7 @@ export default function VaultView({ secret }: { secret: string }) {
   // Default to the first real person, not the sample "teammate".
   const viewer = active.find((m) => m.id === viewerPref)?.id ?? (active.find((m) => m.id !== "teammate") ?? active[0])?.id ?? "xander";
   const fenv: FilesEnv = { ws, secret: safe, workspaceId: meta?.id ?? "main", blob: fileCfg.blob, anthropicKey: fileCfg.anthropicKey, viewer, send, openKey: setOpen, isFlash, toast, pick: sheet.onFiles };
-  const settings = { ws, viewer, active, setViewer, send, safe, api, sheet, fileCfg, openKey: setOpen, toast };
+  const settings = { ws, viewer, active, setViewer, send, safe, api, sheet, fileCfg, openKey: setOpen, toast, owner };
 
   return (
     <main className="vault home3">
@@ -243,11 +243,11 @@ function HowItWorks({ ws, viewer, close }: { ws: Workspace; viewer: string; clos
 // ---------- Settings: everything that isn't one of the three ----------
 
 type SettingsProps = {
-  ws: Workspace; viewer: string; active: Workspace["members"]; setViewer: (v: string) => void; send: Send; safe: string; api: string;
+  ws: Workspace; viewer: string; active: Workspace["members"]; setViewer: (v: string) => void; send: Send; safe: string; api: string; owner: boolean;
   sheet: ReturnType<typeof useSaveSheet>; fileCfg: { blob: "vercel" | "database"; anthropicKey: boolean }; openKey: (k: string) => void; close: () => void; toast: (t: string) => void;
 };
 
-function SettingsSheet({ ws, viewer, active, setViewer, send, safe, api, sheet, fileCfg, openKey, close, toast }: SettingsProps) {
+function SettingsSheet({ ws, viewer, active, setViewer, send, safe, api, sheet, fileCfg, openKey, close, toast, owner }: SettingsProps) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const link = `${origin}/api/${safe}/${viewer}/mcp`;
   const copy = async () => {
@@ -325,7 +325,7 @@ function SettingsSheet({ ws, viewer, active, setViewer, send, safe, api, sheet, 
                 if (confirm("Import replaces EVERYTHING in the vault with this file. Export first if you want a backup. Continue?")) send({ action: "import", ws: data });
               }} />
             </label>
-            <a className="btn" href={`/admin/${safe}`}>Workspaces</a>
+            {owner && <a className="btn" href={`/admin/${safe}`}>Workspaces</a>}
           </div>
         </section>
 

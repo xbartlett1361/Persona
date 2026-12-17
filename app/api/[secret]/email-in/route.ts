@@ -7,13 +7,13 @@
 // email's text is the note, and a line "to: Sparcle" says where they go.
 // A sent email a member bcc'd here is compared with the AI's draft (nothing else is kept),
 // and a forwarded client email becomes a feedback lesson for that account.
-import { isValidSecret, WRONG_SECRET } from "@/lib/util";
+import { WRONG_SECRET } from "@/lib/util";
 import { loadWorkspace, putItem, logError } from "@/lib/repo";
 import { normalizeInbound, inboxItems, emailFileNote } from "@/lib/inbox";
 import { saveFile } from "@/lib/files";
 import { parseDestination, TEAM_INBOX } from "@/lib/files-shared";
 
-import { pinned } from "@/lib/scope";
+import { scoped, currentAccess, denied } from "@/lib/access";
 import { guarded } from "@/lib/db";
 import { learnFromSent, saveFeedback } from "@/lib/learn-store";
 import { runTag } from "@/lib/learn";
@@ -21,7 +21,7 @@ import { runTag } from "@/lib/learn";
 export const dynamic = "force-dynamic";
 
 async function postImpl(req: Request, { params }: { params: Promise<{ secret: string }> }) {
-  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 403 });
+  if (!currentAccess()) return Response.json({ error: WRONG_SECRET }, { status: 403 });
   try {
     const email = normalizeInbound(await req.json());
     const ws = await loadWorkspace();
@@ -71,7 +71,7 @@ async function postImpl(req: Request, { params }: { params: Promise<{ secret: st
 }
 
 // Pinned to the workspace that was active when the request arrived.
-export const POST = (req: Request, ctx: { params: Promise<{ secret: string }> }) => guarded(() => pinned(() => postImpl(req, ctx)));
+export const POST = (req: Request, ctx: { params: Promise<{ secret: string }> }) => guarded(async () => scoped((await ctx.params).secret, () => postImpl(req, ctx), denied, req));
 
 // The forwarded part of an email (after the "Forwarded message" header block), else the whole text.
 function forwardedBody(text: string): string {

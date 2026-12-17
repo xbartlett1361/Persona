@@ -3,12 +3,13 @@
 //   Bigger files (up to 25 MB) go from the browser straight to Vercel Blob (private):
 //     1. the browser's upload() asks this route for a one-time token (JSON {type: "blob.generate-client-token"})
 //     2. then posts JSON {finish: {url, filename, mime, size, owner, note?, destination?}} so Persona reads and files it.
-import { isValidSecret, WRONG_SECRET, normalizeUser } from "@/lib/util";
+import { WRONG_SECRET, normalizeUser } from "@/lib/util";
 import { saveFile } from "@/lib/files";
 import { parseDestination } from "@/lib/files-shared";
 import { blobFolder, blobMode, getBlob, isOwnBlobUrl, MAX_FILE_BYTES, delBlobs, StorageError, STORAGE_RETRY } from "@/lib/blobstore";
 import { loadWorkspace, logError } from "@/lib/repo";
-import { pinned, currentId } from "@/lib/scope";
+import { currentId } from "@/lib/scope";
+import { scoped, currentAccess, denied } from "@/lib/access";
 import { guarded } from "@/lib/db";
 import type { Choice } from "@/lib/files-shared";
 
@@ -18,7 +19,7 @@ export const maxDuration = 60;
 type Ctx = { params: Promise<{ secret: string }> };
 
 async function postImpl(req: Request, { params }: Ctx) {
-  if (!isValidSecret((await params).secret)) return Response.json({ error: WRONG_SECRET }, { status: 403 });
+  if (!currentAccess()) return Response.json({ error: WRONG_SECRET }, { status: 403 });
   const workspace = await currentId();
   try {
     const type = req.headers.get("content-type") ?? "";
@@ -86,4 +87,4 @@ async function postImpl(req: Request, { params }: Ctx) {
   }
 }
 
-export const POST = (req: Request, ctx: Ctx) => guarded(() => pinned(() => postImpl(req, ctx)));
+export const POST = (req: Request, ctx: Ctx) => guarded(async () => scoped((await ctx.params).secret, () => postImpl(req, ctx), denied, req));

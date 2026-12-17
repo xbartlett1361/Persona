@@ -1006,3 +1006,27 @@ select option { background: #16161c; color: #fff; }
 .owner-log li { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.08); }
 .owner-log li small { display: block; opacity: .55; margin-top: 2px; }
 .owner-log li[data-kind="rejected"] b { color: #ffb3aa; }
+
+/* Invite and welcome pages */
+.join h1 { font-size: 40px; margin: 24px 0 8px; overflow-wrap: anywhere; }
+.join form { margin: 24px 0 12px; }
+.welcome-steps { padding-left: 22px; }
+.welcome-steps li { margin-bottom: 24px; }
+.welcome-steps h2 { font-size: 20px; margin: 0 0 4px; }
+.welcome-value { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.welcome-value code { background: var(--cloud); border-radius: 10px; padding: 8px 12px; overflow-wrap: anywhere; min-width: 0; }
+.invite-link { display: grid; gap: 10px; }
+.invite-link code { background: var(--cloud); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }
+.invite-link .btn { justify-self: start; }
+.demo-move ul { padding-left: 18px; line-height: 1.6; max-height: 240px; overflow: auto; }
+
+/* /admin first-stage numbers */
+.metrics-list { margin: 24px 0; }
+.metrics-list h2 { font-size: 22px; margin: 0 0 4px; }
+.metrics { background: var(--cloud); border-radius: var(--radius); padding: 14px 16px; margin-top: 12px; }
+.metrics h3 { margin: 0 0 6px; font-size: 18px; overflow-wrap: anywhere; }
+.metrics-sum { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 8px; }
+.metrics table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.metrics th { text-align: left; font-weight: 600; color: var(--muted, #555); padding: 4px 6px 4px 0; border-bottom: 1px solid rgba(0,0,0,.12); }
+.metrics td { padding: 5px 6px 5px 0; border-bottom: 1px solid rgba(0,0,0,.06); }
+.metrics th:not(:first-child), .metrics td:not(:first-child) { text-align: right; }

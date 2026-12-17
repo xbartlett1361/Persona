@@ -1,14 +1,25 @@
 // The vault page: /vault/YOUR_SECRET.
 // Wrong secret: shows the length and first 3 characters of what YOU typed
 // (never the real secret), so you can compare it with the status page.
-import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
+import { cleanSecret, decodeSegment } from "@/lib/util";
+import { pageAccess, ME } from "@/lib/access";
 import VaultView from "./VaultView";
 
 export const dynamic = "force-dynamic";
 
 export default async function VaultPage({ params }: { params: Promise<{ secret: string }> }) {
   const { secret } = await params;
-  if (!isValidSecret(secret)) {
+  const p = await pageAccess(secret);
+  if (!p && cleanSecret(decodeSegment(secret)) === ME) {
+    return (
+      <main className="home">
+        <h1>Open your invite link first</h1>
+        <p>This browser isn&apos;t signed in to a Persona workspace yet. Open the invite link you were sent, on this device, and press the button.</p>
+        <p className="muted">Link already used? Ask whoever sent it for a new one.</p>
+      </main>
+    );
+  }
+  if (!p) {
     const typed = cleanSecret(decodeSegment(secret));
     return (
       <main className="home">
@@ -23,5 +34,5 @@ export default async function VaultPage({ params }: { params: Promise<{ secret: 
       </main>
     );
   }
-  return <VaultView secret={cleanSecret(decodeSegment(secret))} />;
+  return <VaultView secret={p.secret} owner={p.access.owner} />;
 }

@@ -3,7 +3,7 @@
 import { kv } from "./kv";
 import { now } from "./util";
 
-export type OwnerLogEntry = { at: string; kind: "skip" | "coerced" | "rejected"; run?: string; tool?: string; detail: string };
+export type OwnerLogEntry = { at: string; kind: "skip" | "coerced" | "rejected" | "migrated"; run?: string; tool?: string; detail: string };
 export const OWNER_LOG = "persona:owner-log";
 const KEEP = 200;
 

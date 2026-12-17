@@ -15,13 +15,14 @@ import { createSkill, automationBody } from "@/lib/skills";
 import { createCaptureKey, startConnect, revokeCaptureKey, listCaptureKeys } from "@/lib/capture";
 import { accountsCsv, markdownZip, memberExport, parseImport } from "@/lib/exchange";
 import { storageMode } from "@/lib/kv";
-import { isValidSecret, WRONG_SECRET, newId, now, normalizeUser } from "@/lib/util";
+import { WRONG_SECRET, newId, now, normalizeUser } from "@/lib/util";
 import { initialLessonStatus, promotedByWin } from "@/lib/judging";
 import type { Item, Account, Axis, Outcome, Scope, Member, Workspace, Run } from "@/lib/types";
 import { proposeGroupings, groupSuggestion } from "@/lib/accounts";
 import { switchKit } from "@/lib/setup";
-import { activeWorkspace } from "@/lib/workspaces";
-import { pinned } from "@/lib/scope";
+import { getWorkspace } from "@/lib/workspaces";
+import { currentId } from "@/lib/scope";
+import { scoped, currentAccess, denied } from "@/lib/access";
 import { guarded } from "@/lib/db";
 import { findKit } from "@/lib/kits";
 import { addPlace, moveKind, keepAsAccount } from "@/lib/projects";
@@ -39,7 +40,7 @@ const file = (body: BodyInit, type: string, name: string) =>
   new Response(body, { headers: { "Content-Type": type, "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" } });
 
 async function getImpl(req: Request, { params }: Ctx) {
-  if (!isValidSecret((await params).secret)) return deny();
+  if (!currentAccess()) return deny();
   const ws = await loadWorkspace();
   const q = new URL(req.url).searchParams;
   try {
@@ -109,7 +110,7 @@ type Body =
   | { action: "refresh" };
 
 async function postImpl(req: Request, { params }: Ctx) {
-  if (!isValidSecret((await params).secret)) return deny();
+  if (!currentAccess()) return deny();
   const body = (await req.json()) as Body;
   try {
     switch (body.action) {
@@ -416,11 +417,18 @@ async function postImpl(req: Request, { params }: Ctx) {
   return Response.json(await payload(await loadWorkspace()));
 }
 
+// The workspace this request is in (never its secret: the page already has the one it was opened with).
+async function thisWorkspace() {
+  const id = await currentId();
+  const { secret: _s, ...meta } = (await getWorkspace(id)) ?? { id, name: "My workspace", kind: "mine" as const, owner: "", createdAt: "" };
+  return meta;
+}
+
 // What the vault page gets: the workspace, which workspace it is, and any
 // pending grouping suggestion.
 async function payload(ws: Workspace) {
   return {
-    ws, storage: storageMode, workspace: await activeWorkspace(), suggestion: groupSuggestion(ws), captureKeys: await listCaptureKeys(),
+    ws, storage: storageMode, workspace: await thisWorkspace(), suggestion: groupSuggestion(ws), captureKeys: await listCaptureKeys(),
     // v8: Systems the work ladder says are worth making (for To review), and the packs to install.
     systemIdeas: suggestions(ws, ws.members[0]?.id ?? "").map(({ task_type, label, line, reason, preview }) => ({ task_type, label, line, reason, preview })),
     packs: PACKS.map((p) => packView(ws, p)),
@@ -429,7 +437,7 @@ async function payload(ws: Workspace) {
 }
 
 // Pinned to the workspace that was active when the request arrived.
-export const GET = (req: Request, ctx: Ctx) => guarded(() => pinned(() => getImpl(req, ctx)));
+export const GET = (req: Request, ctx: Ctx) => guarded(async () => scoped((await ctx.params).secret, () => getImpl(req, ctx), deny, req));
 
 // Pinned to the workspace that was active when the request arrived.
-export const POST = (req: Request, ctx: Ctx) => guarded(() => pinned(() => postImpl(req, ctx)));
+export const POST = (req: Request, ctx: Ctx) => guarded(async () => scoped((await ctx.params).secret, () => postImpl(req, ctx), deny, req));

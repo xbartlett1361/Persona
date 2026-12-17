@@ -1,8 +1,8 @@
 // The Monday report: /vault/YOUR_SECRET/report. One screen, five lines; each opens its detail.
-import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
 import { loadWorkspace } from "@/lib/repo";
-import { pinned } from "@/lib/scope";
-import { activeWorkspace } from "@/lib/workspaces";
+import { inWorkspace } from "@/lib/scope";
+import { getWorkspace } from "@/lib/workspaces";
+import { pageAccess } from "@/lib/access";
 import { mondayReport } from "@/lib/report";
 import { Brand } from "@/components/Brand";
 
@@ -12,9 +12,11 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: 
 
 export default async function ReportPage({ params }: { params: Promise<{ secret: string }> }) {
   const { secret } = await params;
-  if (!isValidSecret(secret)) return <main className="home"><h1>Wrong secret</h1></main>;
-  const safe = encodeURIComponent(cleanSecret(decodeSegment(secret)));
-  const { ws, meta } = await pinned(async () => ({ ws: await loadWorkspace(), meta: await activeWorkspace() }));
+  const p = await pageAccess(secret);
+  if (!p) return <main className="home"><h1>Wrong secret</h1></main>;
+  const safe = encodeURIComponent(p.secret);
+  const ws = await inWorkspace(p.access.ws, loadWorkspace);
+  const meta = (await getWorkspace(p.access.ws)) ?? { name: "My workspace" };
   const r = mondayReport(ws);
   const vault = `/vault/${safe}`;
   const href = (d: { run?: string; account?: string }) => (d.run ? `${vault}?run=${encodeURIComponent(d.run)}` : d.account ? `${vault}?account=${encodeURIComponent(d.account)}` : undefined);

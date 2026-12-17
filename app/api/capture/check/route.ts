@@ -3,11 +3,11 @@
 // and answers with the ones it breaks. Nothing is stored.
 // The one exception to "a capture key never reads the vault": the answer names the lessons the
 // draft breaks (only those, and only their wording), because that is the whole point of the check.
-import { findCaptureKey, bearer, INVALID_KEY, WRITE_ONLY } from "@/lib/capture";
+import { keyWorkspace, findCaptureKey, bearer, INVALID_KEY, WRITE_ONLY } from "@/lib/capture";
 import { checkText } from "@/lib/check";
 import { accountFor } from "@/lib/learn";
 import { loadWorkspace, logError } from "@/lib/repo";
-import { pinned } from "@/lib/scope";
+import { inWorkspace } from "@/lib/scope";
 import { guarded } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ export const POST = (req: Request) => guarded(() => postImpl(req), CORS);
 async function postImpl(req: Request) {
   const key = await findCaptureKey(bearer(req)).catch(() => undefined);
   if (!key) return reply(401, { ok: false, message: INVALID_KEY });
-  return pinned(async () => {
+  return inWorkspace(keyWorkspace(key), async () => {
     try {
       const b = (await req.json().catch(() => ({}))) as { text?: unknown; subject?: unknown; to?: unknown };
       const text = typeof b.text === "string" ? b.text.slice(0, 40_000) : "";

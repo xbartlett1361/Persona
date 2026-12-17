@@ -5,12 +5,59 @@ import { useCallback, useEffect, useState } from "react";
 import { Brand } from "@/components/Brand";
 
 type W = {
-  id: string; name: string; kind: "mine" | "prospect"; kit?: string; owner: string; createdAt: string; deleteAt?: string;
+  id: string; name: string; kind: "mine" | "prospect" | "demo"; kit?: string; owner: string; createdAt: string; deleteAt?: string; guest?: string;
   active: boolean; stats: { accounts: number; lessons: number; runs: number };
 };
 type Health = { connected: boolean; mode: string; via?: string; found: string[]; missing: string[]; problem?: string; lastWrite?: string; workspaces: { id: string; name: string; keys: number }[] };
-type Log = { at: string; kind: "skip" | "coerced" | "rejected"; run?: string; tool?: string; detail: string };
-type State = { workspaces: W[]; kits: { id: string; name: string }[]; purged: string[]; storage?: string; health?: Health; log?: Log[] };
+type Log = { at: string; kind: "skip" | "coerced" | "rejected" | "migrated"; run?: string; tool?: string; detail: string };
+type DemoMove = { moved: { items: string[]; accounts: string[]; runs: string[] }; kept: string[]; before: { items: number }; after: { items: number } };
+type Invite = { id: string; name: string; link: string };
+type WeekRow = { week: string; runs: number; drafts: number; corrections: number; perDraft?: number; reused: number };
+type Metrics = { id: string; name: string; activeWeeks: number; weeks: WeekRow[]; firstCardMinutes?: number };
+const wk = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
+
+function MetricsTable({ m }: { m: Metrics }) {
+  return (
+    <article className="metrics" data-metrics={m.id}>
+      <h3>{m.name}</h3>
+      <p className="metrics-sum">
+        <span><b>{m.activeWeeks}</b> active week{m.activeWeeks === 1 ? "" : "s"}</span>
+        <span>First card: <b>{m.firstCardMinutes === undefined ? "–" : `${m.firstCardMinutes} min`}</b></span>
+      </p>
+      {m.weeks.length ? (
+        <table>
+          <thead><tr><th>Week of</th><th>Runs</th><th>Fixes / draft</th><th>Reused</th></tr></thead>
+          <tbody>
+            {m.weeks.map((w) => (
+              <tr key={w.week}>
+                <td>{wk(w.week)}</td>
+                <td>{w.runs}</td>
+                <td>{w.drafts ? `${w.perDraft} (${w.corrections}/${w.drafts})` : "–"}</td>
+                <td>{w.reused}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <p className="muted">No runs yet.</p>}
+    </article>
+  );
+}
+
+type State = { metrics?: Metrics[]; workspaces: W[]; kits: { id: string; name: string }[]; purged: string[]; storage?: string; health?: Health; log?: Log[]; demo?: DemoMove };
+const LOG_WORD = { skip: "Skipped", coerced: "Fixed input", rejected: "Turned down", migrated: "Moved" } as const;
+
+function CopyLink({ link }: { link: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <div className="invite-link" data-testid="invite-link">
+      <code>{link}</code>
+      <button className="btn primary" onClick={async () => {
+        try { await navigator.clipboard.writeText(link); setDone(true); setTimeout(() => setDone(false), 2000); } catch { prompt("Copy this link:", link); }
+      }}>{done ? "Copied ✓" : "Copy link"}</button>
+      <p className="muted">Works once, for 7 days. They press a button, then see their connector link and capture key. They never see your data.</p>
+    </div>
+  );
+}
 const ago = (iso?: string) => {
   if (!iso) return "none yet";
   const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
@@ -26,6 +73,8 @@ export default function AdminView({ secret }: { secret: string }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ name: "", kind: "prospect" as "prospect" | "mine", from: "", days: "14" });
+  const [person, setPerson] = useState({ name: "", from: "empty" });
+  const [invite, setInvite] = useState<Invite | null>(null);
 
   const load = useCallback(async () => {
     const r = await fetch(api, { cache: "no-store" });
@@ -44,6 +93,7 @@ export default function AdminView({ secret }: { secret: string }) {
       if (!r.ok) { alert(d.error ?? "Something went wrong."); return null; }
       setSt(d);
       setMsg(d.message ?? null);
+      setInvite(d.invite ?? null);
       return d;
     } finally { setBusy(false); }
   };
@@ -67,6 +117,21 @@ export default function AdminView({ secret }: { secret: string }) {
         </section>
       )}
       {msg && <div className="notice-ok" role="status">{msg}</div>}
+      {invite && <section className="ws invite-box"><h2>Link for {invite.name}</h2><CopyLink link={invite.link} /></section>}
+      {st.demo && (
+        <section className="ws demo-move" data-testid="demo-move">
+          <h2>Demo data is still in My workspace</h2>
+          <p>{st.demo.moved.items.length} items, {st.demo.moved.accounts.length} accounts and {st.demo.moved.runs.length} runs are sample data. Move them to the Demo workspace. Nothing you made moves.</p>
+          <details className="fold">
+            <summary>What moves</summary>
+            <ul>
+              {[...st.demo.moved.accounts.map((a) => `Account: ${a}`), ...st.demo.moved.items.map((t) => `Item: ${t}`), ...st.demo.moved.runs.map((r) => `Run: ${r}`)].map((t, i) => <li key={i}>{t}</li>)}
+            </ul>
+            {!!st.demo.kept.length && <p className="muted">Stays: {st.demo.kept.join(" · ")}</p>}
+          </details>
+          <button className="btn primary" disabled={busy} onClick={() => act({ action: "demoMove" }, "Move the sample data out of My workspace into Demo?")}>Move to Demo</button>
+        </section>
+      )}
       {st.storage && <div className="warn" data-testid="owner-storage">{st.storage}</div>}
 
       <div className="ws-list">
@@ -74,28 +139,33 @@ export default function AdminView({ secret }: { secret: string }) {
           <article key={w.id} className={`ws ${w.active ? "is-active" : ""}`} data-ws={w.id}>
             <div className="ws-head">
               <h2>{w.name}</h2>
-              {w.active ? <span className="badge team" aria-label="Active">● Active</span> : <button className="btn primary" disabled={busy} onClick={() => act({ action: "activate", id: w.id })}>Activate</button>}
+              {w.guest ? <span className="badge" data-guest={w.guest}>For {w.guest}</span>
+                : w.active ? <span className="badge team" aria-label="Active">● Active</span>
+                : <button className="btn primary" disabled={busy} onClick={() => act({ action: "activate", id: w.id })}>Activate</button>}
             </div>
             <details className="fold ws-more">
               <summary>More</summary>
               <p className="muted">
-                {w.kind === "mine" ? "Mine" : "Prospect"} · {date(w.createdAt)}
+                {w.guest ? `${w.guest}'s own` : w.kind === "mine" ? "Mine" : w.kind === "demo" ? "Demo" : "Prospect"} · {date(w.createdAt)}
                 {w.kit ? ` · ${st.kits.find((k) => k.id === w.kit)?.name ?? w.kit}` : ""}
                 {" · "}{w.deleteAt ? <b>deletes {date(w.deleteAt)}</b> : "kept"}
                 {" · "}{w.stats.accounts} accounts · {w.stats.lessons} lessons · {w.stats.runs} runs
               </p>
               <div className="row">
                 <button className="btn" disabled={busy} onClick={() => { const n = prompt("Name:", w.name); if (n?.trim()) act({ action: "rename", id: w.id, name: n }); }}>Rename</button>
-                <button className="btn" disabled={busy} onClick={() => act({ action: "saveStart", id: w.id }, `Save "${w.name}" as it is now as its demo start?`)}>Save start</button>
-                <button className="btn" disabled={busy} onClick={() => act({ action: "reset", id: w.id }, `Reset "${w.name}" to its demo start? Anything saved since is erased.`)}>Reset</button>
-                {w.kind === "prospect" && (
+                {w.guest && <button className="btn" disabled={busy} onClick={() => act({ action: "newInvite", id: w.id })}>New invite link</button>}
+                {w.id !== "main" && !w.guest && <>
+                  <button className="btn" disabled={busy} onClick={() => act({ action: "saveStart", id: w.id }, `Save "${w.name}" as it is now as its demo start?`)}>Save start</button>
+                  <button className="btn" disabled={busy} onClick={() => act({ action: "reset", id: w.id }, `Reset "${w.name}" to its demo start? Anything saved since is erased.`)}>Reset</button>
+                </>}
+                {w.kind === "prospect" && !w.guest && (
                   <button className="btn" disabled={busy} onClick={() => {
                     const d = prompt("Auto-delete in how many days? (0 = never)", "14");
                     if (d !== null && /^\d+$/.test(d.trim())) act({ action: "expiry", id: w.id, days: Number(d) || null });
                   }}>Auto-delete</button>
                 )}
                 {w.id !== "main" && (
-                  <button className="btn danger" disabled={busy} onClick={() => act({ action: "delete", id: w.id }, `Delete "${w.name}" permanently? Every item, account, run, note and uploaded file text in it is removed. This can't be undone.`)}>Delete</button>
+                  <button className="btn danger" disabled={busy} onClick={() => act({ action: "delete", id: w.id }, `Delete "${w.name}" permanently? Every item, account, run, note, file, link and key in it is removed. This can't be undone.`)}>Delete</button>
                 )}
               </div>
             </details>
@@ -103,8 +173,23 @@ export default function AdminView({ secret }: { secret: string }) {
         ))}
       </div>
 
+      <details className="ws new fold" data-testid="create-for">
+        <summary>Create workspace for…</summary>
+        <label><span>Their name</span><input value={person.name} placeholder="e.g. Dana" onChange={(e) => setPerson({ ...person, name: e.target.value })} /></label>
+        <label><span>Start</span>
+          <select value={person.from} onChange={(e) => setPerson({ ...person, from: e.target.value })}>
+            <option value="empty">Empty</option>
+            {st.kits.map((k) => <option key={k.id} value={`kit:${k.id}`}>Kit: {k.name}</option>)}
+          </select>
+        </label>
+        <p className="muted">Their own workspace: only them in it, none of your accounts, lessons or teammates.</p>
+        <button className="btn primary wide" disabled={busy || !person.name.trim()} onClick={async () => {
+          if (await act({ action: "invite", name: person.name, from: person.from })) setPerson({ ...person, name: "" });
+        }}>Create and get link</button>
+      </details>
+
       <details className="ws new fold">
-        <summary>+ New</summary>
+        <summary>+ New demo or prospect</summary>
         <label><span>Name</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
         <label><span>For</span>
           <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as "prospect" | "mine", days: e.target.value === "mine" ? "0" : "14" })}>
@@ -124,13 +209,20 @@ export default function AdminView({ secret }: { secret: string }) {
           if (await act({ action: "create", name: form.name, kind: form.kind, from, days: Number(form.days) || null })) setForm({ ...form, name: "" });
         }}>Create</button>
       </details>
+      {!!st.metrics?.length && (
+        <section className="metrics-list" data-testid="metrics">
+          <h2>First-stage numbers</h2>
+          <p className="muted">Runs = get_context calls. Fixes / draft = lessons from its cards + edits before sending + redrafts. Reused = team lessons used by someone other than their author.</p>
+          {st.metrics.map((m) => <MetricsTable key={m.id} m={m} />)}
+        </section>
+      )}
       {!!st.log?.length && (
         <details className="owner-log" data-testid="owner-log">
           <summary>Owner log · {st.log.length} recent (skipped decisions, fixed and turned-down inputs)</summary>
           <ul>
             {st.log.map((e, i) => (
               <li key={i} data-kind={e.kind}>
-                <b>{e.kind === "skip" ? "Skipped" : e.kind === "coerced" ? "Fixed input" : "Turned down"}</b> {e.detail}
+                <b>{LOG_WORD[e.kind]}</b> {e.detail}
                 <small>{[e.tool, e.run, ago(e.at)].filter(Boolean).join(" · ")}</small>
               </li>
             ))}

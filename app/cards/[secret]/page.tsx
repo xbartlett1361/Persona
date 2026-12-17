@@ -1,14 +1,14 @@
 // Card preview: /cards/YOUR_SECRET. The in-chat cards with sample data,
 // rendered through the real MCP Apps bridge (this page plays the chat app).
 // Buttons don't save here: the log shows the exact tool call each one makes.
-import { isValidSecret, cleanSecret, decodeSegment } from "@/lib/util";
+import { pageAccess } from "@/lib/access";
 import { headers } from "next/headers";
 import { missesLine, fixPrompt } from "@/lib/check";
 import { cardHtml, reviewText, profileText, placesFor, systemCardText, interviewText, type ReviewData, type ProfileData, type SaveData } from "@/lib/cards";
 import { demoCards } from "@/lib/demo-system";
 import { makeUploadToken, UPLOAD_TTL_MS } from "@/lib/capture";
 import { loadWorkspace } from "@/lib/repo";
-import { pinned, currentId } from "@/lib/scope";
+import { inWorkspace, currentId } from "@/lib/scope";
 import { MAX_DIRECT_BYTES } from "@/lib/files-shared";
 import CardsPreview from "./CardsPreview";
 
@@ -102,14 +102,15 @@ const rules = (vault: string) => ({
 
 export default async function CardsPage({ params }: { params: Promise<{ secret: string }> }) {
   const { secret } = await params;
-  if (!isValidSecret(secret)) {
+  const p = await pageAccess(secret);
+  if (!p) {
     return <main className="home"><h1>Wrong secret</h1><p className="muted">Open /cards/ followed by the same secret you use for the vault.</p></main>;
   }
-  const clean = cleanSecret(decodeSegment(secret));
+  const clean = p.secret;
   const vault = `/vault/${encodeURIComponent(clean)}`;
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("x-forwarded-host") ?? h.get("host")}`;
-  const save = await pinned(async () => {
+  const save = await inWorkspace(p.access.ws, async () => {
     const ws = await loadWorkspace();
     const user = ws.members[0]?.id ?? "me";
     const data: SaveData = {

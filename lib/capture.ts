@@ -5,7 +5,7 @@
 import { randomBytes, createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { kv } from "./kv";
 import { putNote, loadWorkspace } from "./repo";
-import { currentId } from "./scope";
+import { currentId, MAIN } from "./scope";
 import { saveFeedback } from "./learn-store";
 import { accountFor } from "./learn";
 import { newId, now, normalizeUser, expectedSecret as demoSecret } from "./util";
@@ -14,7 +14,8 @@ import type { Note, NoteApp } from "./types";
 const KEYS = "persona:capture-keys"; // one hash for every workspace: key -> CaptureKey
 export const MAX_NOTE = 20_000;
 
-export type CaptureKey = { key: string; user: string; label: string; createdAt: string; lastUsedAt?: string; count?: number; pingAt?: string; device?: string };
+// ws: the one workspace the key adds to (keys made before workspaces had their own keys belong to My workspace).
+export type CaptureKey = { key: string; user: string; ws?: string; label: string; createdAt: string; lastUsedAt?: string; count?: number; pingAt?: string; device?: string };
 
 export const INVALID_KEY = "Key not connected. Open Persona → Capture → Connect.";
 export const WRITE_ONLY = "Capture keys can only add notes. They can't read anything in Persona.";
@@ -27,18 +28,30 @@ export function newCaptureKey(): string {
 export async function createCaptureKey(user: string, label?: string): Promise<CaptureKey> {
   const who = normalizeUser(user);
   if (!who) throw new Error("pick whose capture key this is");
-  const k: CaptureKey = { key: newCaptureKey(), user: who, label: label?.trim() || "Capture key", createdAt: now() };
+  const k: CaptureKey = { key: newCaptureKey(), user: who, ws: await currentId(), label: label?.trim() || "Capture key", createdAt: now() };
   await kv().hset(KEYS, k.key, k);
   return k;
 }
 
+// The keys of the workspace this request is in, never another workspace's.
 export async function listCaptureKeys(user?: string): Promise<CaptureKey[]> {
-  const all = Object.values(await kv().hgetall<CaptureKey>(KEYS));
-  return all.filter((k) => !user || k.user === user).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const ws = await currentId();
+  return (await captureKeysFor(ws)).filter((k) => !user || k.user === user).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+export const keyWorkspace = (k: Pick<CaptureKey, "ws">) => k.ws ?? MAIN;
+export async function captureKeysFor(ws: string): Promise<CaptureKey[]> {
+  return Object.values(await kv().hgetall<CaptureKey>(KEYS)).filter((k) => k && keyWorkspace(k) === ws);
+}
+export async function deleteCaptureKeysFor(ws: string): Promise<number> {
+  const mine = await captureKeysFor(ws);
+  for (const k of mine) await kv().hdel(KEYS, k.key);
+  return mine.length;
 }
 
+// Only a key of this workspace can be revoked from here.
 export async function revokeCaptureKey(key: string) {
-  await kv().hdel(KEYS, key);
+  const k = (await kv().hgetall<CaptureKey>(KEYS))[key];
+  if (k && keyWorkspace(k) === (await currentId())) await kv().hdel(KEYS, key);
 }
 
 export async function findCaptureKey(key: string | undefined | null): Promise<CaptureKey | undefined> {
