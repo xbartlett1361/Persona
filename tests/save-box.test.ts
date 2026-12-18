@@ -72,7 +72,7 @@ test("open_save_box is an MCP Apps card that may connect only to this Persona", 
   // The other cards connect nowhere.
   const review = (await rpc("resources/read", { uri: "ui://persona/review.html" })).result.contents[0];
   assert.equal(review._meta?.ui?.csp, undefined);
-  assert.match(SERVER_INSTRUCTIONS, /When you make the user a file, offer to save it to Persona \(save_text_file for text, open_save_box for PDFs and images\)\./);
+  assert.match(SERVER_INSTRUCTIONS, /When you make the user a file, offer to save it \(save_text_file; open_save_box for PDFs and images\)\./);
 });
 
 test("the save box uploads straight to Persona with a write-only, 30-minute token", async () => {

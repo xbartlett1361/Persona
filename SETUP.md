@@ -518,6 +518,21 @@ The schema rejects a decision without a why or `applies_when`, an empty human to
 - **Delete is total.** Deleting a workspace removes its records, files, invite links, sessions, workspace secret and capture keys; the message ends "· 0 keys left".
 - **First-stage numbers** (/admin, per workspace, per week): runs (`get_context` calls; a week with one is an active week), fixes per draft (lessons from its cards + edits before sending + redrafts, over drafts), team lessons reused by someone other than their author, and minutes from the workspace's creation to its first review card.
 
+### Lean protocol (v9: what the AI reads about Persona)
+
+Every chat with Persona on carries its tool list and instructions, so they're kept small. Measured on the same fictional workspace (`tests/lean.test.ts` guards the budget):
+
+| | Before | After |
+|---|---|---|
+| Tool list (33 tools), read in every chat | 66,764 characters (≈17.6k tokens) | 32,872 (≈8.7k) |
+| Server instructions | 1,036 | 737 |
+| `get_context` for a cold email | 3,336 | 2,046 |
+| …of which fixed how-to text | 1,766 | 607 |
+
+- **Compact shapes.** Nested inputs (a rule spec, a System, the process trace, onboarding parts) are described to the AI in one line each, spelled out once (the spec in `review_output`, the System in `dry_run_system`); other tools point to them. The server still validates the full schema and still accepts the lenient forms (a spec sent as JSON text, plain strings in lists).
+- **No rationale template.** `get_context` no longer asks the AI to echo back the account type, matched work and play: the card fills them from the run. The AI sends `rationale.rules_applied` only.
+- **Only what this run needs.** The how-to is five short lines; "diagnose the account" appears only when there is one, "use the play" only when there is a play.
+
 ## Decisions made (and why)
 
 - **Storage:** one Redis hash per collection (items, accounts, members, runs). Each save writes one field, so two simultaneous saves both land (tested). The old single-document vault is migrated once and left in place as a backup.

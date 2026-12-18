@@ -72,7 +72,7 @@ test("3 agency proposals in: a formula with source links, at least one play, and
   await call("add_place", { name: "Northgate Clinics", kind: "account" });
   await call("save_client_brief", { client: "Northgate Clinics", content: "A fictional clinic group.", signals: { trust: "high-stakes", demand: "searching" }, guessed: ["demand"], sources: ["northgate.example/about"] });
   const ctx = await call("get_context", { task: "Draft a proposal for Northgate Clinics", client: "Northgate Clinics" });
-  assert.match(ctx.text, /- Play: high-trust buyers → borrowed-trust intro/);
+  assert.match(ctx.text, /## Play for this group: high-trust buyers → borrowed-trust intro/);
   const runId = ctx.text.match(/Run ID: (\S+)/)![1];
   const draft = await call("review_output", { run_id: runId, draft: "[[YOU: opener]] A peer clinic suggested we talk.", rationale: { account_type: "high-trust buyers", rules_applied: ["Open with what they said, quoted."] } });
   assert.equal(draft.error, false, draft.text);

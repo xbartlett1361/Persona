@@ -15,6 +15,7 @@ import {
   playbookSections, ruleLines, lostRules, fromIds, typeLabel, readAttr, resolveSystem, systemMarkdown, MAX_DECISIONS, MAX_RESEARCH, MAX_NEEDS, scopeLabel, skipEntry, decisionLine, decisionCounts,
 } from "./systems";
 import { sameRule } from "./brain";
+import { shaped } from "./lean";
 
 type Txt = { content: { type: "text"; text: string }[]; isError?: boolean };
 export type Helpers = {
@@ -62,7 +63,18 @@ const systemIn = z.object({
   evals: z.array(z.union([z.string(), z.object({ name: z.string().optional(), input: z.string(), rubric: z.array(z.string()).optional(), negative: z.boolean().optional() })])).optional().describe("Golden cases from past runs, and at least one negative (a job it must not take)."),
   automation_hint: z.array(z.object({ step: z.string(), mode: z.enum(["fixed", "AI", "human"]) })).optional(),
   provenance: z.object({ runs: z.array(z.string()).optional(), examples: z.array(z.string()).optional(), interview: z.array(z.object({ q: z.string(), a: z.string() })).optional() }).optional(),
-}).describe("The compiled System. No client names or client numbers anywhere: abstract them.");
+});
+// The AI reads the System as one compact shape; parseSystem and the schema above still check everything.
+const SYSTEM_SHAPE = `{name, outcome: one line the user would say, job, trigger: {task_types: [${types.join(", ")}], phrases?}, context_to_load?, ` +
+  `ask_first?: [{question, unless?: "signal:<axis>"|"brief"}] (only what can't be found), ` +
+  `research?: [{step, purpose, sources?, output?, depth?, depth_by_stage?: {new, returning}, skip_when?, from?}] (≤${MAX_RESEARCH}), ` +
+  `decisions: [{id?, rule, why ("(guess)" if unconfirmed), applies_when: {task_types?, audience?, accounts_or_segments?, attributes?: {trust: "high|medium"}}, never_applies_to?, if_reason_absent, checks?, strength?: hard|default|soft, from?: [run ids, lesson ids, "interview", "S1.R3"]}] (≤${MAX_DECISIONS}), ` +
+  `structure?: [{section, purpose, test, length?, from?}], quality_bar?: [{text, from?}] (quality, never the look), style_reference?, ` +
+  `human_touch: [{slot: the [[YOU]] slot, kind?: taste|relationship|judgment, goes_to, from?}] (≥1; sent as review_output's needs_from_you, never inside the draft), ` +
+  `checks?: [{type, max?|pattern?|test?}], evals?: [{name?, input, rubric?, negative?}] (≥1 negative), automation_hint?: [{step, mode: fixed|AI|human}], provenance?: {runs?, examples?, interview?: [{q, a}]}}. ` +
+  `No client names or client numbers anywhere: abstract them.`;
+const systemArg = shaped(systemIn, `The compiled System: ${SYSTEM_SHAPE}`);
+const systemRef = shaped(systemIn, "A System, shaped as in dry_run_system.");
 
 const preview = (ws: Workspace, sys: SystemSpec, draftId: string, scope: Scope, account: Account): SystemCardData["drafts"][number] => {
   const { resolved } = dryRunText(ws, sys, account);
@@ -123,8 +135,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     {
       title: "Inputs for building a System",
       description:
-        "Step 1 of persona-build-system. Everything Persona has for one kind of job: each run's process trace, deliverable and outcome, the account attributes, the lessons and examples for it, " +
-        "the contrast pairs (runs that chose differently, and the attribute that differed) with interview questions, and Persona's starting draft. Read-only.",
+        "Step 1 of persona-build-system: everything Persona has for one kind of job (runs with traces and outcomes, account attributes, lessons, examples, contrast pairs with interview questions) and a starting draft. Read-only.",
       inputSchema: z.object({
         task_type: z.enum(types).describe("The kind of job."),
       }),
@@ -207,8 +218,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     {
       title: "Persona interview",
       description:
-        "Step 3 of persona-build-system: shows the user at most 5 questions, one at a time, each answerable or skippable. Use contrast questions (why X for one account and Y for another) and failure questions (what went wrong). " +
-        "The card sends the answers back as one chat message. Don't ask them in chat as well.",
+        "Step 3 of persona-build-system: a card with at most 5 contrast or failure questions, one at a time, each skippable. The card sends the answers back; don't ask them in chat too.",
       inputSchema: z.object({
         name: z.string().describe('The System being built, e.g. "Proposal PDF".'),
         questions: z.array(z.object({ q: z.string(), why: z.string().optional().describe("What the answer decides.") })).min(1).max(5),
@@ -230,12 +240,10 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     {
       title: "Persona System dry run",
       description:
-        "Step 6 of persona-build-system, and required before any save. Persona validates the System (it rejects a decision without why, applies_when or if_reason_absent, an empty human_touch, a client name or number, " +
-        `a research step without a purpose, more than ${MAX_RESEARCH} research steps or ${MAX_DECISIONS} decisions), then runs it on an account: the diagnosis, each decision marked applies / adapted (how) / check (what decides it) / skip (why), ` +
-        "research sized to the account's stage, and what only the user can add (needs_from_you). The card has one Save.",
+        "Step 6 of persona-build-system, required before any save: validates the System and runs it on an account (each decision applies, adapts, needs a check or skips; research sized to the account; what only the user adds). The card has one Save.",
       inputSchema: z.object({
-        system: systemIn,
-        account: z.string().optional().describe("An account to run it on. Leave out to use a fictional one that exercises every adaptation."),
+        system: systemArg,
+        account: z.string().optional().describe("An account to run it on; leave out for a fictional one that exercises every adaptation."),
         scope: z.enum(["me", "team", "account"]).optional().describe('Who gets it: "team" (default), "me", or "account" (only for the account named).'),
         replaces: z.string().optional().describe("The id of the System this rebuilds (it keeps its history and bumps its version)."),
       }),
@@ -320,8 +328,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     {
       title: "Update a System",
       description:
-        "Folds a correction into a System: one new or changed decision, a one-line diff, and a version bump. Called from the review card's Update, or when the user approves a change in chat. " +
-        "Pass the lesson's spec when there is one (its why, applies_when and checks become the decision's).",
+        "Folds one correction into a System as a new or changed decision, with a one-line diff and a version bump: from the review card's Update, or when the user approves a change in chat. Pass the lesson's spec if there is one.",
       inputSchema: z.object({
         system_id: z.string().describe("The System's id or name."),
         rule: z.string().describe("The decision, in the imperative."),
@@ -374,8 +381,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     {
       title: "Backtest a System",
       description:
-        "On demand (the vault's Test, or the user asks). Gives a past run's task and account, the System resolved for it, and a numbered checklist. Regenerate the deliverable from the System alone, " +
-        "compare with the original on each check (never on looking identical), then call grade_system_test.",
+        "On demand: a past run's task and account, the System resolved for it and a numbered checklist. Regenerate from the System alone, compare on each check (never on looking identical), then call grade_system_test.",
       inputSchema: z.object({ system_id: z.string().describe("The System's id or name."), run_id: z.string().optional().describe("A past run to test on. Leave out for its best one.") }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -473,10 +479,10 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     {
       title: "Persona: make Systems from the playbook",
       description:
-        "For persona-migrate-playbook: one System per job, each with the section ids it came from. Persona checks the diff (every numbered rule line must be in some element's from), links lessons into decisions by their specs, " +
-        "dry-runs each and shows one approval card. The old sections stay, read-only, until the user deletes them. Send the whole plan in one call: a newer call replaces older cards for the same sections, so show the user only the newest card.",
+        "For persona-migrate-playbook: one System per job (shape as in dry_run_system), each element's from naming the rule lines (S1.R1…) it came from; every numbered line must land somewhere. " +
+        "Persona links lessons, dry-runs each and shows one approval card; old sections stay read-only until deleted. Send the whole plan in one call and show the user only the newest card.",
       inputSchema: z.object({
-        systems: z.array(z.object({ system: systemIn, sections: z.array(z.string()).min(1).describe("The ids of the sections it replaces.") })).min(1).max(10),
+        systems: z.array(z.object({ system: systemRef, sections: z.array(z.string()).min(1).describe("The section ids it replaces.") })).min(1).max(10),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.system } },

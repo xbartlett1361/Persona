@@ -49,7 +49,7 @@ test("an unlike account gets no pattern notes", () => {
   assert.ok(!out.includes("lost hours"));
 });
 
-test("every get_context makes a run with diagnosis, matched account and the items used, and asks for the rationale block", () => {
+test("every get_context makes a run with diagnosis, matched account and the items used, and asks only for rules_applied", () => {
   const ws = twoClients();
   const r = buildContext(ws, { user: "xander", task: "Draft a cold email", account: "Bolt Bikes" });
   assert.match(r.run.id, /^r-/);
@@ -59,9 +59,11 @@ test("every get_context makes a run with diagnosis, matched account and the item
   assert.match(r.run.diagnosis, /Owner-led SMB/);
   assert.ok(r.run.used.some((u) => u.id === "ex-acme" && /signal match/.test(u.why)));
   assert.ok(r.markdown.includes(`Run ID: ${r.run.id}`));
-  assert.match(r.markdown, /Diagnose first/);
+  assert.match(r.markdown, /Diagnose the account/);
   assert.match(r.markdown, /\[\[YOU:/);
-  assert.match(r.markdown, /Persona rationale/);
+  // Lean protocol: no rationale template to echo back; the card fills account type and matched work from the run.
+  assert.doesNotMatch(r.markdown, /Persona rationale/);
+  assert.match(r.markdown, /rationale\.rules_applied/);
 });
 
 const run = (id: string, lesson: string, account: string, outcome?: Outcome): Run => ({

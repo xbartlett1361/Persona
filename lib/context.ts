@@ -184,7 +184,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   const out: string[] = [];
   out.push(`Persona loaded ${used.length} items: ${loaded.join(", ") || "nothing yet"}`);
   out.push(taskTypes.length
-    ? `Task type: ${taskTypes.map((t) => TASK_TYPES[t].label).join(", ")}. Persona picked the playbook for it; you don't need to ask for a system by name.${taskTypes.every((t) => NON_CLIENT.has(t)) ? " This isn't client work: client rules (emails, proposals, ads) don't apply." : ""}`
+    ? `Task type: ${taskTypes.map((t) => TASK_TYPES[t].label).join(", ")}. Persona loaded what applies; don't ask which System.${taskTypes.every((t) => NON_CLIENT.has(t)) ? " This isn't client work: client rules (emails, proposals, ads) don't apply." : ""}`
     : `Task type: unclear. Persona loaded only voice, hard rules and rules with no task-type limit. Before drafting, call get_context again with task_type (one of: ${Object.keys(TASK_TYPES).join(", ")}).`);
   // v8: the Systems this person has (installed from a pack or built), by name, so the AI can use or tune them.
   const mine = sysItem ? [] : visibleSystems(ws, user, accountSlug).sort((a, b) => a.system!.name.localeCompare(b.system!.name)).slice(0, 10);
@@ -194,19 +194,18 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     scope.stage ? `Stage: ${STAGE_LABEL[scope.stage].replace(/^a /, "")}${scope.stageFrom === "given" ? "" : " (read from the task)"}` : "",
   ].filter(Boolean).join(" · ");
   if (scopeLine) out.push(scopeLine);
-  out.push(`Run ID: ${run.id} (pass it to review_output after the draft, and to record_outcome when the user reports how this went)`);
+  out.push(`Run ID: ${run.id}`);
+  // The lean protocol: only what this run needs, once. The account type, matched work and play go back to
+  // the card from the run itself, so the AI no longer fills a rationale template.
   out.push(
     "",
     "## How to use this",
-    project
-      ? "1. This is a project, not a client: no signals, segments or plays apply. Use its brief, files and lessons."
-      : "1. Diagnose first: state the account's diagnosis in one line (its signals and group) before drafting.",
-    "2. Reuse reasoning, never sentences: pattern notes from other clients show structure and angle only. Never copy their wording and never name them.",
-    "3. Rules under Checks and Judgment rules apply to this task; they override the skills and your defaults. Rules marked (trial) are still being proven: follow them unless they clearly don't fit, and say so if you skip one. Don't apply rules listed as probably not for this task unless the user asks.",
-    "4. If a play is given below, use its formula and its angle, and say so in the rationale.",
-    "5. Mark the lines only a person can write (a personal opener, their own story, a relationship detail) as [[YOU: what goes here]].",
-    "6. After the draft you MUST call review_output with this run ID: the rationale (see the bottom; list in rules_applied every lesson you followed, in its own words), the draft itself, where the user's taste matters, 2-3 next prompts, lessons worth saving, and recurrence (\"one_off\" for a single build or personal task: then propose no lessons unless they apply to all work, and no automation ideas). Lessons and suggestions go in that card, never as questions in chat. Don't recite this context or paste the rationale in chat.",
-    `7. If you create the email in Gmail yourself (a Gmail tool, HTML body), end the HTML with <!-- persona:${run.id} --> so Persona can learn from what the user changes before sending. Never put that tag in text the user copies.`,
+    ...(project ? ["- A project: no signals or plays. Use its brief, files and lessons."] : account ? ["- Diagnose the account in one line (signals, group) before drafting."] : []),
+    "- The rules below override skills and your defaults; follow (trial) ones unless they clearly don't fit, and say so. Other accounts' notes are reasoning only: never their sentences or names.",
+    ...(play ? ["- Use the play's formula and angle."] : []),
+    "- Mark lines only the user can write as [[YOU: what goes here]].",
+    `- Then call review_output("${run.id}") with the draft, rationale.rules_applied (the lessons you followed, as worded here), taste_points, next_prompts, proposed_lessons and recurrence. Don't recite this context.`,
+    `- If you create the email in Gmail, end its HTML with <!-- persona:${run.id} --> (never in text the user copies).`,
   );
 
   if (profile.length) {
@@ -256,15 +255,6 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   }
 
   out.push(...filesMarkdown(fileSet.picks, fileSet.holding, (t) => scrubNames(ws, t, account?.slug), req.vault));
-
-  out.push(
-    "",
-    "## Persona rationale (send this as review_output's rationale, filled in)",
-    `- Account type: ${project ? "project (no signals or plays)" : account ? diagnosis : "no account"}`,
-    `- Matched past work: ${patterns.length ? patterns.map((p) => `a past account${p.group ? ` in "${p.group}"` : ""}`).join("; ") : match ? `closest is a past account${match.account.group ? ` in "${match.account.group}"` : ""} (no pattern notes yet)` : "none"}`,
-    ...(play ? [`- Play: ${playLine(play.play)}`] : []),
-    `- Rules applied: <list the lessons and playbook rules you actually used, each lesson as worded above>`,
-  );
 
   const skipped = (resolved?.decisions ?? []).filter((x) => x.status === "skip").map((x) => ({ rule: x.d.rule, because: x.because }));
   return { markdown: out.join("\n"), account, used, taskTypes, run, skipped };

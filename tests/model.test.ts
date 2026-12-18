@@ -45,20 +45,19 @@ test('"Account" is the generic label; the agency kit calls accounts "Client"', (
   assert.ok(segmentsOf(ws)!.axes.length <= 3);
 });
 
-test("get_context for an account in a group returns that group's play and names it in the rationale", () => {
+test("get_context for an account in a group returns that group's play and keeps it on the run", () => {
   const ws = kitWs();
   ws.accounts.push(account("vault-bank", "Vault Bank (fictional)", "A regional bank.", { group: "high-trust buyers", signals: { trust: "high-stakes" } }));
   const r = buildContext(ws, { user: "xander", task: "Write a cold email to Vault Bank", account: "Vault Bank (fictional)" });
   assert.match(r.markdown, /## Play for this group: high-trust buyers → borrowed-trust intro/);
   assert.match(r.markdown, /- Formula: email/);
-  assert.match(r.markdown, /- Play: high-trust buyers → borrowed-trust intro/, "named in the rationale");
   assert.equal(r.run.play, "kit-growth-agency-play-high-trust-buyers");
   assert.ok(r.used.some((u) => u.type === "play"));
 
   // A play learned from the team's own work beats the starter default.
   ws.items.push(item({ id: "play-learned", type: "play", title: "x", body: "A partner intro got every meeting.", sources: ["intro-to-bank.eml"],
     play: { group: "High-trust buyers", formula: "email", angle: "partner intro", reason: "A partner intro got every meeting.", examples: [] } }));
-  assert.match(buildContext(ws, { user: "xander", task: "Write a cold email", account: "Vault Bank (fictional)" }).markdown, /- Play: High-trust buyers → partner intro/);
+  assert.match(buildContext(ws, { user: "xander", task: "Write a cold email", account: "Vault Bank (fictional)" }).markdown, /## Play for this group: High-trust buyers → partner intro/);
 });
 
 test("an account that fits a group by its signals gets the play, marked as not set; no group, no play", () => {
@@ -68,7 +67,7 @@ test("an account that fits a group by its signals gets the play, marked as not s
     account("plain-co", "Plain Co (fictional)", "", { signals: { demand: "unknown" } }),
   );
   const quiet = buildContext(ws, { user: "xander", task: "Draft a proposal", account: "Quiet Co (fictional)" }).markdown;
-  assert.match(quiet, /Play: not searching → work done up front/);
+  assert.match(quiet, /## Play for this group: not searching → work done up front/);
   assert.match(quiet, /fits by its signals; not set on the account yet/);
   assert.equal(ws.accounts.find((a) => a.slug === "quiet-co")!.group, undefined, "never regroups silently");
   assert.equal(playFor(ws, ws.accounts.find((a) => a.slug === "plain-co")!), undefined);
@@ -95,4 +94,15 @@ test("review_output keeps the play from the run, and the card shows it", async (
   assert.equal(r.error, false, r.text);
   assert.match(r.text, /- Play: high-trust buyers → borrowed-trust intro/);
   assert.equal((await loadWorkspace()).runs.find((x) => x.id === runId)!.review!.rationale!.play, "high-trust buyers → borrowed-trust intro");
+
+  // Lean protocol: the AI sends only rules_applied; the card fills the account type and play from the run.
+  const ctx2 = await call("get_context", { task: "Write a follow-up email", client: "Vault Bank (fictional)" });
+  const id2 = ctx2.text.match(/Run ID: (\S+)/)![1];
+  const lean = await call("review_output", { run_id: id2, draft: "Hi again.", rationale: { rules_applied: ["Keep it short"] } });
+  assert.equal(lean.error, false, lean.text);
+  const rv = (await loadWorkspace()).runs.find((x) => x.id === id2)!.review!.rationale!;
+  assert.equal(rv.account_type, (await loadWorkspace()).runs.find((x) => x.id === id2)!.diagnosis);
+  assert.match(rv.account_type, /high-trust buyers/);
+  assert.equal(rv.play, "high-trust buyers → borrowed-trust intro");
+  assert.match(lean.text, /- Account type: .*high-trust buyers/);
 });

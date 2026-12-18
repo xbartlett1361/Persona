@@ -29,6 +29,7 @@ import { partKeys, withCorrections } from "./model";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { CARD, LEGACY_CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
 import { registerSystemTools } from "./system-tools";
+import { shaped, shapedList, leanServer } from "./lean";
 import { parseProcess, needsProcess, wantsSystem, suggestions, typeLabel, MAX_NEEDS } from "./systems";
 
 // What the user sees when a save can't happen from this app (ChatGPT plans that
@@ -38,14 +39,13 @@ export const READ_ONLY = "Saving isn't available in this app. Open the vault to 
 // Sent to the AI when it connects. ChatGPT may ignore these, so the same rules
 // are also in the tool descriptions and the standing instruction.
 export const SERVER_INSTRUCTIONS =
-  "Persona is the user's shared memory: who they are, who their clients are, and what they've learned. " +
-  "1) Call get_context FIRST, before any writing, research or planning task, every time, and pass the client name if there is one. " +
-  "2) After any draft you MUST call review_output with the run ID: the rationale, where the user's taste matters, next prompts and proposed lessons, and say whether the job is a one-off (recurrence). " +
-  "Lessons and suggestions go in that card, never as plain questions in chat. " +
-  "3) When the user later corrects you or states a preference, call review_output again with the new lessons only (same run ID). " +
-  "When the user shares their own past work so you can learn how they work, follow the save_onboarding steps, then call show_learned_profile. " +
-  "When you make the user a file, offer to save it to Persona (save_text_file for text, open_save_box for PDFs and images). " +
-  `If this app won't let you call a save tool, or a save is refused, tell the user exactly: "${READ_ONLY}"`;
+  "Persona is the user's shared memory: their voice, clients and lessons. " +
+  "1) Before any writing, research or planning task, call get_context (with the client or project name if there is one). " +
+  "2) After the draft, call review_output with the run ID. Lessons and suggestions go in that card, never as questions in chat. " +
+  "3) When the user corrects you or states a preference, call review_output again with only the new lessons. " +
+  "When the user shares past work to teach you, follow save_onboarding, then show_learned_profile. " +
+  "When you make the user a file, offer to save it (save_text_file; open_save_box for PDFs and images). " +
+  `If a save tool isn't available or is refused, say exactly: "${READ_ONLY}"`;
 
 const scope = z.enum(["me", "team"]).describe('"me" = only this user. "team" = everyone on the team.');
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
@@ -150,11 +150,17 @@ const specObj = z.object({
   }).optional().describe("Required: both."),
 }).passthrough();
 // A spec sent as a JSON string is read too (some apps send nested objects that way).
-const specIn = z.union([specObj, z.string()]).describe("The rule's hidden spec. The user sees only the rule; the AI and Persona read this.");
+// The AI sees one compact shape (lean.ts); the full schema above still validates.
+export const SPEC_SHAPE = `{why, applies_when: {task_types: [...], audience?, accounts_or_segments?: ["account: X" | "segment: Y"], channel?, stage?: first_touch|follow_up|reply}, never_applies_to: [...], ` +
+  `checks: [{type: "word_limit", max} | {type: "must_include"|"must_not_include", pattern: "a|b"} | {type: "judgment", test: "yes/no question"}], examples: {fires_on, does_not_fire_on: "a; b"}, strength?: hard|default|soft, bends_when?}. ` +
+  `Task types: ${SPEC_TYPES.join(", ")} ("any" needs never_applies_to). Default narrow: the run's task type and account. Rejected if a check fires on its own does_not_fire_on.`;
+const specIn = shaped(z.union([specObj, z.string()]), `The rule's hidden spec: ${SPEC_SHAPE}`);
+const specRef = shaped(z.union([specObj, z.string()]), "The rule's spec, shaped as in review_output's proposed_lessons.");
 
 const monthYear = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", year: "numeric" });
 
-export function registerTools(server: McpServer, user: string, opts: ToolOptions = {}) {
+export function registerTools(mcp: McpServer, user: string, opts: ToolOptions = {}) {
+  const server = leanServer(mcp);
   // The card resources (ui://persona/<version>/...), served as MCP Apps HTML.
   // The save box uploads straight to Persona, so its card may connect to this deployment.
   const origin = opts.vault ? new URL(opts.vault).origin : undefined;
@@ -180,22 +186,18 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Get Persona context",
       description:
-        "Call this FIRST, before starting any writing, research or planning task, every time. " +
-        "Returns the user's voice, the team's skills, saved lessons (hard rules), the client brief and approved examples relevant to this task. " +
-        "Pass the client's name whenever the task is for a specific client, or project for a class, side project or personal work. " +
-        "If it answers needs_confirmation, ask the user that one question (Account / Project / Neither), call add_place, then call get_context again. Persona never creates an account by itself. " +
-        "Diagnose the account first, and reuse reasoning but never sentences from another client. " +
-        "It returns a run ID: after the draft you MUST call review_output with it (and later record_outcome).",
+        "Call FIRST for any writing, research or planning task. Returns the voice, rules, brief and examples that apply, and a run ID for review_output. " +
+        "Pass client, or project for a class, side project or personal work. If it answers needs_confirmation, ask the user that one question, call add_place, then call get_context again; never create an account yourself.",
       inputSchema: z.object({
-        task: z.string().describe("What the user wants done, in a sentence, e.g. 'Draft a proposal for Acme'."),
-        client: z.string().optional().describe("The client or prospect this task is for, if any."),
-        project: z.string().optional().describe("The project this task is for (a class, a side project, personal work), if any. Loads its brief, files and lessons; never signals or plays."),
+        task: z.string().describe("What the user wants done, in a sentence."),
+        client: z.string().optional(),
+        project: z.string().optional().describe("A class, side project or personal work."),
         task_type: z.enum(Object.keys(TASK_TYPES) as [string, ...string[]]).optional()
-          .describe("Persona detects the task type from the task text. Pass it when Persona says the type is unclear, or to override it; use build_prompt, code, internal_doc, school, personal or other for work that isn't for a client."),
-        audience: z.string().optional().describe('Who it\'s for, in a few words, e.g. "agency founders". Persona reads it from the task when you leave it out; rules written for another audience then skip.'),
-        stage: z.enum(["first_touch", "follow_up", "reply"]).optional().describe("Outreach only: a first touch, a follow-up, or a reply. Persona reads it from the task when you leave it out."),
+          .describe("Only when Persona says the type is unclear, or to override it."),
+        audience: z.string().optional().describe('e.g. "agency founders"; read from the task if left out.'),
+        stage: z.enum(["first_touch", "follow_up", "reply"]).optional().describe("Outreach only; read from the task if left out."),
         user_instructions: z.string().optional()
-          .describe("The user's own instructions for this task, word for word, when they typed more than a one-line request (format, structure, must-haves). Persona spots instructions repeated across tasks and offers to make them a skill."),
+          .describe("The user's own instructions, word for word, when longer than a one-line request."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -238,7 +240,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "List lessons and their specs",
       description:
-        "For the persona-tidy-rules prompt: every lesson you can see, with where it applies now (its spec, or Persona's guess for an old lesson with none) and where it came from. Read-only.",
+        "For persona-tidy-rules: the lessons you can see, where each applies now and where it came from. Read-only.",
       inputSchema: z.object({ only_missing: z.boolean().optional().describe("true = only lessons that have no written spec yet (default true).") }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -275,10 +277,9 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Save rule specs",
       description:
-        "For the persona-tidy-rules prompt: saves a spec for each lesson (lesson_id from list_rules). Each spec runs its self-test: one whose check fires on its own does_not_fire_on example is rejected with the reason. " +
-        "The card lists only the rules whose scope changed. Send the rejected ones again, fixed.",
+        "For persona-tidy-rules: saves a spec per lesson (lesson_id from list_rules; spec shape as in review_output). A spec whose check fires on its own does_not_fire_on example is rejected with the reason: resend only those, fixed.",
       inputSchema: z.object({
-        specs: z.array(z.object({ lesson_id: z.string(), spec: specIn })).describe("One per lesson."),
+        specs: z.array(z.object({ lesson_id: z.string(), spec: specRef })),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.rules } },
@@ -321,8 +322,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Add an account or project",
       description:
-        "Answers needs_confirmation: after the user picks Account, Project or Neither for a name Persona didn't know, call this with their answer, then call get_context again. " +
-        "Accounts are clients and prospects (with signals and plays). Projects are classes, side projects and personal work (brief, files and lessons only). Never call it without asking the user.",
+        "After the user answers needs_confirmation (Account / Project / Neither) for a name Persona didn't know: saves the answer; then call get_context again. Never call it without asking.",
       inputSchema: z.object({
         name: z.string().describe("The name exactly as in needs_confirmation, e.g. 'HIS 319'."),
         kind: z.enum(["account", "project", "neither"]).describe("The user's answer."),
@@ -337,8 +337,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Diagnose an account",
       description:
-        "Returns an account's signals on the workspace's grouping axes (e.g. who pays, deal size, demand, trust needed), its group, and the closest past account. " +
-        "If signals are missing, research them and save them with save_client_brief. Call this before drafting for a new account.",
+        "An account's signals on the grouping axes, its group and the closest past account. If signals are missing, research them and save them with save_client_brief.",
       inputSchema: z.object({ client: z.string().describe("The client or prospect's name.") }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -358,17 +357,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Save a lesson",
       description:
-        "Saves one lesson. Usually called by the Persona card's Me / Team buttons. Don't ask 'for you or the team?' in chat: propose lessons through review_output instead. " +
-        "Call it yourself only when the user explicitly answers in chat (for example they can't see the card). Pass client only if the rule applies to that one client. " +
-        "Every lesson needs its spec (why, applies_when, checks, both examples). Persona rejects a lesson with no applies_when, and a spec whose check fires on its own does_not_fire_on example.",
+        "Saves one lesson. The card's Me / Team buttons normally do this, so propose lessons in review_output instead. Call it yourself only when the user answers in chat. Needs a spec (shape as in review_output).",
       inputSchema: z.object({
-        rule: z.string().describe("One short, reusable rule in the imperative, e.g. 'Put pricing before the timeline in proposals.'"),
-        spec: specIn.optional(),
+        rule: z.string().describe("One short reusable rule, in the imperative."),
+        spec: specRef.optional(),
         scope,
-        client: z.string().optional().describe("Only if the rule is specific to one client."),
-        run_id: z.string().optional().describe("The run this lesson came from, if any."),
-        standing: z.boolean().optional()
-          .describe("true if the user said this is a standing rule. Otherwise a lesson for a new kind of account starts as a trial until it wins."),
+        client: z.string().optional().describe("Only if the rule is for that one client."),
+        run_id: z.string().optional(),
+        standing: z.boolean().optional().describe("true if the user called it a standing rule (otherwise new kinds of account start it as a trial)."),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -420,9 +416,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Save a profile section",
       description:
-        "Save how the user or team writes and works: voice, email style, proposal structure, PDF format, research method, outbound, etc. " +
-        "Use this after analysing their finished work. Overwrites that section, so include everything worth keeping. " +
-        'scope "me" = this user\'s personal profile; scope "team" = the agency\'s shared voice and skills.',
+        "Saves one section of how the user (scope me) or team (scope team) writes and works: voice, email, proposal structure, research, outbound. Overwrites the section, so include everything worth keeping.",
       inputSchema: z.object({
         section: z.string().describe("Short section name, e.g. 'voice', 'proposal', 'email', 'research', 'pdf format', 'outbound'."),
         content: z.string().describe("The full guidance for this section, written as instructions another writer could follow."),
@@ -455,17 +449,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Save a client brief",
       description:
-        "Save or replace the research brief for a client or prospect: who they are, what they do, size, recent news, challenges, opportunities, key people. " +
-        "Call this after researching a client get_context had no brief for. Include signals for the grouping axes when you know them " +
-        `(default axes: ${DEFAULT_KIT.axes.map((a) => `${a.id} = ${a.name}`).join(", ")}).`,
+        `Saves or replaces a client's research brief (who, what, size, news, challenges, people) and its signals (${DEFAULT_KIT.axes.map((a) => a.id).join(", ")}). Call it after researching a client get_context had no brief for.`,
       inputSchema: z.object({
-        client: z.string().describe("The client's name, e.g. 'Acme Inc'."),
-        content: z.string().optional().describe("The brief, concise and factual. Leave out to keep the existing brief and only update signals."),
-        signals: z.record(z.string(), z.string()).optional()
-          .describe('The account\'s value on each grouping axis, e.g. {"who_pays": "SMB", "deal_size": "$5–50K", "demand": "not searching"}.'),
-        group: z.string().optional().describe("Only if the user named a group for this account."),
-        guessed: z.array(z.string()).optional().describe("The axes whose value is a guess (inferred, not found stated). The rest count as known."),
-        sources: z.array(z.string()).optional().describe("Where the brief and signals came from (URLs, file names)."),
+        client: z.string(),
+        content: z.string().optional().describe("The brief, concise and factual. Leave out to update only signals."),
+        signals: z.record(z.string(), z.string()).optional().describe('e.g. {"who_pays": "SMB", "deal_size": "$5–50K"}.'),
+        group: z.string().optional().describe("Only if the user named one."),
+        guessed: z.array(z.string()).optional().describe("Axes whose value is inferred, not stated."),
+        sources: z.array(z.string()).optional().describe("URLs or file names."),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -504,9 +495,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Save an approved example",
       description:
-        "When the user approves a final output, offer to save it as an example. Only call this after they say yes. " +
-        "Pass client if the work was for a specific client. Also pass pattern_notes (the reusable structure and angle, with no client names or sentences) " +
-        "and why_it_worked: other similar accounts get those notes, never the content.",
+        "Saves an output the user approved, only after they say yes. Add pattern_notes and why_it_worked: similar accounts get those, never the content.",
       inputSchema: z.object({
         title: z.string().describe("Short title, e.g. 'Proposal: Acme rebrand'."),
         content: z.string().describe("The full approved text."),
@@ -544,8 +533,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Record how it went",
       description:
-        "When the user says how a piece of work turned out (they replied, booked a meeting, won, lost, or got no response), record it against the run ID get_context gave you. " +
-        "Persona uses outcomes to judge which lessons work for which kinds of accounts.",
+        "Records how a run turned out when the user says (replied, meeting, won, lost, no response). Outcomes decide which lessons work for which accounts.",
       inputSchema: z.object({
         run_id: z.string().describe("The run ID from get_context, e.g. 'r-…'."),
         outcome: z.enum(["replied", "meeting", "won", "lost", "no_response"]),
@@ -588,82 +576,50 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Save what you learned about me",
       description:
-        "Onboarding (the persona-setup prompt). Call it first with only inventory: Persona answers with the level, the starter kit, and what (if anything) to ask for. " +
-        "Then call it once with everything from steps 2-6: standards, formulas, past clients with signals and the work each got, segments, plays, conflicts and starter lessons. " +
-        "Persona enforces the checks: every rule, formula, play and starter lesson needs a source link; no client names, numbers or results in formulas, plays or standards; " +
-        `at most ${LIMITS.formulas} formulas, ${LIMITS.axes} active axes and ${LIMITS.starterLessons} starter lessons. Rejected items come back with the reason: fix and resend them. ` +
-        "Then call show_learned_profile and follow the reply's next steps.",
+        "For persona-setup. First call with only inventory: Persona answers with the level, the starter kit and what to ask for. Then one call with steps 2-6. " +
+        `Every standard, formula, play, past client, conflict side and starter lesson needs sources (the file names or email subjects it came from); formulas, plays and standards hold no client names, numbers or results; at most ${LIMITS.formulas} formulas, ${LIMITS.axes} axes, ${LIMITS.starterLessons} starter lessons. ` +
+        "Rejected items come back with the reason: fix and resend them. Then call show_learned_profile.",
       inputSchema: z.object({
-        inventory: z.array(z.object({
-          name: z.string().describe("The file name or email subject."),
-          type: z.string().describe("Its deliverable type: proposal, cold email, sequence, battlecard, exec briefing, launch plan, call prep, deck, playbook, template..."),
-          account: z.string().optional().describe("The account it was for, if any."),
-        })).optional().describe("Step 1: every piece supplied, by type and by account."),
-        connected: z.array(z.string()).optional().describe("Systems you can read in this chat (CRM, Gmail...). Any means level 3."),
-        level: z.number().int().min(0).max(3).optional().describe("0 almost nothing · 1 scattered work · 2 has a playbook or templates · 3 connected systems. Leave out and Persona works it out from inventory."),
-        kit: z.string().optional().describe(`Only if the user picks a starter kit (a switch): ${KITS.map((k) => `${k.id} (${k.name})`).join(", ")}. Otherwise Persona picks from inventory.`),
-        share: z.enum(["me", "team"]).optional().describe('Who gets the standards and formulas: "team" (the shared playbook) or "me" (default).'),
-        standards: z.array(z.object({
-          area: z.enum(["voice", "design", "hard_rules"]),
-          text: z.string().describe("The default, e.g. 'Open with one line about their news.'"),
-          reason: z.string().optional().describe("Why it's the default."),
-          bends: z.string().optional().describe("When it bends. Hard rules don't bend."),
-          sources: src("this rule"),
-          guess: z.boolean().optional(),
-        })).optional().describe("Step 2. Voice and format as defaults with reasons. Hard rules only from explicit statements. No client names, numbers or results."),
-        formulas: z.array(z.object({
-          deliverable: z.string().describe("The deliverable type, e.g. 'Proposal' or 'Outbound sequence'."),
-          task_types: z.array(z.string()).optional().describe(`Which task types it serves: ${Object.keys(TASK_TYPES).join(", ")}.`),
-          inputs: z.array(z.string()).optional(),
-          steps: z.array(z.string()).optional(),
-          sections: z.array(z.string()).optional().describe("Section order, first to last."),
-          length: z.string().optional(),
-          varies: z.string().optional().describe("What differed between accounts, and why."),
-          guessed: z.array(z.enum(["inputs", "steps", "sections", "length", "varies"])).optional().describe("Which parts are inferred (guesses)."),
-          sources: src("this formula"),
-          structure: z.string().optional().describe("Older format: use sections."),
-          rules: z.array(z.string()).optional().describe("Older format: use standards."),
-          varies_by_client: z.string().optional().describe("Older format: use varies."),
-        })).optional().describe(`Step 3, one per deliverable type, at most ${LIMITS.formulas}. No client names, numbers or results.`),
-        past_clients: z.array(z.object({
-          name: z.string(), signals: sig(), what_worked: z.string(),
-          pattern: z.string().optional().describe("The reusable reasoning, with no client names or identifying details."),
-          deliverable: z.string().optional().describe("The deliverable type this account got (a formula name)."),
-          angle: z.string().optional().describe("The angle this account's work took, e.g. 'peer reference first'."),
-          sources: src("this account"),
-        })).optional().describe("Step 4: one brief per account, values on every axis (known or guessed), and the work it got."),
-        pipeline: z.array(z.object({ name: z.string(), stage: z.string(), next_step: z.string(), signals: sig(), sources: src("this deal") })).optional(),
-        segments: z.object({
-          axes: z.array(z.object({ name: z.string(), hint: z.string().optional() })).describe(`Candidate axes from the divergence test (at most ${LIMITS.axes} are kept).`),
-          groups: z.array(z.object({
-            label: z.string(),
-            when: z.record(z.string(), z.string()).optional().describe('The axis values that define it, e.g. {"trust": "high-stakes"}.'),
-            accounts: z.array(z.string()).optional(),
-          })),
-        }).optional().describe(`Step 5. Persona keeps only axes where opposite ends got different formulas or angles, and with fewer than ${LIMITS.minAccounts} accounts uses the starter kit's axes and plays.`),
-        plays: z.array(z.object({
-          group: z.string(), formula: z.string(), angle: z.string(),
-          reason: z.string().describe("One line: why this formula and angle win for this group."),
-          examples: z.array(z.string()).optional().describe("The past clients whose work proves it."),
-          sources: src("this play"),
-        })).optional().describe("Step 5: one play per group. No client names, numbers or results."),
-        conflicts: z.array(z.object({
-          topic: z.string().describe("e.g. 'Cold email opener'"),
-          playbook: side().describe("What the playbook or template says."),
-          sent: side().describe("What was actually sent."),
-        })).optional().describe("Step 6: list both sides. Don't pick."),
-        voice: z.object({ summary: z.string(), rules: z.array(z.string()), sources: src("these voice rules") }).optional().describe("Older format: use standards."),
-        templates: z.array(z.object({ name: z.string(), structure: z.string(), used_for: z.string() })).optional().describe("Older format: use formulas."),
+        // Each part advertised as a one-line shape (lean.ts); the full schema still validates. "sources" = the
+        // file names or email subjects an item came from (the tool description says it once).
+        inventory: shapedList(z.array(z.object({ name: z.string(), type: z.string(), account: z.string().optional() })),
+          "Step 1: [{name: file name or email subject, type: proposal|cold email|sequence|battlecard|deck|playbook|template…, account?}], every piece supplied.").optional(),
+        connected: z.array(z.string()).optional().describe("Systems you can read in this chat (CRM, Gmail…); any means level 3."),
+        level: z.number().int().min(0).max(3).optional().describe("0 almost nothing · 1 scattered work · 2 a playbook or templates · 3 connected systems. Leave out: Persona works it out."),
+        kit: z.string().optional().describe(`Only if the user picks a starter kit: ${KITS.map((k) => k.id).join(", ")}.`),
+        share: z.enum(["me", "team"]).optional().describe('Who gets standards and formulas (default "me").'),
+        standards: shapedList(z.array(z.object({
+          area: z.enum(["voice", "design", "hard_rules"]), text: z.string(), reason: z.string().optional(), bends: z.string().optional(), sources: src("this rule"), guess: z.boolean().optional(),
+        })), "Step 2: [{area: voice|design|hard_rules, text: the default, reason, bends (hard rules don't), sources, guess?}]. Hard rules only from explicit statements.").optional(),
+        formulas: shapedList(z.array(z.object({
+          deliverable: z.string(), task_types: z.array(z.string()).optional(), inputs: z.array(z.string()).optional(), steps: z.array(z.string()).optional(),
+          sections: z.array(z.string()).optional(), length: z.string().optional(), varies: z.string().optional(),
+          guessed: z.array(z.enum(["inputs", "steps", "sections", "length", "varies"])).optional(), sources: src("this formula"),
+          structure: z.string().optional(), rules: z.array(z.string()).optional(), varies_by_client: z.string().optional(), // older format
+        })), `Step 3, one per deliverable type (≤${LIMITS.formulas}): [{deliverable, task_types, inputs, steps, sections: in order, length, varies: what differed between accounts and why, guessed: [parts inferred], sources}].`).optional(),
+        past_clients: shapedList(z.array(z.object({
+          name: z.string(), signals: sig(), what_worked: z.string(), pattern: z.string().optional(), deliverable: z.string().optional(), angle: z.string().optional(), sources: src("this account"),
+        })), "Step 4: [{name, signals: [{axis, value, guess?}] on every axis, what_worked, pattern: reusable reasoning without names, deliverable: a formula name, angle, sources}].").optional(),
+        pipeline: shapedList(z.array(z.object({ name: z.string(), stage: z.string(), next_step: z.string(), signals: sig(), sources: src("this deal") })),
+          "[{name, stage, next_step, signals, sources}]: open deals.").optional(),
+        segments: shaped(z.object({
+          axes: z.array(z.object({ name: z.string(), hint: z.string().optional() })),
+          groups: z.array(z.object({ label: z.string(), when: z.record(z.string(), z.string()).optional(), accounts: z.array(z.string()).optional() })),
+        }), `Step 5: {axes: [{name, hint}] (≤${LIMITS.axes} kept: only where opposite ends got different formulas or angles), groups: [{label, when: {"trust": "high-stakes"}, accounts}]}. With fewer than ${LIMITS.minAccounts} accounts Persona uses the kit's.`).optional(),
+        plays: shapedList(z.array(z.object({
+          group: z.string(), formula: z.string(), angle: z.string(), reason: z.string(), examples: z.array(z.string()).optional(), sources: src("this play"),
+        })), "Step 5, one per group: [{group, formula, angle, reason: why they win here, examples: past clients that prove it, sources}].").optional(),
+        conflicts: shapedList(z.array(z.object({ topic: z.string(), playbook: side(), sent: side() })),
+          "Step 6: [{topic, playbook: {text, sources}, sent: {text, sources}}] where the playbook says one thing and the work sent another. List both; don't pick.").optional(),
+        voice: shaped(z.object({ summary: z.string(), rules: z.array(z.string()), sources: src("these voice rules") }), "Older format: use standards.").optional(),
+        templates: shapedList(z.array(z.object({ name: z.string(), structure: z.string(), used_for: z.string() })), "Older format: use formulas.").optional(),
         research: z.object({ summary: z.string(), steps: z.array(z.string()) }).optional().describe("How they research a prospect."),
-        axes: z.array(z.object({ name: z.string(), hint: z.string().optional() })).optional().describe("Extra axes to store as facts on every account."),
-        groups: z.array(z.object({ label: z.string(), accounts: z.array(z.string()), why: z.string().optional() })).optional()
-          .describe("Older format: use segments. Only sets the group on accounts that don't have one yet."),
-        starter_lessons: z.array(z.object({ text: z.string(), scope: z.enum(["me", "team"]).optional(), sources: src("this lesson") })).optional()
-          .describe(`Rules that clearly hold across the work, at most ${LIMITS.starterLessons}.`),
-        corrections: z.array(z.object({
-          part: z.string().describe("The card part it corrects: formulas, formula:<id>, voice, segments, plays or play:<id>."),
-          text: z.string().describe("The correction as a short rule, e.g. 'I never use bullet points in cold emails.'"),
-        })).optional().describe(`Step 7 (or level 0): up to ${LIMITS.corrections}. Each becomes a lesson and overrides what was extracted.`),
+        axes: shapedList(z.array(z.object({ name: z.string(), hint: z.string().optional() })), "[{name, hint}]: extra axes stored as facts on every account.").optional(),
+        groups: shapedList(z.array(z.object({ label: z.string(), accounts: z.array(z.string()), why: z.string().optional() })), "Older format: use segments.").optional(),
+        starter_lessons: shapedList(z.array(z.object({ text: z.string(), scope: z.enum(["me", "team"]).optional(), sources: src("this lesson") })),
+          `[{text, scope?: me|team, sources}] (≤${LIMITS.starterLessons}): rules that clearly hold across the work.`).optional(),
+        corrections: shapedList(z.array(z.object({ part: z.string(), text: z.string() })),
+          `Step 7 (or level 0), ≤${LIMITS.corrections}: [{part: formulas|formula:<id>|voice|segments|plays|play:<id>, text: a short rule}]. Each becomes a lesson that overrides what was extracted.`).optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -688,9 +644,9 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
   // ---------- cards (MCP Apps) ----------
   const lessonIn = z.object({
     text: z.string().describe("One short reusable rule, in the imperative."),
-    suggested_scope: z.enum(["me", "team", "account"]).describe('"me" = only this user; "team" = everyone; "account" = the team, for this account only.'),
-    why: z.string().optional().describe("One line: what in this draft or correction it comes from."),
-    spec: specIn.optional().describe("Required: the rule's hidden spec (why, applies_when, checks, both examples). A lesson without it, or whose check fires on its own does_not_fire_on example, isn't proposed."),
+    suggested_scope: z.enum(["me", "team", "account"]).describe('"account" = the team, for this account only.'),
+    why: z.string().optional().describe("What in the draft or correction it comes from."),
+    spec: specIn.optional(),
   });
   registerAppTool(
     server,
@@ -698,41 +654,39 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Persona review card",
       description:
-        "REQUIRED after every draft (email, proposal, plan, script, post...): call this once with the run ID from get_context. " +
-        "It shows the user a card: why the draft looks like this and lessons to save (Me / Team / Skip). " +
-        "Set recurrence: \"one_off\" for a single build or personal task (a widget, a fix, a trip plan, a one-time doc): Persona then keeps at most one general lesson and suggests no System or automation; \"recurring\" for work the user does again (for clients, every week). " +
-        "Put lessons and suggestions here, never as plain questions in chat. When the user later corrects you, call it again with the same run ID and proposed_lessons only. " +
-        "After calling it, don't repeat its content in chat; one line pointing to the card is enough.",
+        "REQUIRED after every draft, with the run ID from get_context: shows the user why the draft looks like this and the lessons worth saving. " +
+        "Lessons and suggestions go here, never as questions in chat; afterwards one line pointing to the card is enough. When the user later corrects you, call it again with the same run ID and proposed_lessons only.",
       inputSchema: z.object({
-        run_id: z.string().describe("The Run ID get_context returned."),
-        account: z.string().optional().describe("The client this draft is for."),
-        rationale: z.object({
-          account_type: z.string().describe("The account's diagnosis in one line: its signals and group."),
-          matched_past_work: z.string().optional().describe("Which past work you matched, as get_context described it."),
-          rules_applied: z.array(z.string()).describe("The lessons and playbook rules you actually used."),
-          play: z.string().optional().describe('The play get_context named, as written there, e.g. "high-trust buyers → borrowed-trust intro".'),
-        }).optional().describe("Leave out on a follow-up that only proposes new lessons."),
-        taste_points: z.array(z.string()).optional().describe("2-3 places where only the user's judgment or taste can decide (the [[YOU: ...]] lines and similar)."),
-        next_prompts: z.array(z.string()).optional().describe("2-3 short prompts the user could send next, written as the user would type them."),
-        proposed_lessons: z.array(lessonIn).optional().describe("Rules worth keeping from this draft or the user's correction. Empty if none."),
-        automation_ideas: z.array(z.object({
-          title: z.string().describe("A short name, e.g. 'Prospect research brief'."),
-          what_it_saves: z.string().describe("What it takes off their plate, in steps (\"the research before each call\"). Never a time or percentage estimate: Persona shows only measured times."),
-          setup_questions: z.array(z.string()).describe("1-3 questions to make it fit how they work."),
-        })).max(3).optional().describe("Only for the persona-find-my-30 prompt (up to 3), or for work that recurs and has steps that aren't taste (up to 2). Leave out for one-offs: Persona drops them there."),
-        draft: z.string().optional().describe("The full text of the draft you just showed the user, exactly as shown. Persona compares it with what is finally sent to learn from the user's edits."),
-        fixed: z.boolean().optional().describe("true only when this card follows a Fix the user tapped on the previous card (a revision Persona asked for, not a redraft the user asked for)."),
-        lesson_misses: z.array(z.union([z.string(), z.object({
-          lesson: z.string().describe("The lesson, as worded in get_context."),
-          why: z.string().optional().describe("How the draft breaks it, in a few words."),
-        })])).optional().describe("Lessons from get_context this draft doesn't follow, if any. Persona also checks the draft itself and shows the misses on top of the card with a Fix button."),
-        file_proposals: z.array(z.object({
-          file_id: z.string().describe("The id from list_notes or get_context."),
-          destination: z.string().describe('Where it belongs: "me", "playbook", "best", "design", or an account\'s name.'),
-          summary: z.string().optional().describe("One or two lines on what the file is."),
-          why: z.string().optional().describe("Why it belongs there, in one clause."),
-        })).optional().describe("Processing the Inbox (persona-process-notes): where each holding-space file should go. The card shows File it / Change / Skip."),
-        process: z.object({
+        run_id: z.string(),
+        account: z.string().optional(),
+        // Persona fills the account type, matched work and play from the run itself; the AI sends only what it used.
+        rationale: shaped(z.object({
+          account_type: z.string().optional(),
+          matched_past_work: z.string().optional(),
+          rules_applied: z.array(z.string()),
+          play: z.string().optional(),
+        }), "{rules_applied: [the lessons and playbook rules you followed, as worded in get_context]}. Leave out on a lessons-only follow-up.").optional(),
+        taste_points: z.array(z.string()).optional().describe("2-3 places only the user's taste can decide (the [[YOU: ...]] lines)."),
+        next_prompts: z.array(z.string()).optional().describe("2-3 short prompts the user might send next, in their words."),
+        proposed_lessons: z.array(lessonIn).optional().describe("Rules worth keeping from this draft or correction."),
+        automation_ideas: shapedList(z.array(z.object({
+          title: z.string(),
+          what_it_saves: z.string(),
+          setup_questions: z.array(z.string()),
+        })).max(3), "[{title, what_it_saves: in steps, never a time or %, setup_questions: 1-3}]. Only for persona-find-my-30 (≤3) or recurring work with steps that aren't taste (≤2).").optional(),
+        draft: z.string().optional().describe("The draft exactly as you showed it (Persona learns from what the user changes before sending)."),
+        fixed: z.boolean().optional().describe("true only after the user tapped Fix on the previous card."),
+        lesson_misses: shapedList(z.array(z.union([z.string(), z.object({
+          lesson: z.string(),
+          why: z.string().optional(),
+        })])), "[{lesson: as worded in get_context, why}]: lessons this draft doesn't follow, if any.").optional(),
+        file_proposals: shapedList(z.array(z.object({
+          file_id: z.string(),
+          destination: z.string(),
+          summary: z.string().optional(),
+          why: z.string().optional(),
+        })), '[{file_id, destination: "me"|"playbook"|"best"|"design"|account name, summary, why}]. Only when processing the Inbox (persona-process-notes).').optional(),
+        process: shaped(z.object({
           inputs_used: z.array(z.union([z.string(), z.object({ what: z.string(), source: z.string().optional() })])).optional().describe("What you used: notes, files, the brief, the CRM, and where each came from."),
           research_steps: z.array(z.union([z.string(), z.object({ step: z.string(), tool: z.string().optional(), why: z.string().optional(), found: z.string().optional() })])).optional(),
           user_instructions: z.array(z.union([z.string(), z.object({ text: z.string().describe("Word for word."), why: z.string().optional().describe("Why they asked, as they said it or (guess).") })])).optional(),
@@ -740,14 +694,14 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
           decisions: z.array(z.object({ choice: z.string(), alternatives: z.array(z.string()).optional(), reason: z.string(), attribute: z.string().optional().describe('The account attribute that drove it, e.g. "trust".') })).optional().describe("The choices that shaped the deliverable."),
           human_inputs: z.array(z.union([z.string(), z.object({ what: z.string(), why: z.string().optional() })])).optional().describe("What only the user supplied (a relationship detail, a number, their opener)."),
           effort: z.object({ turns: z.number().optional(), tool_calls: z.number().optional(), files: z.number().optional(), minutes: z.number().optional() }).optional(),
-        }).optional().describe("How the deliverable was made. Required the first time Persona sees this kind of job from this user (Persona says so); optional after. Stored on the run, never shown raw."),
-        wants_system: z.boolean().optional().describe('true when the user said they\'ll do this again, "every week", "for every client" or "make this a system".'),
-        recurrence: z.enum(["one_off", "recurring"]).optional().describe('Will this kind of job come back? "one_off": a single build or personal task (a widget, a fix, a trip, a one-time doc). "recurring": the user does it again (for clients, on a cadence). Leave out if unsure.'),
-        audience: z.string().optional().describe('Who the draft is for, e.g. "agency founders", when get_context showed it as unknown or wrong.'),
-        stage: z.enum(["first_touch", "follow_up", "reply"]).optional().describe("Outreach only: a first touch, a follow-up or a reply, when get_context had it unknown or wrong."),
-        needs_from_you: z.array(z.union([z.string(), z.object({ item: z.string(), goes_to: z.string().optional() })])).optional()
-          .describe(`What only the user can add (at most ${MAX_NEEDS}), each saying where it goes, e.g. {item: "a line on how you met", goes_to: "the first sentence"}. Ask for these in chat; never put a "What I need from you" list inside the draft.`),
-        batch_size: z.number().optional().describe("When the draft is a template sent to many people ([First], [Company]): how many. Persona checks it once."),
+        }), "How the deliverable was made: {inputs_used: [{what, source}], research_steps: [{step, tool, why, found}], user_instructions: [{text: word for word, why}], corrections: [{before, after, why}], decisions: [{choice, alternatives, reason, attribute}], human_inputs: [{what, why}], effort: {turns, tool_calls, files, minutes}}. Only when Persona asks (PROCESS TRACE NEEDED).").optional(),
+        wants_system: z.boolean().optional().describe('true when the user said "every week", "for every client" or "make this a system".'),
+        recurrence: z.enum(["one_off", "recurring"]).optional().describe('"one_off": a single build or personal task (a widget, a fix, a trip): Persona keeps at most one general lesson and suggests no automation. "recurring": work that comes back. Leave out if unsure.'),
+        audience: z.string().optional().describe("Only when get_context had it unknown or wrong."),
+        stage: z.enum(["first_touch", "follow_up", "reply"]).optional().describe("Only when get_context had it unknown or wrong."),
+        needs_from_you: shapedList(z.array(z.union([z.string(), z.object({ item: z.string(), goes_to: z.string().optional() })])),
+          `[{item, goes_to}] (≤${MAX_NEEDS}): what only the user can add and where it goes. Ask in chat; never a "what I need" list inside the draft.`).optional(),
+        batch_size: z.number().optional().describe("For a template sent to many ([First], [Company]): how many."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.review } },
@@ -841,8 +795,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "What Persona learned about you",
       description:
-        "Shows the user a card of what Persona has learned about how they work: the formula for each kind of deliverable, voice, research method, client groups with their defining signals, and open pipeline. " +
-        "Each part has a Correct field. Call it right after save_onboarding, or when the user asks what Persona knows about them.",
+        "Shows what Persona has learned about how the user works (formulas, voice, research, client groups, pipeline), each part correctable. Call it after save_onboarding or when the user asks what Persona knows.",
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.profile } },
@@ -861,9 +814,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Persona save box",
       description:
-        "Shows a save box in the chat: the user drops a file (PDF, image, DOCX, anything up to 4 MB) or picks one, adds an optional note, picks where it goes (Auto by default) and saves it to Persona. " +
-        "Use it when the user wants to save a file they have (a PDF, an image, a deck), or one you made that isn't plain text. For text you wrote, use save_text_file instead. " +
-        "After calling it, say one short line pointing to the box; the card tells you what was saved.",
+        "Shows a box where the user drops or picks a file (PDF, image, DOCX, up to 4 MB) to save to Persona. For text you wrote, use save_text_file. Then one line pointing to the box.",
       inputSchema: z.object({
         suggested_destination: z.string().optional().describe('Where it probably goes: "auto" (default), "inbox", "me", "playbook", "best", "design", or an account\'s name.'),
         note: z.string().optional().describe("A note to prefill, e.g. what the file is."),
@@ -925,8 +876,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Save a text file to Persona",
       description:
-        "Saves a text file you made for the user (Markdown, a plan, a guide, a script, CSV, HTML) to Persona, as a file they can find and reuse. No upload needed. " +
-        "Offer it when you make the user a file; save when they say yes. Leave destination out (Auto) unless they said where: Persona files it by its name and content, or holds it in the Inbox with a suggestion.",
+        "Saves a text file you made (Markdown, plan, script, CSV, HTML) to Persona. Offer it when you make one; save when the user says yes. Leave destination out unless they said where.",
       inputSchema: z.object({
         filename: z.string().describe("With its extension, e.g. 'sparcle-pilot-plan.md'."),
         content: z.string().describe("The whole file."),
@@ -953,8 +903,8 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     "correct_profile",
     {
       title: "Correct part of the learned profile",
-      description: "Used by the learned-profile card's Correct field: saves the correction as a personal lesson, shows it under that part and makes it override what was extracted. " +
-        "For a conflict's \"Which wins?\" choice, pass part \"conflict:<id>\" and the winning side's text: it becomes a team lesson.",
+      description:
+        "The learned-profile card's Correct field: the correction becomes a personal lesson that overrides what was extracted. For a conflict, part \"conflict:<id>\" and the winning side's text (a team lesson).",
       inputSchema: z.object({
         part: z.string().describe("The part key shown in the card, e.g. 'formulas', 'formula:<id>', 'voice', 'segments', 'plays' or 'conflict:<id>'."),
         label: z.string().optional(),
@@ -1000,14 +950,13 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Add a skill",
       description:
-        "Adds a skill (a reusable way of doing one kind of task) for this user or the team. Usually called by the review card's 'Build for me / Build for team' buttons after the user answers the setup questions. " +
-        "Persona loads it automatically on future get_context calls for those task types.",
+        "Adds a skill (a reusable way to do one kind of task) for the user or team, usually from the review card's Build buttons after the setup questions. get_context then loads it for those task types.",
       inputSchema: z.object({
         title: z.string(),
         scope: z.enum(["me", "team"]),
-        task_types: z.array(z.string()).describe(`Which kinds of task it serves: ${Object.keys(TASK_TYPES).join(", ")}. Empty = Persona works it out from the title.`),
+        task_types: z.array(z.string()).describe("Task types it serves (as in get_context); empty = Persona works it out."),
         body_markdown: z.string().describe("The skill: steps, structure and rules another writer could follow."),
-        answers: z.array(z.object({ question: z.string(), answer: z.string() })).optional().describe("The user's answers to the setup questions."),
+        answers: shapedList(z.array(z.object({ question: z.string(), answer: z.string() })), "[{question, answer}]: the user's setup answers.").optional(),
         run_id: z.string().optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -1026,8 +975,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "Read a saved file",
       description:
-        "Returns the text of a file saved in Persona (its text twin), by the id get_context or list_notes gave. Long files come in parts: pass offset for the next part. " +
-        "For an image it returns the image itself, so you can look at it.",
+        "A saved file's text by id (from get_context or list_notes). Long files come in parts: pass offset. Images come back as images.",
       inputSchema: z.object({ file_id: z.string(), offset: z.number().int().min(0).optional().describe("Character to start from (default 0).") }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -1069,8 +1017,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "File a saved file",
       description:
-        "Moves a saved file (usually one waiting in the Inbox) to where it belongs: \"me\", \"playbook\", \"best\", \"design\" or an account's name. " +
-        "Usually called by the Persona card's File it button; call it yourself only when the user answers in chat.",
+        "Files a saved file (usually from the Inbox) to \"me\", \"playbook\", \"best\", \"design\" or an account. The card's File it button normally does this; call it yourself only when the user answers in chat.",
       inputSchema: z.object({
         file_id: z.string(),
         destination: z.string(),
@@ -1100,8 +1047,7 @@ export function registerTools(server: McpServer, user: string, opts: ToolOptions
     {
       title: "List captured notes",
       description:
-        "Notes this user captured with the Persona browser extension or Mac shortcut (from LinkedIn, Gmail, any page or app). " +
-        "Used by the persona-process-notes prompt: turn each into a rule or skill via review_output, then call resolve_note.",
+        "Notes the user captured (browser extension, Mac shortcut). For persona-process-notes: turn each into a lesson or skill via review_output, then call resolve_note.",
       inputSchema: z.object({
         status: z.enum(["unprocessed", "processed", "dismissed", "all"]).optional().describe('Default "unprocessed".'),
       }),

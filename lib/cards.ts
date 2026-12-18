@@ -42,7 +42,7 @@ export const CARD_NOTE =
 export type ReviewInput = {
   run_id: string;
   account?: string;
-  rationale?: { account_type: string; matched_past_work?: string; rules_applied: string[]; play?: string };
+  rationale?: { account_type?: string; matched_past_work?: string; rules_applied: string[]; play?: string }; // account type and matched work default to the run's
   taste_points?: string[];
   next_prompts?: string[];
   proposed_lessons?: { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: SpecInput | string | Record<string, unknown> }[];
@@ -154,8 +154,8 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     task_types: taskTypes,
     rationale: input.rationale
       ? {
-          account_type: input.rationale.account_type,
-          matched_past_work: input.rationale.matched_past_work,
+          account_type: input.rationale.account_type?.trim() || runAccountType(run),
+          matched_past_work: input.rationale.matched_past_work?.trim() || matchedLine(ws, run),
           matched: run?.matched ? { name: run.matched.name, url: vaultUrl(vault, `?account=${encodeURIComponent(run.matched.slug)}`) } : undefined,
           rules_applied: input.rationale.rules_applied ?? [],
           play: input.rationale.play?.trim() || runPlay(ws, run),
@@ -169,6 +169,18 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     ...(work && !lessonsOnly ? { work: { tier: oneOff ? "one_off" as const : work.tier === "one_off" ? "lessons" as const : work.tier, line: work.line } } : {}),
     ...(input.file_proposals?.length ? { files: fileProposals(ws, input), places: placesFor(ws, user) } : {}),
   };
+}
+
+// What get_context diagnosed, so the AI never has to send it back.
+function runAccountType(run: Run | undefined): string {
+  if (!run) return "no account";
+  return run.diagnosis === "project" ? "project (no signals or plays)" : run.diagnosis || "no account";
+}
+
+function matchedLine(ws: Workspace, run: Run | undefined): string | undefined {
+  if (!run?.matched) return undefined;
+  const g = ws.accounts.find((a) => a.slug === run.matched!.slug)?.group;
+  return `a past account${g ? ` in "${g}"` : ""}`;
 }
 
 // The play get_context gave this run, as "group → angle".

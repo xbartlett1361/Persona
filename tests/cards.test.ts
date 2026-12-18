@@ -81,7 +81,7 @@ test("review_output returns complete plain text plus card data, and keeps the re
   const call = tools();
   const ctx = await call("get_context", { task: "Write a cold email to Acme" });
   const runId = ctx.text.match(/Run ID: (\S+)/)![1];
-  assert.match(ctx.text, /MUST call review_output/);
+  assert.match(ctx.text, /call review_output\("r-/);
   const r = await call("review_output", fullReview(runId));
   assert.equal(r.error, false, r.text);
   // Plain text has every section, so the demo works if the card doesn't render.

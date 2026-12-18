@@ -63,7 +63,7 @@ test("HIS 319: get_context asks (needs_confirmation, suggested Project) and crea
   assert.match(c.text, /Chicago style/);
   assert.match(c.text, /Cite primary sources/);
   assert.match(c.text, /Week 3: the Marshall Plan/);
-  assert.match(c.text, /This is a project, not a client: no signals, segments or plays apply/);
+  assert.match(c.text, /A project: no signals or plays/);
   assert.doesNotMatch(c.text, /Diagnosis:|## Play|signal match|Some signals are missing/);
   w = await ws();
   assert.equal(w.runs.at(-1)?.account, p.slug, "the run is linked to the project");
