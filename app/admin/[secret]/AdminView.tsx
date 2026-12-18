@@ -13,7 +13,10 @@ type Log = { at: string; kind: "skip" | "coerced" | "rejected" | "migrated"; run
 type DemoMove = { moved: { items: string[]; accounts: string[]; runs: string[] }; kept: string[]; before: { items: number }; after: { items: number } };
 type Invite = { id: string; name: string; link: string };
 type WeekRow = { week: string; runs: number; drafts: number; corrections: number; perDraft?: number; reused: number };
-type Metrics = { id: string; name: string; activeWeeks: number; weeks: WeekRow[]; firstCardMinutes?: number };
+type Split = { with?: number; without?: number };
+type V9 = { handoffs: number; precedents: number; asked: number; drafts: number; flagged: number; byPrecedent: Split; byAsk: Split };
+type Metrics = { id: string; name: string; activeWeeks: number; weeks: WeekRow[]; firstCardMinutes?: number; v9?: V9 };
+const sp = (x: Split) => `${x.with ?? "–"} with · ${x.without ?? "–"} without`;
 const wk = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
 
 function MetricsTable({ m }: { m: Metrics }) {
@@ -39,6 +42,14 @@ function MetricsTable({ m }: { m: Metrics }) {
           </tbody>
         </table>
       ) : <p className="muted">No runs yet.</p>}
+      {m.v9 && m.v9.drafts > 0 && (
+        <p className="metrics-sum metrics-v9" data-v9>
+          <span>Handoffs reused: <b>{m.v9.handoffs}</b></span>
+          <span>Precedents: <b>{m.v9.precedents}</b> runs · fixes/draft {sp(m.v9.byPrecedent)}</span>
+          <span>Asked first: <b>{m.v9.asked}</b> runs · fixes/draft {sp(m.v9.byAsk)}</span>
+          <span>Reused lines: <b>{m.v9.flagged}</b> of {m.v9.drafts} drafts</span>
+        </p>
+      )}
     </article>
   );
 }

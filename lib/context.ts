@@ -14,8 +14,11 @@ import { specOf, fit, checkLine, verifiable, type RuleCtx } from "./specs";
 import { axesOf, closestAccount, similarity } from "./accounts";
 import { pickFiles, fileRunItems, filesMarkdown } from "./files-context";
 import { playFor, playLine, playMarkdown } from "./model";
-import { systemFor, resolveSystem, systemMarkdown, visibleSystems } from "./systems";
+import { systemFor, resolveSystem, systemMarkdown, visibleSystems, scrub } from "./systems";
 import { inferAudience, inferStage, OUTREACH, STAGE_LABEL, type Stage } from "./audience";
+import { handoffsFor, handoffAsk, handoffMarkdown, shortDate } from "./handoff";
+import { precedentsFor, precedentsMarkdown } from "./precedents";
+import { askFirst, askMarkdown, knownAnswers } from "./askfirst";
 
 export type ContextRequest = { user: string; task: string; account?: string; taskType?: string; vault?: string; pending?: string; audience?: string; stage?: Stage }; // pending: a name waiting for "account or project?"
 export type ContextResult = { markdown: string; account?: Account; used: RunItem[]; taskTypes: string[]; run: Run; skipped: { rule: string; because: string }[] };
@@ -137,6 +140,15 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
 
   const fileSet = pickFiles(ws, user, account?.slug, taskTypes, task);
   const resolved = sysItem ? resolveSystem(ws, sysItem.system!, { account, taskTypes, audience: scope.audience, stage: scope.stage, text: task }) : undefined;
+  // v9: earlier work on this account that this job can reuse (a research brief, the angle a sequence used).
+  const hand = handoffsFor(ws, account?.slug, sysItem?.system);
+  const handAsk = handoffAsk(ws, user, account?.slug, sysItem, taskTypes);
+  // v9: precedents. How this team decided the same kind of job for the same group before, and how it went.
+  const clientWork = taskTypes.some((t) => !NON_CLIENT.has(t));
+  // v9: ask first. The 1-3 things only the user knows, skipped when the account or an earlier answer covers them.
+  const askQs = askFirst(ws, { account, taskTypes, audience: scope.audience, systemAsk: resolved?.ask, clientWork });
+  const known = knownAnswers(ws, account?.slug);
+  const prec = clientWork && taskTypes[0] ? precedentsFor(ws, { id: "", taskType: taskTypes[0], group: project ? undefined : account?.group, audience: scope.audience }, project ? undefined : account) : [];
   const used: RunItem[] = [
     ...(sysItem ? [{ id: sysItem.id, type: sysItem.type, title: `${sysItem.system!.name} v${sysItem.system!.version}`, why: "the System for this job" }] : []),
     ...profile.map((i) => ({ id: i.id, type: i.type, title: i.title, why: "your profile" })),
@@ -154,6 +166,8 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
       why: account ? `similar account (${Math.round(p.score * 100)}% signal match)` : "same task type",
     })),
     ...fileRunItems(fileSet.picks),
+    ...prec.map((p) => ({ id: p.runs[p.runs.length - 1], type: "precedent" as const, title: scrub(ws, p.choice).slice(0, 80), why: `precedent: ${p.runs.length} past run${p.runs.length === 1 ? "" : "s"}` })),
+    ...hand.found.map((f) => ({ id: f.run.id, type: "handoff" as const, title: `${f.from} handoff (${shortDate(f.run.handoff!.at)})`, why: "earlier work on this account" })),
   ];
 
   const run: Run = {
@@ -163,6 +177,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     ...(scope.stage ? { stage: scope.stage, stageFrom: scope.stageFrom } : {}),
     ...(maybeRules.length ? { maybe: maybeRules.map((r) => r.l.id) } : {}),
     ...(sysItem ? { system: { id: sysItem.id, version: sysItem.system!.version, name: sysItem.system!.name } } : {}),
+    ...(askQs.length ? { asked: askQs } : {}),
     matched: match ? { slug: match.account.slug, name: match.account.name, score: match.score } : undefined,
   };
 
@@ -180,6 +195,8 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   if (own.length + general.length) loaded.push(`${own.length + general.length} example${own.length + general.length > 1 ? "s" : ""}`);
   if (patterns.length) loaded.push(`${patterns.length} pattern note${patterns.length > 1 ? "s" : ""} from similar accounts`);
   if (fileSet.picks.length) loaded.push(`${fileSet.picks.length} saved file${fileSet.picks.length > 1 ? "s" : ""}`);
+  for (const f of hand.found) loaded.push(`the ${f.from} handoff`);
+  if (prec.length) loaded.push(`${prec.length} precedent${prec.length > 1 ? "s" : ""}`);
 
   const out: string[] = [];
   out.push(`Persona loaded ${used.length} items: ${loaded.join(", ") || "nothing yet"}`);
@@ -204,10 +221,12 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     "- The rules below override skills and your defaults; follow (trial) ones unless they clearly don't fit, and say so. Other accounts' notes are reasoning only: never their sentences or names.",
     ...(play ? ["- Use the play's formula and angle."] : []),
     "- Mark lines only the user can write as [[YOU: what goes here]].",
-    `- Then call review_output("${run.id}") with the draft, rationale.rules_applied (the lessons you followed, as worded here), taste_points, next_prompts, proposed_lessons and recurrence. Don't recite this context.`,
+    ...(handAsk ? [`- ${handAsk}`] : []),
+    `- Then call review_output("${run.id}") with the draft, rationale.rules_applied (the lessons you followed, as worded here), ${clientWork ? "decisions (1-3 {choice, over, because}), " : ""}taste_points, next_prompts, proposed_lessons and recurrence. Don't recite this context.`,
     `- If you create the email in Gmail, end its HTML with <!-- persona:${run.id} --> (never in text the user copies).`,
   );
 
+  out.push(...askMarkdown(askQs, known));
   if (profile.length) {
     out.push("", `## ${user}'s personal profile`);
     for (const i of profile) out.push(`### ${i.title}`, i.body);
@@ -230,7 +249,7 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
   } else if (account) {
     out.push(`## Client: ${account.name}`, account.brief || "(No brief text yet. Research them and call save_client_brief.)");
     out.push("", `Diagnosis: ${diagnosis}`);
-    if (sig.length < axes.length) out.push(`(Some signals are missing. Call diagnose_account("${account.name}") to see which, then save them with save_client_brief.)`);
+    if (sig.length < axes.length && !askQs.length) out.push(`(Missing signals: ${axes.filter((a) => !account.signals?.[a.id]).map((a) => a.name.toLowerCase()).join(", ")}. Save them with save_client_brief when known.)`);
   } else {
     out.push(
       `## Client: ${asked}`,
@@ -238,8 +257,10 @@ export function buildContext(ws: Workspace, req: ContextRequest): ContextResult 
     );
   }
 
+  out.push(...handoffMarkdown(hand, (t) => scrubNames(ws, t, account?.slug)));
   if (play) out.push("", ...playMarkdown(ws, play.play, play.group, play.how));
-  if (sysItem && resolved) out.push(...systemMarkdown(sysItem, resolved, !account));
+  out.push(...precedentsMarkdown(ws, prec));
+  if (sysItem && resolved) out.push(...systemMarkdown(sysItem, resolved, !account, hand.found.map((f) => f.from), true));
 
   if (own.length || general.length) {
     out.push("", "## Approved examples (match their quality and structure, don't copy them)");

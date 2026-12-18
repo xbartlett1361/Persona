@@ -39,6 +39,10 @@ export type ReviewData = {
   process_nudge?: string; // for the AI: send the process trace (not shown)
   note?: string; // shown when there's nothing else to review
   batch?: { template: true; size?: number }; // a template ([First], [Company]) checked once: "Template · sent to 20"
+  overlap?: { line: string; reused: string[]; opener: boolean; max: number; fix?: string }; // v9: lines this draft repeats from past drafts; fix: what Fix asks the AI
+  asked?: number; // v9: questions asked before drafting (answered on this run)
+  handoff?: boolean; // v9: this run left a handoff for the next job on the account
+  decisions?: { choice: string; over?: string; because: string }[]; // v9: the choices that shaped the draft
 };
 // dry_run_system / migrate_playbook: the preview, the dry run and one Save.
 export type SystemCardData = {
@@ -135,9 +139,10 @@ function flash(row: HTMLElement) {
 }
 
 // ---------- review card ----------
-// Receipt on top, then at most 3 rows (misses, lessons, your 30%), the rest under "All",
-// and the rationale and next prompts folded under "Why".
-const VISIBLE = 3;
+// v9: three lines by default. The head (what it is, one status line), then at most two lines: what to fix first
+// (lessons it breaks, lines reused from past drafts), then the top thing to save. Everything else sits under
+// one "More" fold that says what's inside.
+const VISIBLE = 2;
 const btn = (label: string, onclick: () => void, cls = "") => h("button", { type: "button", class: cls, onclick }, label) as HTMLButtonElement;
 const lock = (el: HTMLElement, on: boolean) => el.querySelectorAll("button,select,input").forEach((b) => ((b as HTMLButtonElement).disabled = on));
 
@@ -270,26 +275,41 @@ function fileRow(d: ReviewData, p: FileProposal, n: number): HTMLElement {
 }
 
 // "Breaks 1 lesson: price on page 1. Fix?" Fix asks the AI (as a chat message) to revise the draft.
-function missesBox(d: ReviewData): HTMLElement | null {
-  if (!d.misses?.length || !d.fix) return null;
+// A line to fix before sending, with one Fix button that asks the AI in chat (copies the ask if the app won't).
+function alertRow(line: string, ask: string, what: string, attrs: Attrs, title?: string): HTMLElement {
   const status = h("div", { class: "status" });
   const fix = btn("Fix", async () => {
     fix.disabled = true;
     try {
-      const r = await app.sendMessage({ role: "user", content: [{ type: "text", text: d.fix! }] });
+      const r = await app.sendMessage({ role: "user", content: [{ type: "text", text: ask }] });
       if (r?.isError) throw new Error("refused");
       status.replaceChildren(h("span", { class: "ok" }, "✓ Asked"));
-      tell("tapped Fix on the lessons this draft breaks");
+      tell(`tapped Fix on ${what}`);
     } catch {
-      await navigator.clipboard?.writeText(d.fix!).catch(() => {});
+      await navigator.clipboard?.writeText(ask).catch(() => {});
       status.replaceChildren(h("span", { class: "err" }, "Copied. Paste in chat."));
       fix.disabled = false;
     }
   }, "primary");
   fix.setAttribute("data-fix", "");
-  return h("div", { class: "row misses", "data-misses": String(d.misses.length), title: d.misses.map((m) => `${m.title}: ${m.why}`).join("\n") },
-    h("div", { class: "main" }, h("div", { class: "text" }, (d.misses_line ?? "").replace(/ Fix\?$/, ""))),
+  return h("div", { class: "row misses", ...attrs, ...(title ? { title } : {}) },
+    h("div", { class: "main" }, h("div", { class: "text" }, line)),
     h("div", { class: "actions" }, fix), status);
+}
+function missesBox(d: ReviewData): HTMLElement | null {
+  if (!d.misses?.length || !d.fix) return null;
+  return alertRow((d.misses_line ?? "").replace(/ Fix\?$/, ""), d.fix, "the lessons this draft breaks", { "data-misses": String(d.misses.length) }, d.misses.map((m) => `${m.title}: ${m.why}`).join("\n"));
+}
+// v9: lines this draft repeats from the user's past drafts.
+function overlapBox(d: ReviewData): HTMLElement | null {
+  if (!d.overlap?.fix) return null;
+  return alertRow(`Sounds reused: ${d.overlap.line}`, d.overlap.fix, "the lines reused from a past draft", { "data-overlap": String(d.overlap.reused.length) }, d.overlap.reused.join("\n"));
+}
+// v9: the choices that shaped the draft (the why-log), inside More.
+function decisionsBlock(d: ReviewData): HTMLElement | null {
+  if (d.lessons_only || !d.decisions?.length) return null;
+  return h("section", { "data-decisions": "" }, h("h3", {}, "Decided"),
+    h("ul", { class: "rules" }, ...d.decisions.map((x) => h("li", {}, `${x.choice}${x.over ? ` over ${x.over}` : ""}${x.because ? `: ${x.because}` : ""}`))));
 }
 
 // The head: what this was (System, account or kind of task), then one status line.
@@ -309,7 +329,7 @@ function reviewHead(d: ReviewData, misses: boolean): HTMLElement {
   const batch = d.batch ? `Template${d.batch.size ? ` · sent to ${d.batch.size}` : ""}` : "";
   // The receipt without the System part: the title already says which System.
   const receipt = (d.receipt ?? "").split(" · ").filter((x) => !/^System: /.test(x)).join(" · ").replace(/\.$/, "");
-  const status = misses ? receipt : [d.note ?? (d.lessons_only ? "" : "Nothing breaks"), receipt].filter(Boolean).join(" · ");
+  const status = misses ? receipt : [d.note ?? (d.lessons_only ? "" : "Nothing breaks"), receipt, d.handoff ? "Handoff saved" : ""].filter(Boolean).join(" · ");
   return h("header", { class: "head" },
     brand(d.vault, eyebrow),
     h("div", { class: "title" }, h("h2", {}, title), d.system ? h("span", { class: "ver" }, `v${d.system.version}`) : null),
@@ -524,7 +544,7 @@ function interviewCard(d: InterviewData) {
 }
 
 function review(d: ReviewData) {
-  const misses = missesBox(d);
+  const alerts = [missesBox(d), overlapBox(d)].filter(Boolean) as HTMLElement[];
   const rows: HTMLElement[] = [
     ...(d.suggestions ?? []).map((x, i) => suggestionRow(d, x, i + 1)),
     ...(d.files ?? []).map((f, i) => fileRow(d, f, i + 1)),
@@ -532,15 +552,23 @@ function review(d: ReviewData) {
     ...(d.rejected ?? []).map((r, i) => fixRow(r, d.lessons.length + i + 1)),
     ...(d.lessons_only ? [] : d.automations.map((a, i) => ideaRow(d, a, i + 1))),
   ];
-  const room = Math.max(0, VISIBLE - (misses ? 1 : 0));
-  const more = rows.slice(room);
+  const shownAlerts = alerts.slice(0, VISIBLE);
+  const room = Math.max(0, VISIBLE - shownAlerts.length);
+  const shown = rows.slice(0, room);
+  const moreRows = [...alerts.slice(VISIBLE), ...rows.slice(room)];
+  const extras = [callsBlock(d), nextBlock(d), decisionsBlock(d), whyFold(d)].filter(Boolean) as HTMLElement[];
+  // What's under More, in words: "3 more to save · Your call · Next · Why".
+  const saveWord = d.lessons.length || d.rejected?.length ? "to save" : "for you";
+  const inside = [
+    moreRows.length ? `${moreRows.length} more ${saveWord}` : "",
+    ...extras.map((x) => (x.hasAttribute("data-calls") ? "Your call" : x.hasAttribute("data-next") ? "Next" : x.hasAttribute("data-decisions") ? "Decided" : "Why")),
+  ].filter(Boolean);
   root.replaceChildren(
-    reviewHead(d, !!misses),
-    ...([misses].filter(Boolean) as HTMLElement[]),
-    ...(rows.length ? [h("h3", { class: d.lessons.length || d.rejected?.length || d.files?.length ? "tone-mem" : "tone-sys" }, d.lessons.length || d.rejected?.length ? "Save for next time" : "For you")] : []),
-    ...rows.slice(0, room),
-    ...(more.length ? [h("details", { class: "fold", "data-all": "" }, h("summary", {}, `All · ${rows.length}`), ...more)] : []),
-    ...([callsBlock(d), nextBlock(d), whyFold(d)].filter(Boolean) as HTMLElement[]),
+    reviewHead(d, alerts.length > 0),
+    ...shownAlerts,
+    ...(shown.length ? [h("h3", { class: d.lessons.length || d.rejected?.length || d.files?.length ? "tone-mem" : "tone-sys" }, d.lessons.length || d.rejected?.length ? "Save for next time" : "For you")] : []),
+    ...shown,
+    ...(inside.length ? [h("details", { class: "fold more", "data-all": "" }, h("summary", {}, "More", h("span", { class: "count" }, `· ${inside.join(" · ")}`)), ...moreRows, ...extras)] : []),
   );
 }
 

@@ -86,6 +86,27 @@ export function RunDetail({ ws, r, send, flash, openKey, toast }: {
             </ul>
           </>
         )}
+        {!!r.decisions?.length && (
+          <>
+            <h4>Decided</h4>
+            <ul className="rd-list" data-decisions>{r.decisions.map((d, i) => <li key={i}>{d.choice}{d.over ? ` over ${d.over}` : ""}{d.because ? `: ${d.because}` : ""}</li>)}</ul>
+          </>
+        )}
+        {!!r.answers?.length && (
+          <>
+            <h4>You answered</h4>
+            <ul className="rd-list" data-answers>{r.answers.map((a, i) => <li key={i}>{a.q} <b>{a.a}</b></li>)}</ul>
+          </>
+        )}
+        {r.handoff && (
+          <>
+            <h4>Handoff to the next job</h4>
+            <p className="rd-line" data-handoff>{r.handoff.text}</p>
+          </>
+        )}
+        {r.overlap && (r.overlap.opener || r.overlap.sentences >= 2 || r.overlap.max >= 0.3) && (
+          <p className="rd-line" data-overlap>Repeats a past draft: {[r.overlap.opener ? "the opener" : "", r.overlap.sentences ? `${r.overlap.sentences} sentence${r.overlap.sentences === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ") || "parts"} · {Math.round(r.overlap.max * 100)}% overlap</p>
+        )}
         <h4>Loaded · {r.used.length}</h4>
         <ul className="rationale">
           {r.used.map((u, i) => (

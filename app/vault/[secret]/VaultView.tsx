@@ -25,6 +25,7 @@ import { placeLabel } from "@/lib/files-shared";
 import { AddFileButton, useVaultDrop, DropOverlay, SaveSheet, useSaveSheet, FileStrip, FileDrawer, FilesDrawer, filesAt, type FilesEnv } from "./Files";
 import { InboxDrawer, inboxCount } from "./Inbox";
 import { SystemDrawer } from "./Systems";
+import { MapDrawer, PrecedentsDrawer } from "./Map";
 import {
   ReviewStrip, SystemsSection, ClientsSection, TeamSection, SystemsSheet, ClientsSheet, TeamSheet, IdeaDrawer,
   runTile, type Idea, type GroupingSuggestion,
@@ -55,6 +56,16 @@ export default function VaultView({ secret, owner = true }: { secret: string; ow
   const [stack, setStack] = useState<string[]>([]);
   const open = stack.at(-1) ?? null;
   const setOpen = useCallback((k: string | null) => setStack((s) => (k === null ? s.slice(0, -1) : [...s.filter((x) => x !== k), k].slice(-6))), []);
+  // "/" opens the map from anywhere (not while typing).
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || (t && (t.closest("input, textarea, select") || t.isContentEditable))) return;
+      e.preventDefault(); setOpen("map");
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [setOpen]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [viewerPref, setViewer] = useStored<string>("persona:viewer", "");
   const seen = useRef<Map<string, string> | null>(null);
@@ -162,6 +173,7 @@ export default function VaultView({ secret, owner = true }: { secret: string; ow
           <span className={`live-dot ${online ? "" : "off"}`} role="img" aria-label={online ? "Live" : "Reconnecting"} title={online ? "Live" : "Reconnecting"} />
         </Brand>
         <div className="actions">
+          <button className="btn map-btn" aria-label="Where everything is" title="Where everything is (press /)" data-testid="map-btn" onClick={() => setOpen("map")}>Map</button>
           <button className="btn icon gear" aria-label="Settings" title="Settings" data-testid="settings" onClick={() => setOpen("settings")}>⚙</button>
         </div>
       </header>
@@ -377,6 +389,8 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
   if (k === "packs") return <Drawer title="Add Systems" onClose={close}><PackPicker api={api} by={viewer} compact onInstalled={(n) => toast(`${n} System${n === 1 ? "" : "s"} installed ✓`)} /></Drawer>;
   if (k === "runs") return <Drawer title={`Runs · ${ws.runs.length}`} onClose={close}><div className="drawer-tiles">{[...ws.runs].reverse().map((r) => <Tile key={r.id} t={runTile(ws, r)} flash={isFlash(`run:${r.id}`)} onOpen={() => openKey(`run:${r.id}`)} />)}</div>{!ws.runs.length && <p className="empty">No runs yet</p>}</Drawer>;
   if (k === "prompts") return <Drawer title="Prompts" onClose={close}><PromptsPanel ws={ws} viewer={viewer} viewerName={who(ws, viewer)} send={send} isFlash={isFlash} openKey={openKey} toast={toast} /></Drawer>;
+  if (k === "map") return <MapDrawer ws={ws} viewer={viewer} openKey={openKey} close={close} />;
+  if (k === "precedents") return <PrecedentsDrawer ws={ws} close={close} />;
   if (k === "how") return <Drawer title="How it works" onClose={close}><HowItWorks ws={ws} viewer={viewer} close={close} /></Drawer>;
   if (kind === "idea") {
     const idea = ideas.find((x) => x.task_type === id);

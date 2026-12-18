@@ -63,6 +63,8 @@ const systemIn = z.object({
   evals: z.array(z.union([z.string(), z.object({ name: z.string().optional(), input: z.string(), rubric: z.array(z.string()).optional(), negative: z.boolean().optional() })])).optional().describe("Golden cases from past runs, and at least one negative (a job it must not take)."),
   automation_hint: z.array(z.object({ step: z.string(), mode: z.enum(["fixed", "AI", "human"]) })).optional(),
   provenance: z.object({ runs: z.array(z.string()).optional(), examples: z.array(z.string()).optional(), interview: z.array(z.object({ q: z.string(), a: z.string() })).optional() }).optional(),
+  inputs_from: z.array(z.union([z.string(), z.object({ system: z.string(), use: z.string().optional() })])).optional(),
+  handoff: z.string().optional(),
 });
 // The AI reads the System as one compact shape; parseSystem and the schema above still check everything.
 const SYSTEM_SHAPE = `{name, outcome: one line the user would say, job, trigger: {task_types: [${types.join(", ")}], phrases?}, context_to_load?, ` +
@@ -71,7 +73,8 @@ const SYSTEM_SHAPE = `{name, outcome: one line the user would say, job, trigger:
   `decisions: [{id?, rule, why ("(guess)" if unconfirmed), applies_when: {task_types?, audience?, accounts_or_segments?, attributes?: {trust: "high|medium"}}, never_applies_to?, if_reason_absent, checks?, strength?: hard|default|soft, from?: [run ids, lesson ids, "interview", "S1.R3"]}] (≤${MAX_DECISIONS}), ` +
   `structure?: [{section, purpose, test, length?, from?}], quality_bar?: [{text, from?}] (quality, never the look), style_reference?, ` +
   `human_touch: [{slot: the [[YOU]] slot, kind?: taste|relationship|judgment, goes_to, from?}] (≥1; sent as review_output's needs_from_you, never inside the draft), ` +
-  `checks?: [{type, max?|pattern?|test?}], evals?: [{name?, input, rubric?, negative?}] (≥1 negative), automation_hint?: [{step, mode: fixed|AI|human}], provenance?: {runs?, examples?, interview?: [{q, a}]}}. ` +
+  `checks?: [{type, max?|pattern?|test?}], evals?: [{name?, input, rubric?, negative?}] (≥1 negative), automation_hint?: [{step, mode: fixed|AI|human}], provenance?: {runs?, examples?, interview?: [{q, a}]}, ` +
+  `inputs_from?: [{system: another System's name, use: what it takes}] (its latest output for the account loads first), handoff?: what this one passes on}. ` +
   `No client names or client numbers anywhere: abstract them.`;
 const systemArg = shaped(systemIn, `The compiled System: ${SYSTEM_SHAPE}`);
 const systemRef = shaped(systemIn, "A System, shaped as in dry_run_system.");

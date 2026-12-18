@@ -48,5 +48,5 @@ test("trust 13: active weeks, corrections per draft, lessons reused and minutes 
 test("My workspace shows no minutes-to-first-card (its start date predates workspaces); no runs, no weeks", () => {
   assert.equal(stageMetrics(fixture(), { createdAt: "2026-01-01T00:00:00.000Z", kind: "mine" }).firstCardMinutes, undefined);
   const empty = stageMetrics({ ...fixture(), runs: [] }, { createdAt: "2026-11-02T09:52:00.000Z", kind: "prospect" });
-  assert.deepEqual(empty, { activeWeeks: 0, weeks: [], firstCardMinutes: undefined });
+  assert.deepEqual(empty, { activeWeeks: 0, weeks: [], firstCardMinutes: undefined, v9: { handoffs: 0, precedents: 0, asked: 0, drafts: 0, flagged: 0, byPrecedent: {}, byAsk: {} } });
 });

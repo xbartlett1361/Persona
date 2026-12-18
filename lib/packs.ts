@@ -15,6 +15,8 @@ export type PackSystem = {
   id: string; name: string; outcome: string; job: string; type: string; phrases: string[];
   ask?: string[]; research: Step[]; decisions: Choice[]; structure: Section[]; quality: string[]; you: Need[];
   checks?: RuleCheck[];
+  from?: [system: string, use: string][]; // v9: the Systems whose latest output for this account it reads first
+  passes?: string; // v9: what it hands to the next System
 };
 export type Pack = { id: string; name: string; who: string; systems: PackSystem[] };
 
@@ -25,7 +27,7 @@ export const PACKS: Pack[] = [
     id: "gtm", name: "GTM", who: "Founders, AEs and SDRs running outbound to close",
     systems: [
       {
-        id: "outbound-sequence", name: "Outbound sequence", type: "cold_email", phrases: ["outbound sequence", "cold sequence"],
+        id: "outbound-sequence", name: "Outbound sequence", type: "cold_email", phrases: ["outbound sequence", "cold sequence"], from: [["Account research brief", "the trigger and the person to write to"]], passes: "the angle each touch used and the ask",
         outcome: "A four-touch outbound sequence for one account, ready to send.",
         job: "Writes a four-touch outbound sequence for one named person at one account, from a fact about them to a polite breakup.",
         ask: ["Who exactly is it for (name and role)?"],
@@ -41,7 +43,7 @@ export const PACKS: Pack[] = [
         checks: [{ type: "word_limit", max: 420 }, { type: "must_not_include", pattern: "I hope this finds you well" }],
       },
       {
-        id: "account-research", name: "Account research brief", type: "research", phrases: ["research brief", "account research", "dossier"],
+        id: "account-research", name: "Account research brief", type: "research", phrases: ["research brief", "account research", "dossier"], passes: "the brief: the trigger, the people, the likely pain and the first move",
         outcome: "A one-page brief on one account: who matters, what changed, where to start.",
         job: "Researches one account before outreach or a call and writes a one-page brief: the people, the trigger, the likely pain and the first move.",
         research: [["Read the company's latest news, posts and hiring", "Find the trigger that makes now the right time", FRESH], ["Map the people who decide and who use it", "Know who to write to and who can block it"], ["Check what they use today", "The incumbent decides the pitch"]],
@@ -55,7 +57,7 @@ export const PACKS: Pack[] = [
         checks: [{ type: "word_limit", max: 450 }],
       },
       {
-        id: "discovery-prep", name: "Discovery call prep", type: "call_script", phrases: ["call prep", "discovery call"],
+        id: "discovery-prep", name: "Discovery call prep", type: "call_script", phrases: ["call prep", "discovery call"], from: [["Account research brief", "the people and the trigger"], ["Outbound sequence", "the angle that got the meeting"]], passes: "the hypotheses and what the call must confirm",
         outcome: "A plan for one discovery call: the agenda, three hypotheses and the questions that qualify.",
         job: "Prepares one discovery call: what we believe about their problem, the questions that test it, and how to close the call with a next step.",
         ask: ["Who's on the call, and what did they say when they booked it?"],
@@ -70,7 +72,7 @@ export const PACKS: Pack[] = [
         checks: [{ type: "judgment", test: "Does every question test one of the hypotheses?" }],
       },
       {
-        id: "post-call-follow-up", name: "Post-call follow-up", type: "email", phrases: ["follow-up", "recap email"],
+        id: "post-call-follow-up", name: "Post-call follow-up", type: "email", phrases: ["follow-up", "recap email"], from: [["Discovery call prep", "the hypotheses to confirm or drop"]], passes: "what they said, in their words, and the agreed next step",
         outcome: "A recap email after a call, with next steps and owners, ready to send the same day.",
         job: "Turns call notes into a short recap email: what we heard, what we agreed, who does what by when.",
         ask: ["What were the call notes, and what did they agree to?"],
@@ -85,7 +87,7 @@ export const PACKS: Pack[] = [
         checks: [{ type: "word_limit", max: 180 }],
       },
       {
-        id: "proposal", name: "Proposal", type: "proposal", phrases: ["proposal", "plan for"],
+        id: "proposal", name: "Proposal", type: "proposal", phrases: ["proposal", "plan for"], from: [["Post-call follow-up", "what they said and agreed"], ["Discovery call prep", "the pain the proposal must solve"]],
         outcome: "A short proposal for one account: their problem, the plan, the price, one ask.",
         job: "Writes a short proposal after a discovery call: their problem in their words, the plan in phases, the price and one ask.",
         ask: ["What did they say has to change, and by when?"],
@@ -149,7 +151,7 @@ export const PACKS: Pack[] = [
     id: "agency", name: "Agency", who: "Agencies and consultants who pitch, deliver and report for clients",
     systems: [
       {
-        id: "growth-plan", name: "Growth plan proposal", type: "proposal", phrases: ["growth plan", "proposal"],
+        id: "growth-plan", name: "Growth plan proposal", type: "proposal", phrases: ["growth plan", "proposal"], from: [["Cold email", "the angle that opened the conversation"]], passes: "what the plan promises and how it will be measured",
         outcome: "A growth plan for one prospective client: their bottleneck, three moves, the price.",
         job: "Writes a growth plan after a discovery call: the one bottleneck, three moves to fix it, and the price.",
         ask: ["What did they say is the one thing that has to change this quarter?"],
@@ -164,7 +166,7 @@ export const PACKS: Pack[] = [
         checks: [{ type: "word_limit", max: 900 }],
       },
       {
-        id: "client-report", name: "Monthly client report", type: "exec_briefing", phrases: ["client report", "monthly report"],
+        id: "client-report", name: "Monthly client report", type: "exec_briefing", phrases: ["client report", "monthly report"], from: [["Growth plan proposal", "what was promised and how it is measured"]], passes: "what to change next month",
         outcome: "A monthly results report for one client: what we did, what it moved, what's next.",
         job: "Turns a month of work and numbers into a short report the client reads: results first, then work done, then next month.",
         ask: ["What were the month's numbers, and what did we ship?"],
@@ -179,7 +181,7 @@ export const PACKS: Pack[] = [
         checks: [{ type: "word_limit", max: 400 }],
       },
       {
-        id: "ad-plan", name: "Ad plan", type: "ad_plan", phrases: ["ad plan", "paid ads", "campaign plan"],
+        id: "ad-plan", name: "Ad plan", type: "ad_plan", phrases: ["ad plan", "paid ads", "campaign plan"], from: [["Growth plan proposal", "the goal and the budget range"]], passes: "the channels, the audiences and the test plan",
         outcome: "A paid-ads plan for one client: audience, offers, budget split and the first tests.",
         job: "Plans a paid campaign for one client: who to reach, what to offer, how to split the budget, and the first tests to run.",
         ask: ["What's the budget, and what counts as a win?"],
@@ -194,7 +196,7 @@ export const PACKS: Pack[] = [
         checks: [{ type: "word_limit", max: 600 }],
       },
       {
-        id: "agency-cold-email", name: "Cold email", type: "cold_email", phrases: ["cold email", "outreach"],
+        id: "agency-cold-email", name: "Cold email", type: "cold_email", phrases: ["cold email", "outreach"], passes: "the angle used and what the prospect cares about",
         outcome: "A short cold email to one prospect that names a fact about them and asks one thing.",
         job: "Writes one short cold email to a prospect, with one fact about their business and one small ask.",
         research: [["Find one fact about their marketing (an ad, a page, a review)", "Shows we looked", FRESH]],
@@ -258,7 +260,7 @@ export const PACKS: Pack[] = [
         checks: [{ type: "word_limit", max: 400 }],
       },
       {
-        id: "investor-email", name: "Investor outreach", type: "cold_email", phrases: ["investor email", "fundraising email"],
+        id: "investor-email", name: "Investor outreach", type: "cold_email", phrases: ["investor email", "fundraising email"], passes: "the angle used and what the investor asked",
         outcome: "A short email to one investor that earns a first meeting.",
         job: "Writes a short first email to one investor: why them, the one-line company, the traction and a small ask.",
         research: [["Read the investor's portfolio and recent posts", "Show why them, specifically", FRESH]],
@@ -341,6 +343,8 @@ export function packInput(p: PackSystem): Record<string, unknown> {
       { name: "Not this job", input: "A build prompt for Claude Code", rubric: ["The System doesn't load"], negative: true },
     ],
     automation_hint: [...p.research.map(([step]) => ({ step, mode: "AI" })), ...p.you.map(([slot]) => ({ step: slot, mode: "human" }))],
+    ...(p.from?.length ? { inputs_from: p.from.map(([system, use]) => ({ system, use })) } : {}),
+    ...(p.passes ? { handoff: p.passes } : {}),
   };
 }
 

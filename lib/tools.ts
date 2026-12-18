@@ -31,6 +31,10 @@ import { CARD, LEGACY_CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, revi
 import { registerSystemTools } from "./system-tools";
 import { shaped, shapedList, leanServer } from "./lean";
 import { parseProcess, needsProcess, wantsSystem, suggestions, typeLabel, MAX_NEEDS } from "./systems";
+import { parseDecisions } from "./precedents";
+import { parseAnswers } from "./askfirst";
+import { clipHandoff } from "./handoff";
+import { overlapCheck } from "./overlap";
 
 // What the user sees when a save can't happen from this app (ChatGPT plans that
 // only allow read tools, or a member set to read-only in the vault).
@@ -702,6 +706,10 @@ export function registerTools(mcp: McpServer, user: string, opts: ToolOptions = 
         needs_from_you: shapedList(z.array(z.union([z.string(), z.object({ item: z.string(), goes_to: z.string().optional() })])),
           `[{item, goes_to}] (≤${MAX_NEEDS}): what only the user can add and where it goes. Ask in chat; never a "what I need" list inside the draft.`).optional(),
         batch_size: z.number().optional().describe("For a template sent to many ([First], [Company]): how many."),
+        decisions: shapedList(z.array(z.union([z.string(), z.object({ choice: z.string(), over: z.string().optional(), because: z.string().optional(), attribute: z.string().optional() })])),
+          "[{choice, over: the alternative, because}] (≤3): the choices that shaped the draft.").optional(),
+        handoff: z.string().optional().describe("Only when get_context asks: what the next job on this account needs from this work."),
+        answers: shapedList(z.array(z.union([z.string(), z.object({ q: z.string(), a: z.string() })])), "[{q, a}]: the user's answers to get_context's Ask first.").optional(),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.review } },
@@ -725,7 +733,18 @@ export function registerTools(mcp: McpServer, user: string, opts: ToolOptions = 
         (input.lesson_misses ?? []).forEach((m, i) => { if (typeof m === "string") fixed.push(`lesson_misses[${i}]: a plain string, stored as {lesson}`); });
         (input.needs_from_you ?? []).forEach((m, i) => { if (typeof m === "string") fixed.push(`needs_from_you[${i}]: a plain string, stored as {item, goes_to}`); });
         const lessonMisses = input.lesson_misses?.map((m) => (typeof m === "string" ? { lesson: m } : m));
-        const data = reviewData(ws, run, { ...input, lesson_misses: lessonMisses, needs_from_you: needs }, opts.vault, user);
+        // v9: the why-log, the handoff for the next job, and the answers to Ask first.
+        const decisions = parseDecisions(input.decisions, fixed);
+        const answers = parseAnswers(input.answers, fixed);
+        const handoff = clipHandoff(input.handoff);
+        const v9 = {
+          ...(decisions ? { decisions } : {}),
+          ...(answers ? { answers: [...(found?.answers ?? []).filter((x) => !answers.some((y) => sameRule(x.q, y.q))), ...answers] } : {}),
+          ...(handoff ? { handoff: { text: handoff, at: now() } } : {}),
+        };
+        const data = reviewData(ws, run, { ...input, lesson_misses: lessonMisses, needs_from_you: needs, decisions }, opts.vault, user);
+        if (handoff) data.handoff = true;
+        if (answers?.length) data.asked = answers.length;
         await ownerLog([
           ...fixed.map((d) => ({ kind: "coerced" as const, run: input.run_id, tool: "review_output", detail: d })),
           ...(data.rejected ?? []).map((r) => ({ kind: "rejected" as const, run: input.run_id, tool: "review_output", detail: `lesson "${r.text.slice(0, 80)}": ${r.why}` })),
@@ -736,7 +755,7 @@ export function registerTools(mcp: McpServer, user: string, opts: ToolOptions = 
         if (run && !me?.readOnly && only) {
           // A process trace on its own (the nudge's follow-up): keep it, then see whether a System is worth suggesting.
           const said = input.wants_system || wantsSystem(run.task, run.instructions, ...proc!.user_instructions.map((x) => x.text));
-          const upd = { ...run, process: proc, ...(said ? { wantsSystem: true } : {}), ...(input.recurrence ? { recurrence: input.recurrence } : {}) };
+          const upd = { ...run, ...v9, process: proc, ...(said ? { wantsSystem: true } : {}), ...(input.recurrence ? { recurrence: input.recurrence } : {}) };
           await putRun(upd);
           const next = { ...ws, runs: ws.runs.map((r) => (r.id === run.id ? upd : r)) };
           // Only the job just done: never another kind of work on this card.
@@ -749,8 +768,10 @@ export function registerTools(mcp: McpServer, user: string, opts: ToolOptions = 
           const rec = full ? receipt(ws, run, input.rationale?.rules_applied) : undefined;
           // A second full card for the same run is a redraft (unless it's the revision a Fix asked for).
           const redraft = full && (run.drafts ?? 0) >= 1 && !input.fixed;
+          const ov = full ? overlapCheck(ws, run, input.draft?.trim()) : undefined;
           const updated = {
-            ...run, review: mergeReview(run.review, data, rec),
+            ...run, ...v9, review: mergeReview(run.review, data, rec),
+            ...(ov ? { overlap: { max: ov.max, sentences: ov.reused.length, ...(ov.opener ? { opener: true } : {}) } } : {}),
             drafts: (run.drafts ?? 0) + (full ? 1 : 0),
             output: input.draft?.trim() ? input.draft.trim().slice(0, 40_000) : run.output,
             ...(data.misses?.length ? { checks: (run.checks ?? 0) + 1 } : {}),

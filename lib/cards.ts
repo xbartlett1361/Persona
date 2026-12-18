@@ -58,11 +58,14 @@ export type ReviewInput = {
   stage?: "first_touch" | "follow_up" | "reply";
   needs_from_you?: { item: string; goes_to: string }[]; // what only the user can add, for chat (never inside the email)
   batch_size?: number; // a template sent to this many people
+  decisions?: { choice: string; over?: string; because: string }[]; // v9: why-log entries (parsed by parseDecisions)
 };
 
-// A template: placeholders like [First], [Company], {{first_name}}. Checked once, however many it goes to.
-const PLACEHOLDER = /\[(first|first ?name|name|last ?name|company|company ?name|title|role|city)\]|\{\{\s*\w+\s*\}\}/i;
-export const isTemplate = (draft?: string, size?: number) => (size ?? 0) > 1 || PLACEHOLDER.test(draft ?? "");
+import { isTemplate, overlapCheck, flagged, overlapLine } from "./overlap";
+export { isTemplate };
+// What the card's Fix asks the AI for reused lines (the user taps it; the AI rewrites only those lines).
+const overlapFix = (runId: string, reused: string[], opener: boolean) =>
+  `Rewrite ${[opener ? "the opener" : "", reused.length ? `these lines: ${reused.map((x) => `"${x}"`).join(" ")}` : ""].filter(Boolean).join(" and ")} so they read fresh for this person, then call review_output with run_id "${runId}", fixed: true and the new draft.`;
 
 // v8: a System's explainer as plain text (for chat apps without cards). full: each step's details too.
 export function explainText(p: Pick<Preview, "outcome" | "when" | "foot"> & { steps: { label: string; line: string; items: string[] }[] }, pad = "", full = false): string[] {
@@ -140,6 +143,8 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     ? lessons.filter((l) => l.spec?.applies_when.task_types.some((t) => t === "any" || t !== run?.taskType)).slice(0, 1)
     : lessons;
   const ideas = (work?.tier === "system" || AUDIT.test(run?.task ?? "")) ? input.automation_ideas ?? [] : [];
+  // v9 P5: lines this draft repeats from the same person's past drafts.
+  const ov = run && !lessonsOnly ? overlapCheck(ws, run, input.draft?.trim()) : undefined;
   return {
     kind: "review",
     run_id: input.run_id,
@@ -147,6 +152,8 @@ export function reviewData(ws: Workspace, run: Run | undefined, input: ReviewInp
     ...(rec?.text || (sysItem && !lessonsOnly) ? { receipt: [rec?.text?.replace(/\.$/, ""), sysItem && !lessonsOnly ? `System: ${sysItem.system!.name} v${run!.system!.version}` : ""].filter(Boolean).join(" · ") + (sysItem && !lessonsOnly ? "" : ".") } : {}),
     ...(sysItem ? { system: { id: sysItem.id, name: sysItem.system!.name, version: sysItem.system!.version } } : {}),
     ...(misses.length ? { misses, misses_line: missesLine(misses), fix: fixPrompt(input.run_id, misses) } : {}),
+    ...(flagged(ov) ? { overlap: { line: overlapLine(ov!), reused: ov!.reused, opener: ov!.opener, max: ov!.max, fix: overlapFix(input.run_id, ov!.reused, ov!.opener) } } : {}),
+    ...(!lessonsOnly && input.decisions?.length ? { decisions: input.decisions.slice(0, 3).map((d) => ({ choice: d.choice, ...(d.over ? { over: d.over } : {}), because: d.because })) } : {}),
     ...(questions.length ? { questions: questions.map((q) => `${q.test} (${q.title})`) } : {}),
     ...(rejected.length ? { rejected } : {}),
     vault,
@@ -228,6 +235,7 @@ export function reviewText(d: ReviewData): string {
   ];
   if (d.work?.tier === "one_off") out.push("", "ONE-OFF: Persona keeps nothing from this job unless the user corrects you (then propose that lesson). No System, no automation ideas.");
   if (d.misses?.length) out.push("", "BREAKS A LESSON", ...d.misses.map((m) => `- ${m.title} (now: ${m.why})`), 'If the user replies "fix": revise the draft to follow these, then call review_output again with fixed: true and the new draft.');
+  if (d.overlap) out.push("", `SOUNDS REUSED: ${d.overlap.line}`, ...d.overlap.reused.map((x) => `- "${x}"`), 'If the user replies "fix": rewrite those lines so they read fresh for this person, then call review_output again with fixed: true and the new draft.');
   if (d.questions?.length) out.push("", "CHECK YOURSELF (judgment rules: answer each honestly; if one fails, revise and call review_output again)", ...d.questions.map((q) => `- ${q}`));
   if (d.rejected?.length) out.push("", "NEEDS A FIX (shown on the card as Needs a fix; fix the spec and call review_output again with only these lessons)", ...d.rejected.map((r) => `- "${r.text}": ${r.why}`));
   if (d.rationale && !d.lessons_only) {

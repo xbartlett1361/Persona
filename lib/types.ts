@@ -96,6 +96,8 @@ export type SystemSpec = {
   uses?: number;
   tests?: { at: string; run: string; passed: number; total: number; misses: string[] }[]; // backtests
   pack?: string; // v8: the System pack it was installed from
+  inputs_from?: { system: string; use: string }[]; // v9: other Systems whose latest output for this account this one reads
+  handoff?: string; // v9: what this System passes on to the next one ("the brief: trigger, people, first move")
 };
 
 // A process trace: how a deliverable was made (review_output's process). Stored on the run, never shown raw.
@@ -217,7 +219,7 @@ export type Member = {
 
 export type Outcome = "replied" | "meeting" | "won" | "lost" | "no_response";
 
-export type RunItem = { id: string; type: ItemType | "brief" | "file"; title: string; why: string };
+export type RunItem = { id: string; type: ItemType | "brief" | "file" | "handoff" | "precedent"; title: string; why: string };
 
 // One get_context call = one run: what was asked, what Persona chose, and how it turned out.
 export type Run = {
@@ -254,7 +256,15 @@ export type Run = {
   batch?: number; // a template sent to this many people
   maybe?: string[]; // lessons whose scope Persona couldn't tell (audience or stage unknown): asked about after the draft, never a banner
   needs?: { item: string; goes_to: string }[]; // "What I need from you": for the user in chat, never inside the email
+  handoff?: { text: string; at: string }; // v9: what this work passes on to the next job on the same account
+  decisions?: RunDecision[]; // v9: the 1-3 choices that shaped the draft, with why (the why-log behind precedents)
+  asked?: string[]; // v9: questions get_context said to ask before drafting
+  answers?: { q: string; a: string }[]; // v9: the user's answers, so the same question isn't asked again
+  overlap?: { max: number; opener?: boolean; sentences: number }; // v9: how much of the draft repeats past drafts
 };
+
+// v9: one decision behind a draft. Summed across runs into precedents ("for high-trust buyers, X over Y, 4 times: 3 replied").
+export type RunDecision = { choice: string; over?: string; because: string; attribute?: string };
 
 // What changed between the AI's draft and the email that was sent (summaries only; the sent email isn't kept).
 export type SentChange = { kind: "moved" | "cut" | "added" | "rewrote" | "shorter" | "longer"; summary: string; before?: string; after?: string };

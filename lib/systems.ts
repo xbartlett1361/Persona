@@ -80,7 +80,8 @@ export function scrub(ws: Workspace, s: string): string {
 function readable(sys: SystemSpec): { at: string; text: string }[] {
   const out: { at: string; text: string }[] = [];
   const add = (at: string, text?: string) => { if (text) out.push({ at, text }); };
-  add("name", sys.name); add("outcome", sys.outcome); add("job", sys.job); add("style_reference", sys.style_reference);
+  add("name", sys.name); add("outcome", sys.outcome); add("job", sys.job); add("style_reference", sys.style_reference); add("handoff", sys.handoff);
+  (sys.inputs_from ?? []).forEach((x, i) => add(`inputs_from[${i}].use`, x.use));
   sys.trigger.phrases.forEach((p, i) => add(`trigger.phrases[${i}]`, p));
   sys.ask_first.forEach((q, i) => add(`ask_first[${i}]`, q.question));
   sys.research.forEach((r, i) => { add(`research[${i}].step`, r.step); add(`research[${i}].purpose`, r.purpose); add(`research[${i}].output`, r.output); add(`research[${i}].skip_when`, r.skip_when); });
@@ -164,6 +165,10 @@ export function parseSystem(input: SystemInput | undefined, ws: Workspace, prev?
   else if (!evals.some((e) => e.negative)) errors.push("evals needs at least one negative case (a job this System must not take, e.g. a build prompt)");
   const ask_first = list<unknown>(input.ask_first).map((q) => (typeof q === "string" ? { question: str(q, 200) } : { question: str((q as Record<string, unknown>)?.question, 200), ...(str((q as Record<string, unknown>)?.unless) ? { unless: str((q as Record<string, unknown>).unless, 60) } : {}) })).filter((q) => q.question);
   const automation_hint = list<Record<string, unknown>>(input.automation_hint).map((a) => ({ step: str(a?.step, 120), mode: (["fixed", "AI", "human"].includes(String(a?.mode)) ? a.mode : "AI") as "fixed" | "AI" | "human" })).filter((a) => a.step);
+  // v9: Systems that hand work to each other. inputs_from: the Systems whose latest output for this account this
+  // one reads first ("Account research brief"); handoff: what this one passes on. Names, not ids, so a pack works.
+  const inputs_from = list<unknown>(input.inputs_from).map((x) => (typeof x === "string" ? { system: str(x, 60), use: "" } : { system: str((x as Record<string, unknown>)?.system, 60), use: str((x as Record<string, unknown>)?.use, 200) })).filter((x) => x.system && norm(x.system) !== norm(name)).slice(0, 4);
+  const handoff = str(input.handoff, 200) || prev?.handoff;
   const prov = (input.provenance ?? {}) as Record<string, unknown>;
   const outcome = str(input.outcome, 200) || prev?.outcome;
   const sys: SystemSpec = {
@@ -179,6 +184,8 @@ export function parseSystem(input: SystemInput | undefined, ws: Workspace, prev?
     ...(prev?.uses ? { uses: prev.uses } : {}),
     ...(prev?.tests ? { tests: prev.tests } : {}),
     ...(prev?.pack ? { pack: prev.pack } : {}),
+    ...(inputs_from.length ? { inputs_from } : prev?.inputs_from?.length && input.inputs_from === undefined ? { inputs_from: prev.inputs_from } : {}),
+    ...(handoff ? { handoff } : {}),
   };
   // No client names or client numbers anywhere a person reads.
   const names = clientNames(ws);
@@ -314,12 +321,12 @@ const bare = (t: string) => t.trim().replace(/[.;:,]+$/, "");
 
 // What get_context shows: the System resolved for this account or project.
 // withDiagnosis: false when the account's diagnosis is already printed above it (get_context).
-export function systemMarkdown(item: Item, r: Resolved, withDiagnosis = true): string[] {
+export function systemMarkdown(item: Item, r: Resolved, withDiagnosis = true, covered: string[] = [], askShown = false): string[] {
   const s = item.system!;
   const out = ["", `## System: ${s.name} v${s.version} (follow it for this task)`, `Job: ${s.job}`, withDiagnosis ? `Diagnosis: ${r.diagnosis}` : `Account stage: ${r.stage}`];
-  if (r.ask.length) out.push("### Ask first (only what Persona doesn't know)", ...r.ask.map((q) => `- ${q}`));
+  if (r.ask.length && !askShown) out.push("### Ask first (only what Persona doesn't know)", ...r.ask.map((q) => `- ${q}`));
   if (r.research.length) {
-    out.push(`### Research (sized for a ${r.stage} account)`);
+    out.push(`### Research (sized for a ${r.stage} account${covered.length ? `; the ${covered.join(" and ")} handoff above covers what it found: only fill gaps` : ""})`);
     r.research.forEach((x, i) => out.push(`${i + 1}. ${bare(x.step)}. Why: ${bare(x.purpose)}${x.sources.length ? ` · Sources: ${x.sources.join(", ")}` : ""}${x.output ? ` · Output: ${x.output}` : ""}${x.depth ? ` · Depth: ${x.depth}` : ""}${x.skip_when ? ` · Skip when: ${x.skip_when}` : ""}`));
   }
   // Skipped decisions stay out of get_context (they're for another job, audience or stage); /admin lists them.

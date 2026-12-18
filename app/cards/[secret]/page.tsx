@@ -28,6 +28,8 @@ function samples(vault: string, save: SaveData) {
       matched: { name: "Fictional Bakery Co (sample)", url: vault },
       rules_applied: ["Price it as a two-week pilot", "One ask, near the end", "Open with one line about their news"],
     },
+    overlap: { line: "the opener · 34% overlaps your Dec 3 draft", reused: ["We help owner-led businesses grow without long contracts."], opener: true, max: 0.34, fix: "Rewrite the opener so it reads fresh for this person, then call review_output with run_id \"r-sample1\", fixed: true and the new draft." },
+    decisions: [{ choice: "Lead with a two-week pilot", over: "an annual plan", because: "owner-led buyers fear long contracts" }],
     taste_points: ["The opening line about their new location", "Which of the two pilot prices to lead with"],
     next_prompts: ["Make it half as long", "Write the follow-up for day 3", "Turn this into a one-pager"],
     lessons: [

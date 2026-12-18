@@ -101,3 +101,16 @@ test("lean 4. onboarding still starts with inventory alone, and a System dry run
   const dry = await call("dry_run_system", { system: { name: "Dental cold email", job: "A first cold email to one practice owner.", trigger: { task_types: ["cold_email"] }, decisions: [{ rule: "Open with their practice", why: "", applies_when: {}, if_reason_absent: "" }] } });
   assert.match(dry.text, /why|applies_when|human_touch/i, "plain-sentence errors from parseSystem");
 });
+
+test("lean 5. v9 fields pass the real route: decisions and answers as plain strings, a handoff", async () => {
+  await fresh();
+  const ctx = await call("get_context", { task: "Write a cold email to Lumen Dental (fictional)", client: "Lumen Dental (fictional)" });
+  const id = ctx.text.match(/Run ID: (r-\S+)/)![1];
+  const r = await call("review_output", { run_id: id, draft: "Hi,\n\nA pilot for your second site would take two weeks.\n\nBest", rationale: { rules_applied: [] },
+    decisions: ["Lead with the second site"], answers: ["Who exactly is it for? The practice manager."], handoff: "They open the second site in May." });
+  assert.equal(r.error, false, r.text.slice(0, 300));
+  const run = (await inWorkspace(MAIN, () => loadWorkspace())).runs.find((x) => x.id === id)!;
+  assert.equal(run.decisions![0].choice, "Lead with the second site");
+  assert.deepEqual(run.answers, [{ q: "Who exactly is it for?", a: "The practice manager." }]);
+  assert.match(run.handoff!.text, /second site in May/);
+});
