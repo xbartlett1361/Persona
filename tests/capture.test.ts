@@ -1,5 +1,6 @@
 // v3 Phase 4: captured notes. Capture keys are write-only; notes show in
 // get_context (at most 5) until resolved. All data is fictional.
+import { legacyCall } from "../lib/tool-names";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryKV, useKV } from "../lib/kv";
@@ -19,7 +20,7 @@ function tools(user = "xander") {
   const cbs: Record<string, (a: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
   registerTools({ registerTool: (n: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[n] = cb; } } as never, user);
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await pinned(() => cbs[name](args));
+    const r = await pinned(() => ((c) => cbs[c.name](c.args))(legacyCall(name, args)));
     return { text: r.content[0].text, error: !!r.isError };
   };
 }

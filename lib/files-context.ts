@@ -57,7 +57,7 @@ export function filesMarkdown(picks: FilePick[], holding: FileRecord[], scrub: (
       if (f.summary) out.push(`Summary: ${team ? scrub(f.summary) : f.summary}`);
       if (excerpt && f.excerpt) {
         const ex = f.excerpt.slice(0, EXCERPT_CHARS).trim();
-        out.push((team ? scrub(ex) : ex) + (f.text_chars > ex.length ? `\n[… ${f.text_chars.toLocaleString()} characters in all: read_file("${f.id}")]` : ""));
+        out.push((team ? scrub(ex) : ex) + (f.text_chars > ex.length ? `\n[… ${f.text_chars.toLocaleString()} characters in all: read_file(file_id "${f.id}")]` : ""));
       } else if (!f.text_chars) {
         out.push("(No text: an image or a file Persona can't read.)");
       }

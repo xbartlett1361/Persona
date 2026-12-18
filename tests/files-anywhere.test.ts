@@ -2,6 +2,7 @@
 // share sheet and email. The Downloads script is run for real (bash + curl)
 // against the real /api/capture/file handler, with macOS's dialogs stubbed.
 // All data is fictional.
+import { legacyCall } from "../lib/tool-names";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
@@ -181,7 +182,7 @@ test("team-inbox files (unknown senders) can be read and filed by anyone; other 
     const cbs: Record<string, (a: Record<string, unknown>) => Promise<{ content: { text?: string }[]; isError?: boolean }>> = {};
     registerTools({ registerTool: (n: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[n] = cb; } } as never, user, {});
     return async (name: string, args: Record<string, unknown>) => {
-      const r = await pinned(() => cbs[name](args));
+      const r = await pinned(() => ((c) => cbs[c.name](c.args))(legacyCall(name, args)));
       return { text: r.content.map((c) => c.text ?? "").join("\n"), error: !!r.isError };
     };
   };

@@ -41,12 +41,15 @@ test("lean 1. the tool surface stays under budget: no $schema lines, one copy of
   await fresh();
   const tools = (await rpc("tools/list")).result.tools as { name: string; inputSchema: Record<string, unknown> }[];
   const all = JSON.stringify(tools);
-  // Before v9: 66,764 characters (~17.6k tokens) in every chat with Persona on. Budget now: 34,000.
-  assert.ok(all.length < 34_000, `tools/list is ${all.length} characters`);
+  // Before v9: 66,764 characters (~17.6k tokens) and 33 tools in every chat with Persona on.
+  // v9 P1: 33,433. v9 P7: 23 small tools fold into save / vault / system. Budget now: 23,000 (~6k tokens).
+  assert.ok(all.length < 23_000, `tools/list is ${all.length} characters`);
+  assert.ok(tools.length <= 13, `${tools.length} tools`);
+  assert.ok(tools.filter((t) => !(t as { _meta?: { ui?: { visibility?: string[] } } })._meta?.ui?.visibility?.every((v) => v === "app")).length <= 12, "12 the AI sees");
   assert.ok(!all.includes("json-schema.org"), "no $schema line on any tool");
   // The rule spec is spelled out once (review_output); save_lesson and tidy_rules point to it.
   assert.equal(all.split("examples: {fires_on, does_not_fire_on").length - 1, 1);
-  assert.equal(all.split("if_reason_absent").length - 1, 2, "the System shape once, plus update_system's own field");
+  assert.equal(all.split("if_reason_absent").length - 1, 2, "the System shape once, plus system's update field");
   assert.ok(SERVER_INSTRUCTIONS.length < 800, `instructions are ${SERVER_INSTRUCTIONS.length} characters`);
   // Every tool still has a description, and the cards' tools keep their card.
   for (const t of tools) assert.ok((t as { description?: string }).description, `${t.name} has a description`);
@@ -113,4 +116,27 @@ test("lean 5. v9 fields pass the real route: decisions and answers as plain stri
   assert.equal(run.decisions![0].choice, "Lead with the second site");
   assert.deepEqual(run.answers, [{ q: "Who exactly is it for?", a: "The practice manager." }]);
   assert.match(run.handoff!.text, /second site in May/);
+});
+
+test("lean 6. fewer tools: save / vault / system answer every old job, old names still work, a wrong shape gets its fields back", async () => {
+  await fresh();
+  const names = ((await rpc("tools/list")).result.tools as { name: string }[]).map((t) => t.name);
+  for (const gone of ["save_lesson", "save_client_brief", "list_notes", "update_system", "record_outcome"]) assert.ok(!names.includes(gone), `${gone} folded in`);
+  for (const kept of ["get_context", "review_output", "save", "vault", "system"]) assert.ok(names.includes(kept), kept);
+  // The new way.
+  const brief = await call("save", { what: "brief", client: "Lumen Dental (fictional)", content: "Two sites; the second opens in May.", signals: { deal_size: "$5–50K" } });
+  assert.equal(brief.error, false, brief.text);
+  assert.match((await call("vault", { what: "diagnosis", client: "Lumen Dental (fictional)" })).text, /Deal size: \$5–50K/);
+  // An old name (a chat's cached tool list, a card rendered before the change) still answers, through the same validation.
+  const old = await call("save_profile", { section: "voice", content: "Short sentences. No exclamation marks.", scope: "me" });
+  assert.equal(old.error, false, old.text);
+  assert.match(old.text, /Saved "voice"/);
+  // A wrong shape: Persona names the fields it needs instead of a bare schema error.
+  const bad = await call("save", { what: "outcome", run_id: "r-x" });
+  assert.equal(bad.error, true);
+  assert.match(bad.text, /save \(what "outcome"\) needs run_id \(string\), outcome \(replied\|meeting\|won\|lost\|no_response\), note\? \(string\)/);
+  assert.match((await call("save", { what: "nope" })).text, /what|Invalid/);
+  // Answers name the tools the AI has: no old names leak back.
+  const ctx = await call("get_context", { task: "Write a cold email to Northwind Bakery (fictional)", client: "Northwind Bakery (fictional)" });
+  assert.doesNotMatch(ctx.text + SERVER_INSTRUCTIONS, /\b(save_client_brief|add_place|update_system|save_text_file|read_file)\b/);
 });

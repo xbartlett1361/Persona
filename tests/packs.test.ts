@@ -78,5 +78,5 @@ test("v8 installed Systems load for their job, and get_context names them so the
   const ctx = await call("get_context", { task: "Write an outbound sequence for a fictional bakery", task_type: "cold_email" });
   assert.match(ctx.text, /Outbound sequence/);
   const setup = await call("get_context", { task: "Set up Persona from my work" });
-  assert.match(setup.text, /Your Systems \(each loads by itself for its job; tune one with update_system\): [^\n]*Outbound sequence \(cold email\)[^\n]*Proposal \(proposal\)/);
+  assert.match(setup.text, /Your Systems \(each loads by itself for its job; tune one with system \(what "update"\)\): [^\n]*Outbound sequence \(cold email\)[^\n]*Proposal \(proposal\)/);
 });

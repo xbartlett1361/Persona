@@ -1,5 +1,6 @@
 // v3 Phase 1: runs link to accounts, grouping suggestions, workspaces (switch,
 // clone, delete) and the read-only teammate. All data is fictional.
+import { legacyCall } from "../lib/tool-names";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryKV, useKV, kv } from "../lib/kv";
@@ -17,7 +18,7 @@ function tools(user = "xander") {
   registerTools(fake as never, user);
   // Each call is one request, pinned to the active workspace like the real route.
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await pinned(() => cbs[name](args));
+    const r = await pinned(() => ((c) => cbs[c.name](c.args))(legacyCall(name, args)));
     return { text: r.content[0].text, error: !!r.isError };
   };
 }

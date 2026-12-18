@@ -1,4 +1,5 @@
 // Phase 3: runs, the no-copy-paste rule, outcomes and lesson judging.
+import { legacyCall } from "../lib/tool-names";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildContext } from "../lib/context";
@@ -95,7 +96,7 @@ function tools(user = "xander") {
   const fake = { registerTool: (name: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[name] = cb; } };
   registerTools(fake as never, user);
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await cbs[name](args);
+    const r = await ((c) => cbs[c.name](c.args))(legacyCall(name, args));
     return { text: r.content[0].text, error: !!r.isError };
   };
 }

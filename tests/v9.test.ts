@@ -126,7 +126,7 @@ test("v9 P4. get_context asks the 1-3 things only the user knows; answers are ke
   const qs = askFirst(ws, { account: ws.accounts[2], taskTypes: ["cold_email"], clientWork: true });
   assert.deepEqual(qs.length, 2);
   assert.match(qs[0], /Who exactly is it for/);
-  assert.match(qs[1], /^What's their /, "one missing signal");
+  assert.match(qs[1], /^(What's their |Who pays\?)/, "one missing signal");
   assert.deepEqual(askFirst(ws, { account: ws.accounts[2], taskTypes: ["build_prompt"], clientWork: false }), [], "not for non-client work");
 
   await seed(ws);
@@ -136,7 +136,7 @@ test("v9 P4. get_context asks the 1-3 things only the user knows; answers are ke
   assert.doesNotMatch(c1.text, /Missing signals:/, "the ask replaces the old missing-signals line");
   const id = runId(c1.text);
   assert.equal((await loadWorkspace()).runs.find((r) => r.id === id)!.asked!.length, 2);
-  await call("review_output", { run_id: id, draft: "Hi,\n\nShort note.\n\nBest", rationale: { rules_applied: [] }, answers: [{ q: "Who exactly is it for (their role and the kind of company)?", a: "The head of operations at a mid-size freight broker." }, "What's their who pays? The enterprise."] });
+  await call("review_output", { run_id: id, draft: "Hi,\n\nShort note.\n\nBest", rationale: { rules_applied: [] }, answers: [{ q: "Who exactly is it for (their role and the kind of company)?", a: "The head of operations at a mid-size freight broker." }, "Who pays? The enterprise."] });
   const c2 = await call("get_context", { task: `Write a follow-up email to ${ORBIT}`, client: ORBIT });
   assert.doesNotMatch(c2.text, /## Ask first/, "answered once, not asked again");
   assert.match(c2.text, /## Already answered for this account\n- Who exactly is it for .* The head of operations/);

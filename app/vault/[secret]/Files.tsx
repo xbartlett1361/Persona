@@ -424,7 +424,7 @@ export function FileDrawer({ env, f, close }: { env: FilesEnv; f: FileRecord; cl
 
 const SOURCE_LABEL: Record<string, string> = {
   "extension-link": "a link (Chrome)", "extension-page": "a page (Chrome)", "extension-download": "a download (Chrome)", "extension-screenshot": "a screenshot (Chrome)",
-  "chat-card": "the chat save box", "chat-text": "the AI (save_text_file)", "mac-finder": "Finder", "mac-downloads": "the Downloads folder",
+  "chat-card": "the chat save box", "chat-text": "the AI", "mac-finder": "Finder", "mac-downloads": "the Downloads folder",
   "ios-share": "the iPhone share sheet", "email-in": "email", "vault-upload": "the vault",
 };
 

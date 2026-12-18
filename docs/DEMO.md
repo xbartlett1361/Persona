@@ -15,9 +15,9 @@ Everything below is fictional: Northlight Growth (the agency), Tidewater Coffee 
 
 | Time | You do | They see |
 |---|---|---|
-| 0:00 | Paste: *"Add two accounts with add_place (kind account), then save their briefs with save_client_brief. Tidewater Coffee (fictional): family café group, trust high, demand not searching. Ridgeline HVAC (fictional): HVAC contractor, trust low, demand searching."* | Two accounts appear in the vault, live. |
+| 0:00 | Paste: *"Add two accounts with save (what "place") (kind account), then save their briefs with save (what "brief"). Tidewater Coffee (fictional): family café group, trust high, demand not searching. Ridgeline HVAC (fictional): HVAC contractor, trust low, demand searching."* | Two accounts appear in the vault, live. |
 | 1:00 | Attach the proposal and the call notes. Say: *"This plan for Tidewater won. Build a system from this."* | Claude asks where the inputs came from, then runs persona-learn-from-chat (no chat history needed). |
-| 3:00 | Claude calls system_inputs, then the **interview card**: 5 questions, one at a time. | "Why a founders' dinner for her and not for everyone?" Answer two, skip the rest. A skipped why stays marked (guess). |
+| 3:00 | Claude calls system (what "inputs"), then the **interview card**: 5 questions, one at a time. | "Why a founders' dinner for her and not for everyone?" Answer two, skip the rest. A skipped why stays marked (guess). |
 | 6:00 | Claude compiles and calls dry_run_system on Ridgeline. | The **Preview**: Job · Research · Decisions · Structure · Needs from you. |
 | 7:00 | Open **Dry run**. | "Adapted: Invite the owner to a founders' dinner (trust is low, not high). How: a cold email with a free audit instead." The same System, a different account, a different move, with the reason. |
 | 9:00 | Tap **Save**. Open the vault → Team → Systems. | Growth Plan PDF v1, its 5 rows, Run, ⋯ → Export (a SKILL.md bundle they can take anywhere). |

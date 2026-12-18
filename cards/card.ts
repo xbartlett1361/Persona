@@ -1,12 +1,12 @@
 // The Persona cards that render inside the chat (MCP Apps). One script serves
 // both cards; <body data-card="review|profile"> picks which. It talks to the
 // chat app through the official MCP Apps bridge (App from ext-apps) and saves
-// by calling Persona's own tools (save_lesson, create_skill, correct_profile).
+// by calling Persona's own tools (save, system).
 // Bundled into lib/cards-html.generated.ts by scripts/build-cards.mjs.
 import { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } from "@modelcontextprotocol/ext-apps";
 
 import type { RuleSpec } from "../lib/types";
-type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: RuleSpec; fold?: string }; // spec: the hidden rule spec, passed back to save_lesson; fold: the one-line System diff when it can update the run's System
+type Lesson = { text: string; suggested_scope: "me" | "team" | "account"; why?: string; spec?: RuleSpec; fold?: string }; // spec: the hidden rule spec, passed back to save (what "lesson"); fold: the one-line System diff when it can update the run's System
 // v8: a System explains itself: what you get every time, when it runs, and how, in numbered steps.
 export type SystemStep = { key: string; label: string; line: string; items: string[] };
 export type SystemPreview = { outcome: string; when: string; steps: SystemStep[]; foot?: string };
@@ -171,7 +171,7 @@ function lessonRow(d: ReviewData, l: Lesson, n: number): HTMLElement {
     lock(actions, true);
     status.textContent = "…";
     try {
-      await call("update_system", { system_id: sys!.id, rule: l.text, run_id: d.run_id, ...(l.spec ? { spec: l.spec } : {}) });
+      await call("system", { what: "update",  system_id: sys!.id, rule: l.text, run_id: d.run_id, ...(l.spec ? { spec: l.spec } : {}) });
       actions.remove();
       status.replaceChildren(h("span", { class: "ok" }, `✓ ${sys!.name} v${sys!.version + 1}`));
       row.classList.add("done"); flash(row);
@@ -187,7 +187,7 @@ function lessonRow(d: ReviewData, l: Lesson, n: number): HTMLElement {
     lock(actions, true);
     status.textContent = "…";
     try {
-      await call("save_lesson", { rule: l.text, scope, run_id: d.run_id, ...(scope === "team" && forAccount ? { client: forAccount } : {}), ...(l.spec ? { spec: l.spec } : {}) });
+      await call("save", { what: "lesson",  rule: l.text, scope, run_id: d.run_id, ...(scope === "team" && forAccount ? { client: forAccount } : {}), ...(l.spec ? { spec: l.spec } : {}) });
       actions.remove();
       status.replaceChildren(h("span", { class: "ok" }, `✓ ${scope === "me" ? "Me" : forAccount ?? "Team"}`));
       row.classList.add("done"); flash(row);
@@ -229,7 +229,7 @@ function ideaRow(d: ReviewData, idea: Idea, n: number): HTMLElement {
     status.textContent = "…";
     lock(form, true);
     try {
-      await call("create_skill", { title: idea.title, scope, task_types: d.task_types, body_markdown: body, answers, run_id: d.run_id });
+      await call("save", { what: "skill",  title: idea.title, scope, task_types: d.task_types, body_markdown: body, answers, run_id: d.run_id });
       actions.remove(); form.remove();
       status.replaceChildren(h("span", { class: "ok" }, `✓ Skill · ${scope === "me" ? "Me" : "Team"}`));
       row.classList.add("done"); flash(row);
@@ -261,7 +261,7 @@ function fileRow(d: ReviewData, p: FileProposal, n: number): HTMLElement {
     lock(actions, true);
     status.textContent = "…";
     try {
-      await call("file_to", { file_id: p.file_id, destination: select.value, summary: p.summary });
+      await call("save", { what: "move_file",  file_id: p.file_id, destination: select.value, summary: p.summary });
       actions.remove();
       status.replaceChildren(h("span", { class: "ok" }, `✓ ${label}`));
       row.classList.add("done"); flash(row);
@@ -415,7 +415,7 @@ function suggestionRow(d: ReviewData, s: SystemSuggestion, n: number): HTMLEleme
   );
   const row = h("div", { class: "row suggest", "data-suggest": s.task_type },
     h("div", { class: "main" }, h("div", { class: "text" }, s.line), s.reason ? h("div", { class: "sub-line", "data-reason": "" }, s.reason) : null), actions, prev, status);
-  const ask = `Make my ${s.label.toLowerCase()} work a Persona System (task type ${s.task_type}). Follow persona-build-system: call system_inputs first.`;
+  const ask = `Make my ${s.label.toLowerCase()} work a Persona System (task type ${s.task_type}). Follow persona-build-system: call system (what "inputs") first.`;
   async function build() {
     lock(actions, true);
     try {
@@ -433,7 +433,7 @@ function suggestionRow(d: ReviewData, s: SystemSuggestion, n: number): HTMLEleme
   async function skip() {
     lock(actions, true);
     try {
-      await call("skip_system", { task_type: s.task_type });
+      await call("system", { what: "skip",  task_type: s.task_type });
       skipped(row, actions, status, `skipped the System suggestion for ${s.label}`);
       prev.remove();
     } catch (e) {
@@ -457,8 +457,8 @@ function systemCard(d: SystemCardData) {
   const save = btn(label, async () => {
     save.disabled = true; status.textContent = "…";
     try {
-      if (d.migration) await call("approve_systems", { draft_ids: ids });
-      else await call("save_system", { draft_id: ids[0] });
+      if (d.migration) await call("system", { what: "approve",  draft_ids: ids });
+      else await call("system", { what: "save",  draft_id: ids[0] });
       save.remove();
       status.replaceChildren(h("span", { class: "ok" }, d.migration ? `✓ ${ids.length} Systems` : `✓ ${d.drafts[0].name} v${d.drafts[0].version}`));
       flash(root);
@@ -591,7 +591,7 @@ function partBlock(d: ProfileData, p: ProfilePart, budget: { left: number; input
     if (!text || budget.left <= 0) return;
     saveBtn.disabled = true; status.textContent = "…";
     try {
-      await call("correct_profile", { part: p.key, label: p.label, text });
+      await call("save", { what: "correction",  part: p.key, label: p.label, text });
       fixes.append(h("li", {}, `Correction: ${text}`));
       input.value = ""; status.replaceChildren(h("span", { class: "ok" }, "✓ Lesson saved"));
       flash(block);
@@ -619,7 +619,7 @@ function conflictsBlock(d: ProfileData): HTMLElement | null {
         for (const x of [ba, bb]) x.disabled = true;
         status.textContent = "…";
         try {
-          await call("correct_profile", { part: `conflict:${c.id}`, label: c.topic, text: side === "a" ? c.a : c.b });
+          await call("save", { what: "correction",  part: `conflict:${c.id}`, label: c.topic, text: side === "a" ? c.a : c.b });
           c.chosen = side;
           ba.classList.toggle("chosen", side === "a"); bb.classList.toggle("chosen", side === "b");
           status.replaceChildren(h("span", { class: "ok" }, "✓ Lesson saved"));

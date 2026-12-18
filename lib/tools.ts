@@ -30,6 +30,7 @@ import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@model
 import { CARD, LEGACY_CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
 import { registerSystemTools } from "./system-tools";
 import { shaped, shapedList, leanServer } from "./lean";
+import { renameRefs } from "./tool-names";
 import { parseProcess, needsProcess, wantsSystem, suggestions, typeLabel, MAX_NEEDS } from "./systems";
 import { parseDecisions } from "./precedents";
 import { parseAnswers } from "./askfirst";
@@ -42,14 +43,14 @@ export const READ_ONLY = "Saving isn't available in this app. Open the vault to 
 
 // Sent to the AI when it connects. ChatGPT may ignore these, so the same rules
 // are also in the tool descriptions and the standing instruction.
-export const SERVER_INSTRUCTIONS =
+export const SERVER_INSTRUCTIONS = renameRefs(
   "Persona is the user's shared memory: their voice, clients and lessons. " +
   "1) Before any writing, research or planning task, call get_context (with the client or project name if there is one). " +
   "2) After the draft, call review_output with the run ID. Lessons and suggestions go in that card, never as questions in chat. " +
   "3) When the user corrects you or states a preference, call review_output again with only the new lessons. " +
   "When the user shares past work to teach you, follow save_onboarding, then show_learned_profile. " +
   "When you make the user a file, offer to save it (save_text_file; open_save_box for PDFs and images). " +
-  `If a save tool isn't available or is refused, say exactly: "${READ_ONLY}"`;
+  `If a save tool isn't available or is refused, say exactly: "${READ_ONLY}"`);
 
 const scope = z.enum(["me", "team"]).describe('"me" = only this user. "team" = everyone on the team.');
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });

@@ -1,5 +1,6 @@
 // v3 Phase 3: MCP prompts (built-in and added in the vault) and the
 // persona-setup save (formulas, axes, groups, starter lessons). Fictional data.
+import { legacyCall } from "../lib/tool-names";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryKV, useKV } from "../lib/kv";
@@ -27,7 +28,7 @@ function tools(user = "xander") {
   const cbs: Record<string, (a: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
   registerTools({ registerTool: (n: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[n] = cb; } } as never, user);
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await pinned(() => cbs[name](args));
+    const r = await pinned(() => ((c) => cbs[c.name](c.args))(legacyCall(name, args)));
     return { text: r.content[0].text, error: !!r.isError };
   };
 }
@@ -51,8 +52,8 @@ test("the five built-in prompts and vault-added prompts are in the connector's p
   const got = await rpc("xander", "prompts/get", { name: "persona-research-client", arguments: { client: "Gamma Labs" } });
   const text = got.result.messages[0].content.text as string;
   assert.match(text, /Research Gamma Labs for Persona/);
-  assert.match(text, /save_client_brief/);
-  assert.match(text, /diagnose_account/);
+  assert.match(text, /save \(what "brief"\)/);
+  assert.match(text, /vault \(what "diagnosis"\)/);
   assert.match(text, /closest past account/);
   const hire = await rpc("xander", "prompts/get", { name: "persona-new-hire-test", arguments: { deliverable: "a proposal", client: "Client B" } });
   assert.match(hire.result.messages[0].content.text, /You're new on this team\. Draft a proposal for Client B\. Use only what Persona gives you\./);
@@ -64,7 +65,7 @@ test("every built-in prompt names the tools it relies on and never asks to inven
   assert.match(byId["persona-setup"], /save_onboarding[^]*show_learned_profile[^]*Who are you working on this week\?/);
   assert.match(byId["persona-setup"], /Never invent facts\. Mark anything you inferred as \(guess\)/);
   assert.match(byId["persona-setup"], /defaults with reasons/);
-  assert.match(byId["persona-process-notes"], /list_notes[^]*resolve_note[^]*review_output[^]*resolve_note/);
+  assert.match(byId["persona-process-notes"], /vault \(what "notes"\)[^]*save \(what "note_status"\)[^]*review_output[^]*save \(what "note_status"\)/);
   assert.match(byId["persona-find-my-30"], /up to 3[^]*review_output[^]*automation_ideas/);
   assert.match(byId["persona-research-client"], /\[client\]/, "placeholder in the vault copy");
 });

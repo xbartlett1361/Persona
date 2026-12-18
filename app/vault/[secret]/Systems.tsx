@@ -49,7 +49,7 @@ export function SystemDrawer({ ws, i, api, send, toast, close, flash }: { ws: Wo
   const test = s.tests?.at(-1);
   const scope = i.scope === "team" ? "Team" : i.scope === "me" ? `Only ${who(ws, i.owner)}` : ws.accounts.find((a) => `account:${a.slug}` === i.scope)?.name ?? "Account";
   const run = `Run my ${s.name} System for [account]`;
-  const backtest = `Backtest my ${s.name} System with Persona: call test_system with system_id "${i.id}", write the deliverable from the System alone, then call grade_system_test.`;
+  const backtest = `Backtest my ${s.name} System with Persona: call system (what "test", system_id "${i.id}"), write the deliverable from the System alone, then call system (what "grade").`;
   const closeMenu = (e: React.MouseEvent<HTMLElement>) => { if ((e.target as HTMLElement).closest("button, a")) e.currentTarget.closest("details")?.removeAttribute("open"); };
   return (
     <Drawer title={s.name} onClose={close}>

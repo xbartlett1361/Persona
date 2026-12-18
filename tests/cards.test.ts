@@ -1,6 +1,7 @@
 // v3 Phase 2: Persona cards (MCP Apps). Every card tool returns complete plain
 // text, the card's buttons call save_lesson / create_skill with the right scope,
 // and new skills are routed on the next get_context. All data is fictional.
+import { legacyCall } from "../lib/tool-names";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryKV, useKV } from "../lib/kv";
@@ -16,7 +17,7 @@ function tools(user = "xander") {
   const fake = { registerTool: (name: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[name] = cb; } };
   registerTools(fake as never, user, { vault: "https://persona.example/vault/s3cret" });
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await pinned(() => cbs[name](args));
+    const r = await pinned(() => ((c) => cbs[c.name](c.args))(legacyCall(name, args)));
     return { text: r.content[0].text, error: !!r.isError, data: r.structuredContent };
   };
 }
@@ -59,7 +60,7 @@ test("the card tools are MCP Apps tools linked to ui://persona resources, served
   await setup();
   const list = await rpc("tools/list", {});
   const byName = Object.fromEntries(list.result.tools.map((t: { name: string }) => [t.name, t]));
-  for (const name of ["review_output", "show_learned_profile", "create_skill", "correct_profile", "get_context"]) assert.ok(byName[name], `${name} listed`);
+  for (const name of ["review_output", "show_learned_profile", "save", "system", "get_context"]) assert.ok(byName[name], `${name} listed`);
   // The address carries the card's version, so apps that cache cards by address fetch a new card after an update.
   const reviewUri = byName.review_output._meta.ui.resourceUri;
   assert.match(reviewUri, /^ui:\/\/persona\/[0-9a-f]{10}\/review\.html$/);

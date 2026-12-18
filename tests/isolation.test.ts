@@ -81,15 +81,33 @@ test("trust 11: workspace A's MCP URL can't read B's lessons, files or accounts,
   const A = a.meta.secret!;
   const list = await rpc(A, "avery", "tools/list");
   const tools = (list.json.result?.tools ?? []) as { name: string; inputSchema?: Parameters<typeof argsFor>[0] }[];
-  assert.ok(tools.length >= 25, `A's connector lists its tools (${tools.length})`);
+  assert.ok(tools.length >= 12, `A's connector lists its tools (${tools.length})`);
+  let ran = 0;
   for (const t of tools) {
-    const r = await rpc(A, "avery", "tools/call", { name: t.name, arguments: argsFor(t.inputSchema, fileId) });
-    for (const m of B_MARKERS) assert.ok(!r.raw.includes(m), `${t.name} leaked "${m}" from B`);
+    // save / vault / system: every what, with the fields its "needs" answer names (v9 P7).
+    const whats = (t.inputSchema?.properties?.what as { enum?: string[] } | undefined)?.enum ?? [undefined];
+    for (const what of whats) {
+      const first = { ...argsFor(t.inputSchema, fileId), ...(what ? { what } : {}) };
+      let r = await rpc(A, "avery", "tools/call", { name: t.name, arguments: first });
+      const needs = r.raw.match(/needs ([^.]*)\./)?.[1];
+      if (what && needs) {
+        const props: Record<string, { type?: string }> = {}; const required: string[] = []; const enums: Record<string, string> = {};
+        for (const [, k, opt, ty] of needs.matchAll(/(\w+)(\?)? \(([^)]+)\)/g)) {
+          props[k] = { type: ty.includes("|") ? "string" : ty };
+          if (ty.includes("|")) enums[k] = ty.split("|")[0];
+          if (!opt) required.push(k);
+        }
+        r = await rpc(A, "avery", "tools/call", { name: t.name, arguments: { ...argsFor({ properties: props, required }, fileId), ...enums, what } });
+      }
+      ran++;
+      for (const m of B_MARKERS) assert.ok(!r.raw.includes(m), `${t.name}${what ? ` (${what})` : ""} leaked "${m}" from B`);
+    }
   }
+  assert.ok(ran >= 30, `every old tool still ran (${ran})`);
   // The direct asks, by name and by id.
   const ctx = await rpc(A, "avery", "tools/call", { name: "get_context", arguments: { task: "Write a cold email to Quillfeather Labs", client: "Quillfeather Labs" } });
   assert.doesNotMatch(ctx.raw, /secret-brief-B|Zephyr/);
-  const file = await rpc(A, "avery", "tools/call", { name: "read_file", arguments: { id: fileId } });
+  const file = await rpc(A, "avery", "tools/call", { name: "read_file", arguments: { file_id: fileId } }); // an old name still answers
   assert.doesNotMatch(file.raw, /B-file-body/);
   // B's own URL does see its data (the test data is real).
   const own = await rpc(b.meta.secret!, "blake", "tools/call", { name: "get_context", arguments: { task: "Write a cold email", client: "Quillfeather Labs" } });

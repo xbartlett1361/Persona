@@ -1,6 +1,7 @@
 // Saving files from chat: the save box card (open_save_box, uploading straight
 // to Persona with a short-lived write-only token) and save_text_file. All data
 // is fictional.
+import { legacyCall } from "../lib/tool-names";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryKV, useKV } from "../lib/kv";
@@ -24,7 +25,7 @@ function tools(user = "xander") {
   const fake = { registerTool: (name: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[name] = cb; } };
   registerTools(fake as never, user, { vault: VAULT });
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await pinned(() => cbs[name](args));
+    const r = await pinned(() => ((c) => cbs[c.name](c.args))(legacyCall(name, args)));
     return { text: r.content.map((c) => c.text ?? "").join("\n"), error: !!r.isError, data: r.structuredContent };
   };
 }
@@ -62,7 +63,7 @@ test("open_save_box is an MCP Apps card that may connect only to this Persona", 
   const list = await rpc("tools/list", {});
   const byName = Object.fromEntries(list.result.tools.map((t: { name: string }) => [t.name, t]));
   assert.match(byName.open_save_box._meta.ui.resourceUri, /^ui:\/\/persona\/[0-9a-f]{10}\/save\.html$/);
-  assert.ok(byName.save_text_file, "save_text_file listed");
+  assert.match(byName.save.description, /file: filename, content/, "save (what \"file\") listed");
   assert.deepEqual(byName.save_upload._meta.ui.visibility, ["app"], "the card's fallback is hidden from the model");
   const res = await rpc("resources/read", { uri: byName.open_save_box._meta.ui.resourceUri });
   const c = res.result.contents[0];
@@ -72,7 +73,7 @@ test("open_save_box is an MCP Apps card that may connect only to this Persona", 
   // The other cards connect nowhere.
   const review = (await rpc("resources/read", { uri: "ui://persona/review.html" })).result.contents[0];
   assert.equal(review._meta?.ui?.csp, undefined);
-  assert.match(SERVER_INSTRUCTIONS, /When you make the user a file, offer to save it \(save_text_file; open_save_box for PDFs and images\)\./);
+  assert.match(SERVER_INSTRUCTIONS, /When you make the user a file, offer to save it \(save \(what "file"\); open_save_box for PDFs and images\)\./);
 });
 
 test("the save box uploads straight to Persona with a write-only, 30-minute token", async () => {

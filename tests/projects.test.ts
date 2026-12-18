@@ -31,7 +31,7 @@ test("HIS 319: get_context asks (needs_confirmation, suggested Project) and crea
   assert.equal(r.error, false, r.text);
   assert.match(r.text, /needs_confirmation: "HIS 319" isn't in Persona yet/);
   assert.match(r.text, /New account: HIS 319\? Account \/ Project \/ Neither\. \(Suggested: Project, it looks like a class\.\)/);
-  assert.match(r.text, /add_place/);
+  assert.match(r.text, /save\(what "place", name: "/);
   let w = await ws();
   assert.equal(w.accounts.some((a) => a.name === "HIS 319"), false, "nothing created");
   assert.equal(w.runs.at(-1)?.account, undefined);

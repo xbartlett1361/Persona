@@ -25,13 +25,16 @@ export function askFirst(ws: Workspace, ctx: { account?: Account; taskTypes: str
   // One missing signal when no System asked for its own (the play and look-alike accounts hang on signals).
   if (acct && !ctx.systemAsk?.length) {
     const ax = axesOf(ws).find((a) => !acct.signals?.[a.id]);
-    if (ax) qs.push(`What's their ${ax.name.toLowerCase()}?${ax.hint ? ` (${ax.hint})` : ""}`);
+    if (ax) qs.push(`${axisQuestion(ax.name)}${ax.hint ? ` (${ax.hint})` : ""}`);
   }
   const known = knownAnswers(ws, acct?.slug ?? ctx.account?.slug);
   const out: string[] = [];
+  // Compare questions without their hints: "Who pays? (consumer / SMB …)" was answered as "Who pays?".
+  const stem = (q: string) => q.replace(/\s*\([^)]*\)/g, "").trim().toLowerCase();
+  const same = (a: string, b: string) => stem(a) === stem(b) || sameRule(stem(a), stem(b));
   for (const q of qs) {
-    if (known.some((k) => sameRule(k.q, q))) continue;
-    if (out.some((x) => sameRule(x, q))) continue;
+    if (known.some((k) => same(k.q, q))) continue;
+    if (out.some((x) => same(x, q))) continue;
     out.push(q);
   }
   return out.slice(0, MAX_ASK);
@@ -60,3 +63,7 @@ export function parseAnswers(v: unknown, notes: string[] = []): Run["answers"] {
   });
   return out.length ? out.slice(0, 6) : undefined;
 }
+
+// "Who pays" → "Who pays?"; "Deal size" → "What's their deal size?"
+export const axisQuestion = (name: string) =>
+  /^(who|what|how|when|where|why|which|does|do|is|are|can)\b/i.test(name.trim()) ? `${name.trim()}?` : `What's their ${name.trim().toLowerCase()}?`;

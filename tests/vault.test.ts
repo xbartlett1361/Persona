@@ -1,5 +1,6 @@
 // The vault redesign: stable order, the config safety net, "Group by", and
 // the free in-chat onboarding tool.
+import { legacyCall } from "../lib/tool-names";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryKV, useKV, kv } from "../lib/kv";
@@ -14,7 +15,7 @@ function tools(user = "xander") {
   const fake = { registerTool: (name: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[name] = cb; } };
   registerTools(fake as never, user);
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await cbs[name](args);
+    const r = await ((c) => cbs[c.name](c.args))(legacyCall(name, args));
     return { text: r.content[0].text, error: !!r.isError };
   };
 }

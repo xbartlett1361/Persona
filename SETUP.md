@@ -54,6 +54,11 @@ lib/
   accounts.ts     Axes, signals, similarity, diagnosis, proposed groupings, starter kits
   judging.ts      Lesson stats by group, conflict flags, promotion
   tools.ts        The MCP tools and their descriptions
+  lean.ts, tool-names.ts  What the AI reads about the tools: compact shapes, and the 23 small tools folded into save / vault / system (old names still answer)
+  handoff.ts      v9 P2: what one System passes the next on the same account
+  precedents.ts   v9 P3: past decisions grouped and scored by outcome
+  askfirst.ts     v9 P4: the 1-3 questions only the user can answer, asked before drafting
+  overlap.ts      v9 P5: flags a draft that reuses an opener or sentences from the user's past drafts
   prompts.ts      Every prompt Persona sends to Claude, in one place
   llm.ts          The only code that calls Claude
   extract.ts      PDF / DOCX / TXT / MD / EML / MBOX → text
@@ -146,54 +151,56 @@ Use a **separate demo account** if you can, so your real preferences don't surfa
 I use Persona (a connected MCP tool) as my shared memory for work.
 
 1. Before any writing, research or planning task, call Persona's get_context FIRST, every time, including in new chats. Pass the client's name whenever the task is for a client. Don't ask me for background Persona can give you.
-2. Diagnose first: state the account's diagnosis in one line before drafting. If get_context or diagnose_account says signals or the brief are missing, research the client on the web and save them with save_client_brief, then continue.
+2. Diagnose first: state the account's diagnosis in one line before drafting. If get_context or vault (what "diagnosis") says signals or the brief are missing, research the client on the web and save them with save (what "brief"), then continue.
 3. Reuse reasoning from other clients, never their sentences, and never name another client. Write [[YOU: …]] where only I can write the line.
 4. After every draft, call Persona's review_output with the run ID (rationale with every lesson you followed in rules_applied, the draft itself, where my taste matters, next prompts, proposed lessons, up to 2 automation ideas). Lessons and suggestions go in that card, never as questions in chat. Don't repeat the card in chat. If I say "Show the Persona card", show its plain-text version.
 5. When I correct your output or state a preference, call review_output again with the same run ID and only the new lessons.
-6. When I tell you how something went (replied, meeting, won, lost, no response), call record_outcome with the run ID from get_context.
-7. When I approve a final draft, offer to save it with save_example, including pattern notes (the reusable reasoning, no client names) and why it worked.
+6. When I tell you how something went (replied, meeting, won, lost, no response), call save (what "outcome") with the run ID from get_context.
+7. When I approve a final draft, offer to save it with save (what "example"), including pattern notes (the reusable reasoning, no client names) and why it worked.
 8. When I share my own past work so you can learn how I work, follow the persona-setup prompt's 8 steps: save_onboarding with the inventory first, then everything else in one save_onboarding call, then show_learned_profile (I correct up to 3 things and pick a side on each conflict), then ask who I'm working on this week and draft for them.
-9. When I ask you to save a single section of how I or the team work (voice, proposal structure, email style), use save_profile.
+9. When I ask you to save a single section of how I or the team work (voice, proposal structure, email style), use save (what "profile").
 10. When get_context says I have unprocessed notes, finish the task first, then offer once to process them with persona-process-notes.
-11. When you make me a file, offer to save it to Persona (save_text_file for text, open_save_box for PDFs and images).
+11. When you make me a file, offer to save it to Persona (save (what "file") for text, open_save_box for PDFs and images).
 ```
 
 ### The tools
 
+13 tools (12 the AI sees; `save_upload` is the save box's own). `save`, `vault` and `system` each take `what` plus that job's fields; a call with the wrong fields gets back the list it needs. The 23 tool names they replaced (v9 P7) still answer, so a chat with an old tool list and a card rendered before the change keep working.
+
 | Tool | What it does |
 |---|---|
 | `get_context` | Call first. Loads your voice, the playbook for this task type, lessons, the client brief, and pattern notes from similar past accounts. Records a run and returns its ID. The same task asked again within 12 hours counts as a redraft of the first run. Pass `client` for an account or `project` for a project. A name Persona doesn't know comes back as `needs_confirmation`: nothing is created until the user answers. Read-only for your data. |
-| `add_place` | The answer to `needs_confirmation`: `kind` is account, project or neither. Neither is remembered, so Persona won't ask about that name again. |
-| `diagnose_account` | An account's signals on the grouping axes, its group, the closest past account, and what's missing. |
-| `save_lesson` | Saves a correction as a rule for you or the team (optionally one client), with its hidden spec (see "Rule specs" below). Rejected without `applies_when`, or when its check fires on its own "does not fire" example. A lesson for a new kind of account starts as a trial until it wins. |
-| `list_rules` | For Tidy my rules: each lesson without a spec, where Persona guesses it applies now, and where it came from. Read-only. |
 | `tidy_rules` | **Card.** Saves a spec for each lesson (self-tested); the card lists only the rules whose scope changed. |
-| `save_profile` | Saves a section of how you or the team write and work. |
-| `save_client_brief` | Saves a client's or project's brief (and an account's signals). An unknown name asks first, the same as `get_context`. |
-| `save_example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
-| `record_outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
 | `save_onboarding` | Free onboarding (the persona-setup prompt). First call with only the inventory: Persona answers with the level (0–3), the starter kit it picked and what to ask for. Second call: standards, formulas, accounts with signals (known or guessed), segments, plays, conflicts, starter lessons. It enforces the checks itself: every rule, formula, play and lesson needs a source link; no client names, numbers or results in formulas, plays or standards; at most 5 formulas, 3 active axes, 10 starter lessons, 3 corrections. Rejected items come back with the reason. Segments need 5 accounts; with fewer, the kit's axes and plays apply. |
 | `review_output` | **Card.** Required after every draft. The first draft of a task type also needs a process trace (inputs, research steps, your instructions, corrections, decisions and the account attribute behind each, what only you could add, effort), sent in a second call with only `process`. Starts with the receipt line ("Applied 4 team lessons · avoided 2 past corrections", hidden when nothing applied), then the lessons the draft breaks with a **Fix** button ("Breaks 1 lesson: price on page 1"), then why it looks like this, lessons (Me / Team / Skip) and "Your 30%" (Build for me / Build for team / Skip). Keeps the draft on the run so Persona can compare it with what's sent. Also returns the full plain text. |
 | `show_learned_profile` | **Card.** The teach-back: formulas, voice, segments, plays and conflicts, one line each, tap to open. Each has a Correct field (up to 3 corrections; each becomes a lesson and overrides what was extracted). Each conflict shows two buttons, one per side; the choice becomes a team lesson. |
-| `create_skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
-| `correct_profile` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
-| `list_notes` | Your captured notes (from the extension or the Mac shortcut), newest first. Unprocessed by default. Read-only. |
-| `resolve_note` | Marks a note processed (with the lesson or skill it became) or dismissed. |
-| `read_file` | A saved file's text twin, in parts (an image comes back as the image, a page screenshot with the page's text). Read-only. |
-| `file_to` | Files a saved file (usually one waiting in the Inbox) in a place: me, playbook, best, design or an account. |
 | `open_save_box` | Card: a save box in the chat. Drop or pick a file (up to 4.2 MB), note, place, Save. It uploads straight to Persona with a 30-minute, write-only token. |
-| `save_text_file` | Saves a text file the AI made (Markdown, a plan, CSV, HTML) as a Persona file, no upload. Auto-filed like any other save. |
-| `system_inputs` | For building a System: the runs of one task type with their process traces, the lessons for it, contrast pairs (what changed between accounts and why), up to 5 interview questions and a first draft. Read-only. |
 | `system_interview` | **Card.** The interview: one question at a time, at most 5, Next / Skip. Sends all answers back in one message. |
 | `dry_run_system` | **Card.** Checks a System against the schema and runs it on an account (a real one, or a fictional one with the opposite attributes): which decisions apply, adapt or don't, research depth, what it needs from you. Required before saving. |
-| `save_system` | The card's **Save**: saves a dry-run draft as a System (v1, or the next version of the one it rebuilds). Refused without a dry run. |
-| `skip_system` | The suggestion's **Skip**: no suggestion for that task type until 2 more runs. |
-| `update_system` | A correction becomes part of the System: one decision added or replaced, version +1, one changelog line. Same checks as saving. |
-| `test_system` | Backtest: the System resolved for a past run's account, its checks numbered, and the original output to compare with. Read-only. |
-| `grade_system_test` | Scores the backtest draft: countable checks verified by Persona, judgment ones by the AI. Answers "Matches your original on 9/10 checks. Misses: …" and keeps the result on the System. |
-| `playbook_sections` | The team playbook with every rule line numbered (S1.R1…), plus team lessons. Read-only. |
 | `migrate_playbook` | **Card.** Turns playbook sections into Systems. Refused if any numbered rule is missing from every System ("2 rules lost: S1.R3 …"). One approval card. |
-| `approve_systems` | The migration card's **Approve**: saves them all and keeps the old sections as read-only reference. |
+| `save` · `place` | The answer to `needs_confirmation`: `kind` is account, project or neither. Neither is remembered, so Persona won't ask about that name again. |
+| `save` · `lesson` | Saves a correction as a rule for you or the team (optionally one client), with its hidden spec (see "Rule specs" below). Rejected without `applies_when`, or when its check fires on its own "does not fire" example. A lesson for a new kind of account starts as a trial until it wins. |
+| `save` · `profile` | Saves a section of how you or the team write and work. |
+| `save` · `brief` | Saves a client's or project's brief (and an account's signals). An unknown name asks first, the same as `get_context`. |
+| `save` · `example` | Saves approved work: the full text stays with that client; its pattern notes help similar accounts. |
+| `save` · `outcome` | Records how a run went (replied, meeting, won, lost, no response) so lessons are judged by results. |
+| `save` · `skill` | Adds a skill for you or the team, loaded for the task types it serves. The card's Build buttons call it. |
+| `save` · `correction` | The profile card's Correct field: saves the correction as a personal lesson and shows it under that part. |
+| `save` · `note_status` | Marks a note processed (with the lesson or skill it became) or dismissed. |
+| `save` · `move_file` | Files a saved file (usually one waiting in the Inbox) in a place: me, playbook, best, design or an account. |
+| `save` · `file` | Saves a text file the AI made (Markdown, a plan, CSV, HTML) as a Persona file, no upload. Auto-filed like any other save. |
+| `vault` · `diagnosis` | An account's signals on the grouping axes, its group, the closest past account, and what's missing. |
+| `vault` · `rules` | For Tidy my rules: each lesson without a spec, where Persona guesses it applies now, and where it came from. Read-only. |
+| `vault` · `notes` | Your captured notes (from the extension or the Mac shortcut), newest first. Unprocessed by default. Read-only. |
+| `vault` · `file` | A saved file's text twin, in parts (an image comes back as the image, a page screenshot with the page's text). Read-only. |
+| `vault` · `sections` | The team playbook with every rule line numbered (S1.R1…), plus team lessons. Read-only. |
+| `system` · `inputs` | For building a System: the runs of one task type with their process traces, the lessons for it, contrast pairs (what changed between accounts and why), up to 5 interview questions and a first draft. Read-only. |
+| `system` · `save` | The card's **Save**: saves a dry-run draft as a System (v1, or the next version of the one it rebuilds). Refused without a dry run. |
+| `system` · `skip` | The suggestion's **Skip**: no suggestion for that task type until 2 more runs. |
+| `system` · `update` | A correction becomes part of the System: one decision added or replaced, version +1, one changelog line. Same checks as saving. |
+| `system` · `test` | Backtest: the System resolved for a past run's account, its checks numbered, and the original output to compare with. Read-only. |
+| `system` · `grade` | Scores the backtest draft: countable checks verified by Persona, judgment ones by the AI. Answers "Matches your original on 9/10 checks. Misses: …" and keeps the result on the System. |
+| `system` · `approve` | The migration card's **Approve**: saves them all and keeps the old sections as read-only reference. |
 
 ### Prompts (in the connector's menu and the vault)
 
@@ -202,11 +209,11 @@ Ten built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick 
 | Prompt | What it does |
 |---|---|
 | `persona-setup` | 8 steps from the files you attach: read and sort (level and kit), standards, formulas worked backward, accounts and signals, segments and plays (the divergence test), reconcile conflicts, teach back, then a real draft for this week's account using its play. Level 0 (almost nothing to learn from) goes straight to draft-and-correct. Never invents facts; guesses are marked. |
-| `persona-research-client` | What they sell, to whom and at what price; news, hiring, launches; buyer vs user; proof points; likely bottleneck; every axis. Saves the brief, runs `diagnose_account`, names the group and the closest past account. |
+| `persona-research-client` | What they sell, to whom and at what price; news, hiring, launches; buyer vs user; proof points; likely bottleneck; every axis. Saves the brief, runs `vault` (what "diagnosis"), names the group and the closest past account. |
 | `persona-process-notes` | Captured notes → rules or skills via the review card; drops fluff and duplicates; flags conflicts; marks each note processed. |
 | `persona-find-my-30` | Up to 3 parts of your work that aren't taste, as "Your 30%" in the card. |
 | `persona-new-hire-test` | "You're new on this team. Draft [deliverable] for [client]. Use only what Persona gives you." Then the review card. |
-| `persona-tidy-rules` | **Tidy my rules.** Writes the hidden spec behind every lesson that doesn't have one yet (`list_rules` → `tidy_rules`), defaulting narrow. You only see a card listing the rules whose scope changed, one line each. Run it once after this update. |
+| `persona-tidy-rules` | **Tidy my rules.** Writes the hidden spec behind every lesson that doesn't have one yet (`vault` (what "rules") → `tidy_rules`), defaulting narrow. You only see a card listing the rules whose scope changed, one line each. Run it once after this update. |
 | `persona-learn-from-chat` | **Learn from this chat.** Writes the process trace for work already done in this chat and saves it with `review_output`. |
 | `persona-build-system` | **Build a System** for a job: inputs → interview card (≤5 questions) → compile → strip client names and numbers → self-test → dry run → Save. |
 | `persona-run-system` | **Run a System** for an account: get_context, ask-first questions, research at the right depth, the draft ending with "What I need from you", then the review card. |
@@ -242,12 +249,12 @@ Have the vault open in a browser tab next to the chat.
 0. **Workspace:** admin page → create the prospect's workspace (or pick it) → **Activate**. The vault's top bar shows its name.
 1. **Reset:** vault → **⋯** (top right) → **Reset demo**. Set the vault up how you want prospects to see it, then **⋯ → Save demo start** once. **⋯ → Show samples** if you want the SAMPLE data visible to the AI.
 2. **Routing.** In Claude: *"Write a cold email to a gym owner."* → the first line says `Persona loaded N items`, and the second names the task type. The email skill and outbound system are in; the proposal skill isn't.
-3. **Unknown client.** *"Draft a proposal for Client A."* → no brief, so Claude researches and calls `save_client_brief` with signals. A toast says **New account** and the tile **glows green within ~2 seconds**. Nothing on screen switches by itself.
+3. **Unknown client.** *"Draft a proposal for Client A."* → no brief, so Claude researches and calls `save` (what "brief") with signals. A toast says **New account** and the tile **glows green within ~2 seconds**. Nothing on screen switches by itself.
 4. **Diagnosis and the card.** The draft opens with a one-line diagnosis; then the **Persona card** appears (receipt · up to 3 rows: misses, lessons, your 30% · **Why** folded). Click **Me** on a lesson → it glows in the vault within ~2 seconds. If no card shows, say "Show the Persona card".
 5. **"Me" lesson stays private.** In Claude (xander): correct something → **"for me"** → it appears under **You → Lessons**. Switch **⋯ → Viewing as** to teammate: it's not there. In ChatGPT (teammate): get context for a proposal → that lesson is absent.
 6. **Team lesson is shared.** Correct something → **"for the team"** → it appears under **Team → Lessons** → ChatGPT gets it.
 7. **No copy-paste.** Save an approved example for Client A with pattern notes. Then ask for a similar Client B → B gets A's pattern notes but none of A's text or name.
-8. **Outcomes.** *"That email got a meeting."* → Claude calls `record_outcome` → the run shows **Meeting booked** and the lessons it used get a data point.
+8. **Outcomes.** *"That email got a meeting."* → Claude calls `save` (what "outcome") → the run shows **Meeting booked** and the lessons it used get a data point.
 9. **⋯ → Reset demo** again before the call. It also clears notes captured since the demo start, and the **Last 30 days** strip goes back to the demo start's numbers.
 
 If something breaks: refresh the vault. Tool errors start with `Persona couldn't …` and say why. The home page lists the last 5 errors.
@@ -261,7 +268,7 @@ If something breaks: refresh the vault. Tool errors start with `Persona couldn't
 1. Pick their AI (Claude / ChatGPT / Another AI) and follow the connect steps shown for it (the page shows their connector link with a Copy button).
 2. **Your Systems:** pick a role (Founding GTM, Agency, Founder) and install its starter Systems in one tap: 5 to 8 jobs that come back every week (outbound sequence, account research, discovery prep, proposal…), each with what you get every time and the hours it saves. Tap one to see its steps. Skip is fine.
 3. Start a new chat, attach 3 to 10 things they wrote (proposals, decks as PDF, sent emails), and paste the prompt the page gives them.
-4. The AI shows "Here's what I learned about you" (voice, templates, research, past clients by signal, open pipeline), takes up to 3 corrections, saves it all with `save_onboarding`, then asks "Who are you pitching this week?" and drafts with `get_context`. When a starter System covers a deliverable, the setup prompt tunes that System (one `update_system` per place your work differs) instead of writing a separate formula. Everything shows up in the vault live.
+4. The AI shows "Here's what I learned about you" (voice, templates, research, past clients by signal, open pipeline), takes up to 3 corrections, saves it all with `save_onboarding`, then asks "Who are you pitching this week?" and drafts with `get_context`. When a starter System covers a deliverable, the setup prompt tunes that System (one `system` (what "update") per place your work differs) instead of writing a separate formula. Everything shows up in the vault live.
 
 **Why API credits are separate from a Claude subscription:** a Claude Pro/Max/Team plan covers chatting in Claude. When a *server* (like Persona's) calls Claude on its own, Anthropic bills that per use through an API key from platform.claude.com, which is a separate account and bill. The free path avoids that entirely, because Claude does the reading in your chat and Persona only stores the result.
 
@@ -356,7 +363,7 @@ Plain text bodies work too. Add `?reply=text` to get a plain one-line answer bac
 
 ### Files (save once, Persona files it)
 
-Every file gets a **text twin** (PDF and DOCX text, MD/TXT as is, PPTX slide text, HTML readable text; images have none). `get_context` shows only twins (the first lines, plus an id and a vault link); the AI reads the rest with `read_file`. Binaries never go to the AI, except an image the AI asks for with `read_file` while processing the Inbox, so it can look at it.
+Every file gets a **text twin** (PDF and DOCX text, MD/TXT as is, PPTX slide text, HTML readable text; images have none). `get_context` shows only twins (the first lines, plus an id and a vault link); the AI reads the rest with `vault` (what "file"). Binaries never go to the AI, except an image the AI asks for with `vault` (what "file") while processing the Inbox, so it can look at it.
 
 **Where files go.** Every save has an optional note and an optional place: **Auto** (default), **Inbox**, **Me**, **Team playbook**, **Team best work**, **Design**, or an account. On Auto, rules decide (free, instant):
 
@@ -370,9 +377,9 @@ Every file gets a **text twin** (PDF and DOCX text, MD/TXT as is, PPTX slide tex
 
 Auto-filed files show **Auto-filed · Undo** (Undo puts it back in the Inbox with the same suggestion). Nothing is regrouped silently.
 
-**Your AI files the rest, at no API cost:** the **Process my notes** prompt now also reads the waiting files (`read_file`; images come back as images), and the Persona card shows **Files to file** with **File it** / a place picker / **Skip**, next to the lessons it proposes. With `ANTHROPIC_API_KEY` set, Persona also asks Claude when the rules aren't sure (API credits), on by default for every workspace; a file stays in the Inbox only when neither is confident. Turn it off at vault **⋯ → AI filing**.
+**Your AI files the rest, at no API cost:** the **Process my notes** prompt now also reads the waiting files (`vault` (what "file"); images come back as images), and the Persona card shows **Files to file** with **File it** / a place picker / **Skip**, next to the lessons it proposes. With `ANTHROPIC_API_KEY` set, Persona also asks Claude when the rules aren't sure (API credits), on by default for every workspace; a file stays in the Inbox only when neither is confident. Turn it off at vault **⋯ → AI filing**.
 
-**From chat.** Say "save this to Persona": for a text file the AI made, it calls `save_text_file` (no upload). For a PDF, image or deck, it opens the **save box** (`open_save_box`), a card in the chat: drop a file or **choose files**, an optional note, a place (Auto by default, or the one the AI suggests), **Save** or Enter. The card uploads straight to Persona (its only allowed connect domain is this deployment) with a token that can only add files, for this person and workspace, for 30 minutes. If a chat app blocks that, the card sends the file through the chat app instead. Try it without a chat: `/cards/YOUR_SECRET` → card 4 really saves.
+**From chat.** Say "save this to Persona": for a text file the AI made, it calls `save` (what "file") (no upload). For a PDF, image or deck, it opens the **save box** (`open_save_box`), a card in the chat: drop a file or **choose files**, an optional note, a place (Auto by default, or the one the AI suggests), **Save** or Enter. The card uploads straight to Persona (its only allowed connect domain is this deployment) with a token that can only add files, for this person and workspace, for 30 minutes. If a chat app blocks that, the card sends the file through the chat app instead. Try it without a chat: `/cards/YOUR_SECRET` → card 4 really saves.
 
 **Versions.** Saving the same source URL again, or the same file name to the same place, makes version 2 (older versions stay downloadable in the viewer). The exact same bytes again make nothing new: the reply is "Already in Sparcle ✓". Screenshots and phone photos (`Image.png`, `IMG_…`, `Screenshot…`, or anything from the iPhone shortcut) never become versions: each is its own file, named from the note's first 5 words, or `Screenshot Dec 15, 1:07 AM` (time zone: `PERSONA_TIMEZONE`, default America/New_York). The viewer has the note, the place, **Move to…**, versions, Download and Delete.
 
@@ -420,7 +427,7 @@ Persona finds lessons nobody points out. Each one waits in the **Inbox** (top of
 - **Repeated instructions.** When someone gives the AI the same long instruction (25+ words, similar wording) in 3 runs, the card's **Your 30%** offers "You've explained your proposal format 3 times. Make it a skill?" once, not three times. The AI passes the instruction as `user_instructions` to `get_context`.
 - **Gaps.** A task type with 3+ redrafts on a run, or runs with no outcome and nothing saved after 7 days, shows "Missing a lesson for proposals?" with a box to add one.
 - **Same fix by 2+ people** becomes a suggested team lesson (**Team** merges them).
-- **Outcomes.** Mark Meeting / Won / Lost on the run (vault) or say it in chat (`record_outcome`). Lessons and examples show "won 2 · lost 1". A trial lesson used in a win becomes proven.
+- **Outcomes.** Mark Meeting / Won / Lost on the run (vault) or say it in chat (`save` (what "outcome")). Lessons and examples show "won 2 · lost 1". A trial lesson used in a win becomes proven.
 
 **Threshold:** a lesson shows after 2 sightings, or after 1 from a sent email, a forwarded email or client feedback.
 
@@ -434,7 +441,7 @@ Persona finds lessons nobody points out. Each one waits in the **Inbox** (top of
 
 You see each lesson as one plain line. Behind it Persona keeps a spec the AI and the server both read: why, `applies_when` (task types, audience, accounts or segments, channel), `never_applies_to`, checks, strength, when it bends, one example it fires on and the ones it must not. Precedence: account > segment > team; newer beats older on the same scope.
 
-- **Writing it:** `save_lesson` and `review_output` must send the spec. No `applies_when` = rejected. If the AI can't tell where a rule applies, it uses the task type and account or segment it came from, never everywhere.
+- **Writing it:** `save` (what "lesson") and `review_output` must send the spec. No `applies_when` = rejected. If the AI can't tell where a rule applies, it uses the task type and account or segment it came from, never everywhere.
 - **Self-test:** on save, Persona runs the rule on its own "does not fire" examples. If it fires, the spec is rejected and the AI narrows it. The test suite re-runs every self-test (`tests/specs.test.ts`).
 - **Task type first:** get_context decides the type before loading anything. Non-client types: `build_prompt`, `code`, `internal_doc`, `school`, `personal`, `other`. Client rules never load for those. Unclear never means "load everything": only voice, hard rules and rules with no task-type limit load, and get_context asks the AI for the type.
 - **What get_context shows:** *Checks Persona will verify* (with numbers), *Judgment rules* (why, when it bends, one example each), *Loaded but probably not for this task* (names only), and a line like "12 email rules not loaded: task is build prompt."
@@ -479,7 +486,7 @@ A System is the whole way you do one job (a proposal, a cold email, a GTM diagno
    - **System:** you asked, or the job **repeats** (3+ counted runs in 60 days, or 2 when the AI says it recurs) **and** is **slow** (about 20+ minutes a run) **and** has **moving parts** (3+ research steps and decisions with a why). Internal and personal work (build prompts, code, internal docs, school, personal) never gets a System unless you ask.
 
    Then the review card shows one line for *this* job only: *Make this a system? Proposal* with why (*3 in 60 days · ~2 hrs each · 5 moving parts · changes per account*). **Skip** holds it until 2 more runs; **Preview** shows what it would do; **Build** starts the builder. A job that already has a System improves it instead.
-3. **Builder.** `system_inputs` → the interview card (at most 5 questions; a skipped answer keeps that why marked "(guess)") → compile → client names and numbers stripped → self-test.
+3. **Builder.** `system` (what "inputs") → the interview card (at most 5 questions; a skipped answer keeps that why marked "(guess)") → compile → client names and numbers stripped → self-test.
 4. **Dry run first, always.** `dry_run_system` runs it on an account and shows what applies, what adapts and why, and what it needs from you. **Save** comes after.
 
 The schema rejects a decision without a why or `applies_when`, an empty human touch, client names or client numbers, a research step without a purpose, more than 12 research steps or 15 decisions, and evals without a negative (a job it must not take).
@@ -493,7 +500,7 @@ The schema rejects a decision without a why or `applies_when`, an empty human to
 
 **Every System explains itself** the same way, in the card, the vault and the SKILL.md: **what you get every time** (one sentence), **when it runs** ("When you ask for a proposal"), then numbered steps: *You give* → *It researches* → *It decides* (N choices, K that change per account) → *It writes* (the sections) → *You add* → *It checks*, and what it saves. Tap a step for the details.
 
-**Starter Systems:** onboarding (and Settings → **Add a System pack**) installs a role's pack: GTM 8, agency 6, founder 5. They're generic (the repo is public), so the first runs tune them: corrections become `update_system` diffs, not new Systems. A pack never installs a second System for a job that already has one. The hours are estimates (before/after minutes × runs a week), shown as "saves ~1.5 hrs/wk" until real uses replace them.
+**Starter Systems:** onboarding (and Settings → **Add a System pack**) installs a role's pack: GTM 8, agency 6, founder 5. They're generic (the repo is public), so the first runs tune them: corrections become `system` (what "update") diffs, not new Systems. A pack never installs a second System for a job that already has one. The hours are estimates (before/after minutes × runs a week), shown as "saves ~1.5 hrs/wk" until real uses replace them.
 
 **In the vault:** the Systems & lessons card lists your most-used Systems and newest lesson; tap the card for all of them (Systems · Lessons · Voice · Examples). Tap a System for its explainer, **Run** (copies the prompt) and ⋯ → **Test** (copies the backtest prompt), **Export** (a SKILL.md folder with `references/`, as a zip) or Delete. A System idea waits under **To review** (*System idea: Proposal*): its explainer, **Build it** (copies the build prompt) and **Not now** (same hold as Skip).
 
@@ -522,16 +529,28 @@ The schema rejects a decision without a why or `applies_when`, an empty human to
 
 Every chat with Persona on carries its tool list and instructions, so they're kept small. Measured on the same fictional workspace (`tests/lean.test.ts` guards the budget):
 
-| | Before | After |
-|---|---|---|
-| Tool list (33 tools), read in every chat | 66,764 characters (≈17.6k tokens) | 32,872 (≈8.7k) |
-| Server instructions | 1,036 | 737 |
-| `get_context` for a cold email | 3,336 | 2,046 |
-| …of which fixed how-to text | 1,766 | 607 |
+| | Before v9 | v9 P1 | v9 P7 |
+|---|---|---|---|
+| Tool list, read in every chat | 66,764 characters (≈17.6k tokens), 33 tools | 32,872 (≈8.7k), 33 tools | 22,072 (≈5.8k), 13 tools |
+| Server instructions | 1,036 | 737 | 741 |
+| `get_context` for a cold email | 3,336 | 2,046 | 1,379 |
+| …of which fixed how-to text | 1,766 | 607 | 717 (adds the decisions line) |
 
 - **Compact shapes.** Nested inputs (a rule spec, a System, the process trace, onboarding parts) are described to the AI in one line each, spelled out once (the spec in `review_output`, the System in `dry_run_system`); other tools point to them. The server still validates the full schema and still accepts the lenient forms (a spec sent as JSON text, plain strings in lists).
 - **No rationale template.** `get_context` no longer asks the AI to echo back the account type, matched work and play: the card fills them from the run. The AI sends `rationale.rules_applied` only.
 - **Only what this run needs.** The how-to is five short lines; "diagnose the account" appears only when there is one, "use the play" only when there is a play.
+
+### v9 P2-P7: the work compounds
+
+What changed for the person using it, and where to see it:
+
+- **Systems hand off (P2).** A System can name the Systems it reads from (`inputs_from`) and what it passes on (`handoff`). The starter packs come linked: research → outbound → call prep → follow-up → proposal. After a draft, the AI sends a short handoff on `review_output` (facts only, ≤150 words); the next job on that account loads it under "Handoff from earlier work on this account" instead of redoing the research. Handoffs older than 90 days are ignored.
+- **Precedents (P3).** The AI sends 1-3 `decisions` ({choice, over, because}) with each draft. Persona groups them by job, where (group or audience) and choice, and scores them by outcome (a reply or meeting counts up, lost counts down). `get_context` shows up to 3 lines like "For high-trust buyers, cold email: a referral opener over a direct ask, 4 times → 2 meetings". Vault: **Map → Precedents**.
+- **Ask first (P4).** For client work, `get_context` lists the 1-3 things only the user knows (the System's own questions, who it's for, one missing signal), asked in one short message before drafting. "Just draft" skips it. Answers come back on `review_output` and are kept per account, so nothing is asked twice.
+- **No two drafts alike (P5).** Each draft is compared with your last 30 (5-word overlap; greetings, sign-offs and [[YOU]] lines ignored; templates and redrafts of the same job skipped). A reused opener or 2+ reused sentences puts "Sounds reused" on the card with a **Fix**.
+- **Map (P6).** Top bar **Map** (or press `/`): one find box across everything and every place with its count. The review card shows the receipt and 2 lines; the rest is under **More**.
+- **Fewer tools (P7).** 33 → 13. See "The tools" above. The 23 old names still work.
+- **Measure it.** /admin shows a v9 line per workspace once there are drafts: handoffs, precedents, asks, flagged drafts, and fixes per draft with vs without a precedent or an ask.
 
 ## Decisions made (and why)
 
@@ -554,9 +573,9 @@ Every chat with Persona on carries its tool list and instructions, so they're ke
 - **The Mac Downloads prompt is an Automator Folder Action with a shell script,** because Shortcuts can't watch a folder without a third-party app. It only asks for PDF, DOCX and MD. Browsers write a temporary file and then rename it; if a download doesn't trigger the prompt on your Mac, the Chrome extension's download prompt covers Chrome. Use one or the other so you aren't asked twice.
 - **"to: NAME" in a note picks the place** (Mac, iPhone, email), so the shortcuts need no menu. An unknown name is left in the note and Persona files the file as usual.
 - **Email attachments replace lessons for that email.** With attachments, the email's text is the files' note, not lessons. Without attachments, it works as before.
-- **Unknown senders' files belong to the team inbox,** like their lessons: anyone can read and file them (`list_notes`, `read_file`, `file_to`). Filing one under **Me** makes it yours. Someone else's own or waiting files stay invisible to you.
+- **Unknown senders' files belong to the team inbox,** like their lessons: anyone can read and file them (`vault` (what "notes"), `vault` (what "file"), `save` (what "move_file")). Filing one under **Me** makes it yours. Someone else's own or waiting files stay invisible to you.
 - **Accounts in the extension are typed, not picked from a list.** A capture key can't read the vault, so it can't list your accounts. You type the name (Persona matches it, or says "isn't a place in Persona"), and the save window remembers names you used.
-- **Full-page screenshots** scroll and stitch up to 10 screens into one JPEG (1280 px wide, fits one upload) and hide sticky headers after the first screen. The page's readable text goes with it as its text twin, so `get_context` and `read_file` get the text and your AI can still look at the picture.
+- **Full-page screenshots** scroll and stitch up to 10 screens into one JPEG (1280 px wide, fits one upload) and hide sticky headers after the first screen. The page's readable text goes with it as its text twin, so `get_context` and `vault` (what "file") get the text and your AI can still look at the picture.
 - **Alt+Shift+P and Alt+Shift+X are suggestions.** Chrome on some systems keeps those keys and leaves them unset (Chromium on Linux does). The popup then shows **Set keys** (opens `chrome://extensions/shortcuts`). Alt+Shift+S is unchanged.
 - **Files: 4.4 MB per request, 25 MB in the vault.** A Vercel function takes at most 4.5 MB per request, so uploads through `/api/capture/file` (extension, Mac, iPhone, chat box) stop at 4.4 MB with a clear message. The vault sends bigger files (up to 25 MB) straight from the browser to Vercel Blob, then Persona reads and files them.
 - **Private blobs.** Originals are private Vercel Blob objects; the vault serves them through its own secret-protected route. If a Blob store only allows public blobs, Persona falls back to unguessable public URLs that are never shown outside the vault.
@@ -568,7 +587,7 @@ Every chat with Persona on carries its tool list and instructions, so they're ke
 - **Email-in uses Postmark,** not Resend (see section 6).
 - **Assignment:** members marked "all accounts" (xander, teammate, anyone migrated) see everything; new members see their assigned accounts plus ones they create. Pattern notes from other accounts still reach them, with names removed.
 - **Workspaces:** your existing data *is* "My workspace" (same storage keys, nothing migrated). Other workspaces live under their own key prefix, so deleting one is a prefix delete and leaves nothing behind. The active workspace is one setting; each request is pinned to the workspace that was active when it arrived.
-- **Runs always link to an account:** the client the AI passes, else an existing account named in the task (fuzzy: "Acme" finds "Acme Robotics"; two possible matches = no guess), else a new account for a company named in the task. A new account starts empty and the AI is told to research it and save its signals; `diagnose_account` shows what's still missing.
+- **Runs always link to an account:** the client the AI passes, else an existing account named in the task (fuzzy: "Acme" finds "Acme Robotics"; two possible matches = no guess), else a new account for a company named in the task. A new account starts empty and the AI is told to research it and save its signals; `vault` (what "diagnosis") shows what's still missing.
 - **Groupings are suggested, never applied:** with 3+ accounts the vault shows a suggested grouping under Accounts. Confirm, edit names or reject; a rejected suggestion doesn't come back unless the accounts change.
 - **ChatGPT read-only:** ChatGPT decides on its side whether a connector may write, so Persona can't change that. It tells the AI the exact sentence to say, and the optional per-person **Read-only from chat** switch makes Persona itself refuse saves from that link with the same sentence.
 - **Cards follow the MCP Apps spec with the official SDK:** `registerAppTool` / `registerAppResource` on the server, the `App` class in the card. The card script is bundled at build time (about 570 KB, mostly the official bridge and its validation) and inlined, so the card needs no network access and no custom UI domain.
@@ -580,7 +599,7 @@ Every chat with Persona on carries its tool list and instructions, so they're ke
 - **Gmail captures are the subject and sender only,** taken from the open email's header. If the latest message is from you, the sender shown is the other person, so your own address isn't sent. With no email open, it refuses with a clear message.
 - **Wrong secret now answers 403** (it was 404) on every route, so a bad link reads as "not allowed" rather than "missing page".
 - **Sent-email learning is rule-based, not AI.** Persona pairs sentences, finds moves, cuts, additions and opener rewrites, and names them by topic (price, company history, proof, timeline, the ask). It's free, instant and explainable; a change it can't name is skipped rather than guessed.
-- **No reply detection in Gmail.** Gmail import uses its token once and never stores it, so Persona can't watch for replies. Outcomes come from the buttons on a run and `record_outcome`.
+- **No reply detection in Gmail.** Gmail import uses its token once and never stores it, so Persona can't watch for replies. Outcomes come from the buttons on a run and `save` (what "outcome").
 - **"Learn from this" is a popup button and a Gmail-only right-click item,** not a button inside Gmail. A button inside Gmail would need permanent permission to read Gmail; this way the extension reads one email only when you tap.
 - **Bcc'd emails are matched, never stored.** A bcc from a member, or an email carrying a run tag, goes to learning and nowhere else.
 - **The Monday email is the one email Persona sends,** and only if you add a Postmark token. "Don't build sending email" reads as no outreach; the report asked for a weekly email, so it's built but off by default.

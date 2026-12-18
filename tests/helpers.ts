@@ -1,4 +1,5 @@
 // Shared test fixtures. All data here is fictional.
+import { legacyCall } from "../lib/tool-names";
 import { sampleWorkspace } from "../lib/migrate";
 import type { Workspace, Item, Account } from "../lib/types";
 import { registerTools } from "../lib/tools";
@@ -22,7 +23,7 @@ export function tools(user = "xander") {
   const fake = { registerTool: (name: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[name] = cb; } };
   registerTools(fake as never, user, { vault: "https://persona.example/vault/s3cret" });
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await pinned(() => cbs[name](args));
+    const r = await pinned(() => ((c) => cbs[c.name](c.args))(legacyCall(name, args)));
     return { text: r.content[0].text, error: !!r.isError, data: r.structuredContent };
   };
 }

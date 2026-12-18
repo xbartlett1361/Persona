@@ -53,12 +53,12 @@ test("tools refuse to read or change an account the caller isn't assigned to", a
   await writeWorkspace(team());
   const cbs: Record<string, (a: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>> = {};
   registerTools({ registerTool: (n: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[n] = cb; } } as never, "jordan");
-  const brief = await cbs.save_client_brief({ client: "Bolt Bikes", content: "overwrite" });
+  const brief = await cbs.save({ what: "brief",  client: "Bolt Bikes", content: "overwrite" });
   assert.ok(brief.isError);
   assert.match(brief.content[0].text, /isn't assigned to Bolt Bikes/);
   assert.equal((await loadWorkspace()).accounts.find((a) => a.slug === "bolt")!.brief, "BOLT-BRIEF");
-  assert.match((await cbs.diagnose_account({ client: "Bolt Bikes" })).content[0].text, /isn't assigned/);
-  assert.ok(!(await cbs.save_client_brief({ client: "Acme Robotics", content: "updated" })).isError);
+  assert.match((await cbs.vault({ what: "diagnosis",  client: "Bolt Bikes" })).content[0].text, /isn't assigned/);
+  assert.ok(!(await cbs.save({ what: "brief",  client: "Acme Robotics", content: "updated" })).isError);
 });
 
 test("personal lessons stay with their owner; team lessons reach everyone", () => {

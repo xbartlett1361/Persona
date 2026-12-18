@@ -11,6 +11,8 @@ export type BuiltInPrompt = {
   text: (a: Record<string, string | undefined>) => string;
 };
 
+import { renameRefs } from "./tool-names";
+
 const fill = (v: string | undefined, placeholder: string) => (v?.trim() ? v.trim() : `[${placeholder}]`);
 
 export const PERSONA_PROMPTS: BuiltInPrompt[] = [
@@ -179,3 +181,6 @@ PERSONA_PROMPTS.push(
 7. Show me only the card. Nothing changes until I tap Approve; the old sections stay, read-only, until I delete them.`,
   },
 );
+
+// The prompts name tools by their old names; the AI sees save / vault / system (v9 P7).
+for (const p of PERSONA_PROMPTS) { const t = p.text; p.text = (a) => renameRefs(t(a)); }

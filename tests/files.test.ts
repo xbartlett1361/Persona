@@ -1,6 +1,7 @@
 // Files: saving from anywhere, text twins, auto-filing, versions, the holding
 // space, privacy and deletion. Storage is the in-memory database (no Vercel
 // Blob in tests). All data is fictional.
+import { legacyCall } from "../lib/tool-names";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { zipSync, strToU8 } from "fflate";
@@ -48,7 +49,7 @@ function tools(user = "xander") {
   const reg = (n: string, _c: unknown, cb: (typeof cbs)[string]) => { cbs[n] = cb; };
   registerTools({ registerTool: reg } as never, user, { vault: "https://persona.example/vault/S" });
   return async (name: string, args: Record<string, unknown>) => {
-    const r = await pinned(() => cbs[name](args));
+    const r = await pinned(() => ((c) => cbs[c.name](c.args))(legacyCall(name, args)));
     return { text: r.content.map((c) => c.text ?? "").join("\n"), error: !!r.isError, content: r.content };
   };
 }

@@ -333,7 +333,7 @@ export function TeamSheet({ ws, openKey, isFlash, close }: { ws: Workspace; open
 
 export function IdeaDrawer({ idea, send, toast, close }: { idea: Idea; send: Send; toast: (t: string) => void; close: () => void }) {
   const [busy, setBusy] = useState(false);
-  const ask = `Make my ${idea.label.toLowerCase()} work a Persona System (task type ${idea.task_type}). Follow persona-build-system: call system_inputs first.`;
+  const ask = `Make my ${idea.label.toLowerCase()} work a Persona System (task type ${idea.task_type}). Follow persona-build-system: call system (what "inputs") first.`;
   const build = async () => {
     try { await navigator.clipboard.writeText(ask); toast("Copied ✓ Paste it in your AI"); }
     catch { prompt("Copy this into your AI:", ask); }

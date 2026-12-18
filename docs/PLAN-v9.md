@@ -41,14 +41,14 @@ Multiply five measured factors. Each has a number on /admin or in `tests/lean.te
 | # | Steal | Mechanism | Persona today | Build | Measure |
 |---|---|---|---|---|---|
 | P1 | Doesn't waste tokens | Small, unambiguous tool surface; no echoed boilerplate | 66.8k-character tool list; get_context repeated 1.8k of fixed text; the AI echoed a rationale template back | **Done (v9 P1).** Compact shapes, one copy of each, no template, how-to only for this run | Tool list −51%, fixed text −66% (SETUP.md table); budget guarded by `tests/lean.test.ts` |
-| P2 | Systems know how they work with other systems | Each System's output is an input to the next | Every run starts over: research is redone for the follow-up and the call prep | A System declares inputs it takes from another's latest output (the account brief from Research); get_context loads that artifact instead of asking for the work again | Research steps and tool calls per deliverable; minutes |
-| P3 | Understand why decisions were made, from a high vantage point | Aggregate decisions across runs into precedents with outcomes | Decisions sit on each run, never summed | 1-3 precedent lines in get_context: "For high-trust buyers, a borrowed-trust intro over a direct ask, 4 times: 3 meetings" | Share of drafts citing a precedent; fixes per draft on those runs vs others |
-| P4 | Prompts ask for more | Ask the 1-3 things only the user knows before drafting | `needs_from_you` comes after the draft | Ask-first turn from the System's `ask_first` and missing signals, skipped when known | Fixes per draft |
-| P5 | Every output unique | Compare each draft with the user's last sent outputs | No such check | Flag reused openers and sentences (n-gram overlap) in the pre-send check | Max overlap with past outputs; edits before sending |
-| P6 | Easier to read; you know where everything is | One map of the vault; a shorter card | Vault in three sections; card shows everything | A "where everything is" screen with counts; the card collapsed to 3 lines by default | Time to find 5 named things, first session |
-| P7 | Fewer moving parts | Fewer tools | 33 tools | Merge the build-a-System steps, the tidy steps and the file tools: ~12 tools. Halves the tool list again; prompts and cards need rewiring | Tool list ≤ 6k tokens |
+| P2 | Systems know how they work with other systems | Each System's output is an input to the next | Every run starts over: research is redone for the follow-up and the call prep | **Done.** `inputs_from` + `handoff` on Systems; packs linked (research → outbound → call prep → follow-up → proposal); get_context loads the latest handoff (≤90 days) instead of redoing the work | Research steps and tool calls per deliverable; minutes |
+| P3 | Understand why decisions were made, from a high vantage point | Aggregate decisions across runs into precedents with outcomes | Decisions sit on each run, never summed | **Done.** Decisions clustered by job + where + choice, scored by outcome; up to 3 precedent lines per run; vault **Precedents** list | Share of drafts citing a precedent; fixes per draft on those runs vs others |
+| P4 | Prompts ask for more | Ask the 1-3 things only the user knows before drafting | `needs_from_you` comes after the draft | **Done.** "Ask first" block (System ask, who it's for, one missing signal); answers kept per account and never asked twice | Fixes per draft |
+| P5 | Every output unique | Compare each draft with the user's last sent outputs | No such check | **Done.** 5-word shingles against the user's last 30 drafts; the card flags a reused opener or ≥2 sentences, with a Fix | Max overlap with past outputs; edits before sending |
+| P6 | Easier to read; you know where everything is | One map of the vault; a shorter card | Vault in three sections; card shows everything | **Done.** Map (`/`): one find box, every place with counts; the card shows 2 lines and folds the rest | Time to find 5 named things, first session |
+| P7 | Fewer moving parts | Fewer tools | 33 tools | **Done.** 33 → 13 tools (12 the AI sees): `save`, `vault`, `system` take `what`; old names still answer | Tool list ≤ 6k tokens |
 
-Order: P1 shipped. Next is not P2. Next is a week of real runs to get the baselines in section 2, then the build the data points at (P3 if fixes per draft are high, P2 if minutes are high).
+Order: the plan was P1, then a week of real runs for baselines, then whichever of P2/P3 the data pointed at. P2-P7 were built straight after P1 instead (founder call), so there are no before numbers for minutes or fixes per draft: /admin now records both, plus the v9 line (handoffs, precedents, asks, flagged drafts, fixes per draft with vs without a precedent or an ask). The first real week is the baseline and the test at once.
 
 ## 4. Positioning
 
@@ -66,4 +66,4 @@ Order: P1 shipped. Next is not P2. Next is a week of real runs to get the baseli
 ## Status
 
 - P1 lean protocol: built and tested (`tests/lean.test.ts` through the real MCP route; 206 unit tests; browser suites).
-- P2-P7: not started, waiting on the baselines from step 5.
+- P2-P7: built and tested (`tests/v9.test.ts`, `tests/lean.test.ts` 6; 215 unit tests; browser suites). Measured: tool list 22,072 characters (≈5.8k tokens, budget 6k), 13 tools; get_context for a cold email 1,379 characters. Not yet measured: minutes and fixes per draft on real work (section 5, step 3).
