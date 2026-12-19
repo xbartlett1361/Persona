@@ -2,7 +2,7 @@
 // its own key inside a Redis hash, so two saves at the same moment both land.
 // (Two edits to the SAME item at the same instant: the later one wins.)
 import { kv } from "./kv";
-import type { Workspace, Item, Account, Member, Run, Config, Note, FileRecord } from "./types";
+import type { Workspace, Item, Account, Member, Run, Config, Note, FileRecord, SystemRun, SendCheck } from "./types";
 import type { Vault } from "./v1";
 import { migrateV1, sampleWorkspace } from "./migrate";
 import { now } from "./util";
@@ -22,6 +22,9 @@ export async function keys() {
     runs: `${p}:runs`,
     notes: `${p}:notes`,
     files: `${p}:files`,
+    sysruns: `${p}:sysruns`, // v10: runs of scheduled Systems
+    checks: `${p}:send-checks`, // v10: check_before_send results (kept out of the workspace payload)
+    replay: `${p}:replay`, // v10: answers to writes that carried a dedupe_key
     fileText: `${p}:file-text`, // id -> text twin (kept out of the workspace payload)
     fileThumbs: `${p}:file-thumbs`, // id -> page-1 thumbnail (data URL)
     start: `${p}:demo-start`,
@@ -70,13 +73,14 @@ const byCreated = <T extends { createdAt: string }>(a: T, b: T) =>
 export async function loadWorkspace(): Promise<Workspace> {
   const K = await keys();
   const config = await ensureConfig();
-  const [items, accounts, members, runs, notes, files] = await Promise.all([
+  const [items, accounts, members, runs, notes, files, sysruns] = await Promise.all([
     kv().hgetall<Item>(K.items),
     kv().hgetall<Account>(K.accounts),
     kv().hgetall<Member>(K.members),
     kv().hgetall<Run>(K.runs),
     kv().hgetall<Note>(K.notes),
     kv().hgetall<FileRecord>(K.files),
+    kv().hgetall<SystemRun>(K.sysruns),
   ]);
   return {
     config,
@@ -86,6 +90,7 @@ export async function loadWorkspace(): Promise<Workspace> {
     runs: Object.values(runs).sort(byCreated),
     notes: Object.values(notes).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)),
     files: Object.values(files).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)),
+    sysruns: Object.values(sysruns).sort(byCreated),
   };
 }
 
@@ -102,7 +107,7 @@ export async function writeWorkspace(ws: Workspace): Promise<void> {
     await kv().hdel(K.fileText, id);
     await kv().hdel(K.fileThumbs, id);
   }
-  await kv().del(K.items, K.accounts, K.members, K.runs, K.notes, K.files);
+  await kv().del(K.items, K.accounts, K.members, K.runs, K.notes, K.files, K.sysruns);
   await Promise.all([
     kv().hsetMany(K.items, Object.fromEntries(ws.items.map((i) => [i.id, i]))),
     kv().hsetMany(K.accounts, Object.fromEntries(ws.accounts.map((a) => [a.slug, a]))),
@@ -110,6 +115,7 @@ export async function writeWorkspace(ws: Workspace): Promise<void> {
     kv().hsetMany(K.runs, Object.fromEntries(ws.runs.map((r) => [r.id, r]))),
     kv().hsetMany(K.notes, Object.fromEntries((ws.notes ?? []).map((n) => [n.id, n]))),
     kv().hsetMany(K.files, Object.fromEntries((ws.files ?? []).map((f) => [f.id, f]))),
+    kv().hsetMany(K.sysruns, Object.fromEntries((ws.sysruns ?? []).map((r) => [r.id, r]))),
   ]);
   await kv().set(K.config, ws.config);
 }
@@ -185,6 +191,28 @@ export async function putRun(r: Run) {
   const K = await keys();
   await ensureConfig(true);
   await kv().hset(K.runs, r.id, r);
+}
+export async function putSysRun(r: SystemRun) {
+  const K = await keys();
+  await ensureConfig(true);
+  await kv().hset(K.sysruns, r.id, r);
+}
+export async function putSendCheck(c: SendCheck) {
+  const K = await keys();
+  await kv().hset(K.checks, c.id, c);
+}
+export async function getSendCheck(id: string): Promise<SendCheck | null> {
+  const K = await keys();
+  return kv().hget<SendCheck>(K.checks, id);
+}
+// A write that carried a dedupe_key: its answer, so a retry replays instead of saving twice.
+export async function getReplay(key: string): Promise<unknown | null> {
+  const K = await keys();
+  return kv().hget(K.replay, key);
+}
+export async function putReplay(key: string, value: unknown) {
+  const K = await keys();
+  await kv().hset(K.replay, key, value);
 }
 export async function setConfig(patch: Partial<Config>) {
   const K = await keys();

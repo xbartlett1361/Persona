@@ -21,7 +21,7 @@ export const PERSONA_PROMPTS: BuiltInPrompt[] = [
     title: "Set up Persona from my work",
     description: "Turns your past work into standards, formulas, segments and plays, lets you correct it, then drafts for a real account.",
     args: [],
-    text: () => `Set up Persona from my work: the files, emails and notes I've attached, and any connected systems you can read. Work through these 8 steps in order. Never invent facts. Mark anything you inferred as (guess). Everything you save needs a source link: the file name or email subject it came from.
+    text: () => `Set up Persona from my work: the files, emails and notes I've attached, and any connected systems you can read. Work through these 9 steps in order. Never invent facts. Mark anything you inferred as (guess). Everything you save needs a source link: the file name or email subject it came from.
 
 1. Read and sort. Call Persona's get_context (task: "Set up Persona from my work") to see the grouping axes. List every piece I gave you, by type (proposal, cold email, sequence, battlecard, deck, playbook, template...) and by account. Call save_onboarding with only that inventory (plus connected, if you can read my CRM or email). Persona answers with my level (0 almost nothing, 1 scattered work, 2 a playbook or templates, 3 connected systems), the starter kit it picked, and what's missing to reach 3 pieces of one deliverable type. Ask me only for that. If Persona says level 0, jump to "Level 0" below.
 2. Standards. My voice and format as defaults with reasons ("Default: no exclamation marks, because they read as salesy to owners"), each with when it bends. Hard rules only from things I stated explicitly. No client names, numbers or results.
@@ -32,6 +32,7 @@ export const PERSONA_PROMPTS: BuiltInPrompt[] = [
 Save steps 2-6 in one save_onboarding call (share: "team" unless I say it's only mine). If Persona rejects anything, fix it and resend only those items.
 7. Teach back. Call show_learned_profile: formulas (one line each), voice, segments, plays and conflicts, each correctable, with a "Which wins?" choice for each conflict. Accept up to 3 corrections; each becomes a lesson and overrides what you extracted.
 8. Prove it. Ask me: "Who are you working on this week?" Research that account, save it with save_client_brief (signals marked known or guessed), call get_context with it, and draft its most common deliverable using the play Persona names. End with review_output so I get the receipt line and the Persona card.
+9. Goals. Ask me for 1-3 goals, each with a number and a date ("100 demos by March 31, from about 4,000 sends"). Save each with save_goal. Say Persona's math check out loud, and if it pushes back, tell me plainly and ask whether to change the number, the date or the plan. Its benchmarks are general, never my data.
 
 Level 0 (almost nothing to learn from): skip steps 3-6. Ask "Who are you working on this week?", draft from the starter kit for that real account, then save my first 3 corrections with save_onboarding (corrections). They become the formula and standards.
 
@@ -164,6 +165,25 @@ PERSONA_PROMPTS.push(
 4. Draft in the System's structure. Follow each decision as resolved; never drop one silently.
 5. End the draft with "What I need from you": at most 7 items, each saying where it goes.
 6. Call review_output with the run ID, the draft and the rationale.`,
+  },
+  {
+    id: "persona-make-runnable",
+    title: "Make a System run on a schedule",
+    description: "Turns one of your Systems into one that runs on its own (a scheduled task in your AI app). Persona keeps the spec, the history and what your answers teach it; nothing is ever sent for you.",
+    args: [{ name: "system", description: "The System's name", required: true }],
+    text: (a) => `Make my ${fill(a.system, "system")} System run on its own.
+
+1. Interview me with system_interview: these 5 questions, one at a time, each with buttons (options) plus a free answer:
+   - "When should it run?" options: "Mondays 8am", "Weekdays 9am", "Fridays 4pm", "Only when I ask". Also get my time zone.
+   - "What should it read besides Persona?" options: the connectors this chat has (Gmail, Calendar, CRM…), "Nothing else".
+   - "Where should the result land?" options: "A report", "Decisions for me (at most 5 cards)", "Drafts", "Tasks".
+   - "Should it message you?" options: "Only when something needs me", "No, the vault is enough".
+   - "Anything it must never do?" options: "No", plus a free answer. It always sends nothing outside (drafts only) and never stores pasted messages.
+2. Call make_runnable with the answers and the steps of one run (does). If a rule has a number, ask where it comes from; one with no source is saved as an assumption.
+3. Show me what it returns: the whole spec, the made-up example card and the "why this one?" exchange. Ask "Run it on a schedule?" Yes / Change.
+4. On Yes: check each connector it reads for real (list one draft, one event) and call schedule_system with what you verified and whether this app can make cloud tasks (host). Never mark a connector done because I said so.
+5. Create the scheduled task it returns, exactly: a cloud task, or a desktop task if it runs only on my computer or there's no cloud. If this app can't, give me the steps one at a time with "Looks right / Looks wrong?".
+6. End with the one line it gives you about "ask before acting" and read-only connections.`,
   },
   {
     id: "persona-migrate-playbook",

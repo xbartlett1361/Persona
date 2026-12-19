@@ -29,8 +29,16 @@ import { addPlace, moveKind, keepAsAccount } from "@/lib/projects";
 import { exportZip, skillName, suggestions, skipEntry } from "@/lib/systems";
 import { TASK_TYPES } from "@/lib/routing";
 import { PACKS, packView, installPack } from "@/lib/packs";
+import { answerCard, undoAuto, decideCandidate, setRunStatus, decideNumber } from "@/lib/run-actions";
 
 export const dynamic = "force-dynamic";
+
+// Who is acting in the vault: the member picked in Settings, if they're in this workspace.
+async function byOf(by?: string) {
+  const ws = await loadWorkspace();
+  const id = normalizeUser(by ?? "");
+  return ws.members.find((m) => m.id === id && m.status !== "left")?.id ?? ws.members.find((m) => m.status !== "left")?.id ?? "xander";
+}
 
 type Ctx = { params: Promise<{ secret: string }> };
 const deny = () => Response.json({ error: WRONG_SECRET }, { status: 403 });
@@ -107,7 +115,12 @@ type Body =
   | { action: "file.thumb"; id: string; dataUrl: string }
   | { action: "aiFiling"; on: boolean }
   | { action: "shortcuts"; mac?: string; ios?: string; chrome?: string }
-  | { action: "refresh" };
+  | { action: "refresh" }
+  | { action: "run.answer"; run: string; card: string; choice: "confirm" | "else" | "discard"; text?: string; by?: string }
+  | { action: "run.undo"; run: string; card: string; by?: string }
+  | { action: "run.lesson"; run: string; candidate: string; choice: "update" | "me" | "skip"; by?: string }
+  | { action: "run.status"; system: string; do: "pause" | "resume" | "retire" | "keep"; local?: boolean; by?: string }
+  | { action: "run.number"; system: string; number: string; do: "use_observed" | "keep" | "source"; source?: string; by?: string };
 
 async function postImpl(req: Request, { params }: Ctx) {
   if (!currentAccess()) return deny();
@@ -392,6 +405,12 @@ async function postImpl(req: Request, { params }: Ctx) {
         }, "manual");
         break;
       }
+      // v10: the same actions the run tools use, as the person viewing the vault.
+      case "run.answer": await answerCard(await byOf(body.by), body.run, body.card, body.choice, body.text); break;
+      case "run.undo": await undoAuto(await byOf(body.by), body.run, body.card); break;
+      case "run.lesson": await decideCandidate(await byOf(body.by), body.run, body.candidate, body.choice); break;
+      case "run.status": await setRunStatus(await byOf(body.by), body.system, body.do, body.local); break;
+      case "run.number": await decideNumber(await byOf(body.by), body.system, body.number, body.do, body.source); break;
       case "lesson.fromRun": {
         // A correction to a line of a run's rationale becomes a lesson.
         const ws = await loadWorkspace();

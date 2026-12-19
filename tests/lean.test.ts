@@ -43,7 +43,8 @@ test("lean 1. the tool surface stays under budget: no $schema lines, one copy of
   const all = JSON.stringify(tools);
   // Before v9: 66,764 characters (~17.6k tokens) and 33 tools in every chat with Persona on.
   // v9 P1: 33,433. v9 P7: 23 small tools fold into save / vault / system. Budget now: 23,000 (~6k tokens).
-  assert.ok(all.length < 23_000, `tools/list is ${all.length} characters`);
+  // v9 P7: 22,072. v10 adds 11 run actions (runnable … number, save goal, dedupe_key): +1.3k, so 23,500.
+  assert.ok(all.length < 23_500, `tools/list is ${all.length} characters`);
   assert.ok(tools.length <= 13, `${tools.length} tools`);
   assert.ok(tools.filter((t) => !(t as { _meta?: { ui?: { visibility?: string[] } } })._meta?.ui?.visibility?.every((v) => v === "app")).length <= 12, "12 the AI sees");
   assert.ok(!all.includes("json-schema.org"), "no $schema line on any tool");

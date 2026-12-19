@@ -15,11 +15,26 @@
 //   Reused lines         drafts flagged for repeating a past draft (opener, 2+ sentences or 30%+).
 import type { Workspace, Run } from "./types";
 import { weekly, weekOf, correctionsFor, isDraft } from "./brain";
+import { missedRuns } from "./runs";
 
 export type WeekRow = { week: string; runs: number; drafts: number; corrections: number; perDraft?: number; reused: number };
 export type Split = { with?: number; without?: number }; // fixes per draft, each side only when it has a draft
 export type V9Metrics = { handoffs: number; precedents: number; asked: number; drafts: number; flagged: number; byPrecedent: Split; byAsk: Split };
-export type StageMetrics = { activeWeeks: number; weeks: WeekRow[]; firstCardMinutes?: number; v9: V9Metrics };
+// v10: Systems that run. Sent unchecked and missed are owner problems: they show here in red.
+export type V10Metrics = { systems: number; runs: number; quiet: number; auto: number; undone: number; unchecked: number; missed: number };
+export type StageMetrics = { activeWeeks: number; weeks: WeekRow[]; firstCardMinutes?: number; v9: V9Metrics; v10: V10Metrics };
+export function v10Metrics(ws: Workspace, now = Date.now()): V10Metrics {
+  const runs = (ws.sysruns ?? []).filter((r) => r.finishedAt);
+  const systems = ws.items.filter((i) => i.type === "built_system" && i.system?.run);
+  const cards = runs.flatMap((r) => r.cards);
+  return {
+    systems: systems.length, runs: runs.length,
+    quiet: runs.filter((r) => !r.cards.some((c) => c.status === "open") && !r.notified).length,
+    auto: cards.filter((c) => c.status === "auto").length, undone: cards.filter((c) => c.status === "undone").length,
+    unchecked: runs.filter((r) => r.sent_unchecked).length,
+    missed: systems.reduce((n, i) => n + missedRuns(i, ws.sysruns ?? [], now).length, 0),
+  };
+}
 
 const avg = (ws: Workspace, runs: Run[]) => (runs.length ? Math.round((runs.reduce((n, r) => n + correctionsFor(ws, r).total, 0) / runs.length) * 10) / 10 : undefined);
 function split(ws: Workspace, drafts: Run[], has: (r: Run) => boolean): Split {
@@ -63,5 +78,5 @@ export function stageMetrics(ws: Workspace, meta: { createdAt: string; kind: str
   const first = runs.filter((r) => r.review || (r.drafts ?? 0) > 0).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
   const firstCardMinutes = first && meta.kind !== "mine" ? Math.max(0, Math.round((Date.parse(first.createdAt) - Date.parse(meta.createdAt)) / 60_000)) : undefined;
   const all = [...rows.values()].sort((a, b) => b.week.localeCompare(a.week));
-  return { activeWeeks: all.filter((w) => w.runs > 0).length, weeks: all.slice(0, opts.weeks ?? 6), firstCardMinutes, v9: v9Metrics(ws) };
+  return { activeWeeks: all.filter((w) => w.runs > 0).length, weeks: all.slice(0, opts.weeks ?? 6), firstCardMinutes, v9: v9Metrics(ws), v10: v10Metrics(ws) };
 }

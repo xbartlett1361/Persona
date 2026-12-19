@@ -3,6 +3,7 @@
 // the few things you touch most; tap the card for everything in it (a sheet). What waits for a yes sits on top
 // (To review), only while something waits. Everything else lives in Settings.
 import { useState } from "react";
+import { runWaiting } from "./Runs";
 import type { Workspace, Item, Account, Run, Member } from "@/lib/types";
 import type { Preview } from "@/lib/systems";
 import { visibleSystems, outcomeOf } from "@/lib/systems";
@@ -96,7 +97,10 @@ export function ReviewStrip({ ws, ideas, suggestion, openKey, isFlash }: { ws: W
   const other = inboxCount(ws) - lessons - files - notes - places;
   const label = accountLabel(ws).toLowerCase();
   const hot = rows.some((r) => isFlash(r.key));
-  const chips: { key: string; text: string; tone: "amber" | "violet"; open: string; id: string }[] = [
+  // v10: a System that runs and has something waiting (cards, lessons, a number, a missed run) opens its drawer.
+  const running = ws.items.filter((i) => i.type === "built_system" && i.system?.run && i.status === "active").map((i) => ({ i, w: runWaiting(ws, i) })).filter((x) => x.w.n || x.w.unchecked.length);
+  const chips: { key: string; text: string; tone: "amber" | "violet" | "red"; open: string; id: string }[] = [
+    ...running.map(({ i, w }) => ({ key: `run:${i.id}`, text: w.unchecked.length ? `${i.system!.name}: sent unchecked` : w.missed.length && !w.cards.length ? `Missed: ${w.missed[0].label}` : `${i.system!.name}: ${w.n} to review`, tone: (w.unchecked.length ? "red" : "violet") as "red" | "violet", open: `item:${i.id}`, id: "run" })),
     ...ideas.map((x) => ({ key: `idea:${x.task_type}`, text: `System idea: ${x.label}`, tone: "violet" as const, open: `idea:${x.task_type}`, id: "idea" })),
     ...(lessons ? [{ key: "lessons", text: `${lessons} lesson${lessons === 1 ? "" : "s"}`, tone: "amber" as const, open: "inbox", id: "lessons" }] : []),
     ...(files ? [{ key: "files", text: `${files} file${files === 1 ? "" : "s"}`, tone: "amber" as const, open: "inbox", id: "files" }] : []),
@@ -106,7 +110,7 @@ export function ReviewStrip({ ws, ideas, suggestion, openKey, isFlash }: { ws: W
     ...(suggestion ? [{ key: "grouping", text: "New grouping", tone: "amber" as const, open: "grouping", id: "grouping" }] : []),
   ];
   if (!chips.length) return null;
-  const n = ideas.length + inboxCount(ws) + (suggestion ? 1 : 0);
+  const n = ideas.length + inboxCount(ws) + (suggestion ? 1 : 0) + running.reduce((k, x) => k + Math.max(1, x.w.n), 0);
   return (
     <section className={`review ${hot ? "flash" : ""}`} aria-label="To review" data-testid="review">
       <h2>To review <span className="count">{n}</span></h2>

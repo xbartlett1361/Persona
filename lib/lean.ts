@@ -37,7 +37,9 @@ const fail = (text: string) => ({ content: [{ type: "text" as const, text }], is
 // Every tool: the root schema without $schema (one URL per tool the AI never needs), old names in its
 // description and answers translated, and the 23 small tools folded into save / vault / system.
 type Registrar = { registerTool: (name: string, config: Config, cb: never) => unknown };
-export function leanServer<S extends Registrar>(server: S): S {
+// v10: every write may carry dedupe_key; a retry with the same key gets the first answer back instead of saving twice.
+export type ReplayStore = { get: (key: string) => Promise<unknown | null>; put: (key: string, value: unknown) => Promise<void> };
+export function leanServer<S extends Registrar>(server: S, opts: { replay?: ReplayStore } = {}): S {
   const members: Record<string, { schema?: z.ZodType; cb: Cb }> = {};
   const registered = new Set<Group>();
   const register = (name: string, config: Config, cb: Cb) =>
@@ -53,11 +55,19 @@ export function leanServer<S extends Registrar>(server: S): S {
     // Field names only (their shapes are in the description), so a strict client still passes them through.
     const fields = Object.fromEntries([...new Set(Object.values(g.members).flatMap((old) =>
       Object.keys((members[old]?.schema as unknown as { shape?: object })?.shape ?? {})))].map((k) => [k, z.unknown().optional()]));
+    const writes = !g.annotations.readOnlyHint;
     register(tool, {
       title: g.title, description: g.description, annotations: g.annotations,
-      inputSchema: z.looseObject({ what: z.enum(whats), ...fields }),
+      inputSchema: z.looseObject({ what: z.enum(whats), ...fields, ...(writes ? { dedupe_key: z.unknown().optional() } : {}) }),
     }, async (args, extra) => {
       const { what, ...rest } = args;
+      const key = writes && opts.replay && typeof rest.dedupe_key === "string" && rest.dedupe_key.trim() ? `${tool}:${String(what)}:${rest.dedupe_key.trim().slice(0, 120)}` : undefined;
+      if (key) { const was = await opts.replay!.get(key).catch(() => null); if (was) return was; }
+      const out = await run(String(what), rest, extra);
+      if (key && !(out as { isError?: boolean })?.isError) await opts.replay!.put(key, out).catch(() => undefined);
+      return out;
+    });
+    const run = async (what: string, rest: Record<string, unknown>, extra: unknown) => {
       const old = (g.members as Record<string, string>)[String(what)];
       const m = old ? members[old] : undefined;
       if (!m) return fail(`${tool}: what must be one of ${whats.join(", ")}.`);
@@ -67,7 +77,7 @@ export function leanServer<S extends Registrar>(server: S): S {
         return fail(`${tool} (what "${what}") needs ${needs(m.schema)}. ${issues}`);
       }
       return m.cb(parsed.data as Record<string, unknown>, extra);
-    });
+    };
   };
 
   return new Proxy(server, {

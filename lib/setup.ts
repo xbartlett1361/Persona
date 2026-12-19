@@ -537,6 +537,7 @@ export function setupReply(plan: SetupPlan, items: Item[], accounts: Acct[], blo
     out.push(
       `Next: call show_learned_profile so the user can check formulas, voice, segments, plays and conflicts (each conflict has a "Which wins?" choice). Accept up to ${LIMITS.corrections} corrections (correct_profile): they override what was extracted.`,
       `Then ask "${WEEK_QUESTION}", research that account, call get_context with it (it names the play), and draft its most common deliverable using the play, ending with review_output (the receipt line and the Persona card).`,
+      "Last, ask for 1-3 goals, each with a number and a date, and save each with save_goal: say its math check out loud.",
     );
   }
   return out.filter((l, i, a) => l !== "" || (i > 0 && a[i - 1] !== "")).join("\n").trim();

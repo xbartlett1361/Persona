@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildContext, canSeeAccount } from "./context";
 import { ownerLog } from "./ownerlog";
-import { loadWorkspace, putItem, putAccount, putRun, putNote, logError, setConfig, deleteItem } from "./repo";
+import { loadWorkspace, putItem, putAccount, putRun, putNote, logError, setConfig, deleteItem, getReplay, putReplay } from "./repo";
 import { resolveAccount, normalizeSection, slugify, newId, now } from "./util";
 import { linkAccount } from "./linking";
 import { isUnavailable, RETRY } from "./db";
@@ -28,6 +28,7 @@ import { planSetup, setupReply, LIMITS, type SetupIn } from "./setup";
 import { partKeys, withCorrections } from "./model";
 import { registerAppTool, registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { CARD, LEGACY_CARD, CARD_NOTE, cardHtml, type SaveData, reviewData, reviewText, mergeReview, learnedProfile, profileText, correctionBody, type CardKind } from "./cards";
+import { registerRunTools } from "./run-tools";
 import { registerSystemTools } from "./system-tools";
 import { shaped, shapedList, leanServer } from "./lean";
 import { renameRefs } from "./tool-names";
@@ -165,7 +166,7 @@ const specRef = shaped(z.union([specObj, z.string()]), "The rule's spec, shaped 
 const monthYear = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", year: "numeric" });
 
 export function registerTools(mcp: McpServer, user: string, opts: ToolOptions = {}) {
-  const server = leanServer(mcp);
+  const server = leanServer(mcp, { replay: { get: (k) => getReplay(`${user}:${k}`), put: (k, v) => putReplay(`${user}:${k}`, v) } });
   // The card resources (ui://persona/<version>/...), served as MCP Apps HTML.
   // The save box uploads straight to Persona, so its card may connect to this deployment.
   const origin = opts.vault ? new URL(opts.vault).origin : undefined;
@@ -180,11 +181,13 @@ export function registerTools(mcp: McpServer, user: string, opts: ToolOptions = 
     }
   }
 
-  registerSystemTools(server, user, opts, {
+  const helpers = {
     safely, writing, card,
-    reject: (m) => new Rejected(m),
-    readOnly: async (u) => !!(await loadWorkspace().then((ws) => ws.members.find((x) => x.id === u)?.readOnly).catch(() => false)),
-  });
+    reject: (m: string) => new Rejected(m),
+    readOnly: async (u: string) => !!(await loadWorkspace().then((ws) => ws.members.find((x) => x.id === u)?.readOnly).catch(() => false)),
+  };
+  registerSystemTools(server, user, opts, helpers);
+  registerRunTools(server, user, helpers);
 
   server.registerTool(
     "get_context",

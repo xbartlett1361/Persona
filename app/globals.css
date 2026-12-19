@@ -1047,3 +1047,38 @@ select option { background: #16161c; color: #fff; }
 .precedents { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .precedents li { display: grid; gap: 2px; }
 .precedents .r-meta { opacity: .6; font-size: 13px; }
+
+/* ---------- v10: Systems that run (drawer panel, run cards, missed, streak) ---------- */
+.rchip.red { box-shadow: inset 0 0 0 1.5px var(--err), 0 0 12px rgba(255, 138, 122, .18); }
+.run-panel { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 10px 0 12px; margin: 0 0 12px; display: grid; gap: 10px; }
+.run-panel .sys-line { margin: 0; }
+.run-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.run-card { background: var(--cloud); border-radius: 12px; padding: 12px; box-shadow: inset 0 0 0 1.5px var(--violet), 0 0 14px var(--violet-soft); }
+.run-card.auto, .run-card.lesson { box-shadow: inset 0 0 0 1px var(--line2); }
+.run-card-title { margin: 0; font-weight: 700; font-size: 17px; overflow-wrap: anywhere; }
+.run-card-meta { margin: 4px 0 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.run-card-meta:empty { display: none; }
+.run-basis { margin: 6px 0 0; font-size: 15px; }
+.run-facts { margin: 6px 0 0; font-size: 15px; }
+.run-facts > summary { cursor: pointer; list-style: none; }
+.run-facts > summary::-webkit-details-marker { display: none; }
+.run-facts ul { margin: 6px 0 0; padding-left: 18px; }
+.run-card .row-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.run-ask { margin-top: 10px; display: grid; gap: 8px; }
+.run-ask label { display: grid; gap: 6px; font-size: 15px; font-weight: 600; }
+.run-ask input { min-height: var(--tap); border-radius: 10px; border: 0; padding: 0 12px; background: var(--paper); color: var(--ink); font: inherit; box-shadow: inset 0 0 0 1px var(--line2); }
+.run-missed { border-radius: 12px; padding: 10px 12px; box-shadow: inset 0 0 0 1.5px var(--amber), 0 0 12px var(--amber-soft); }
+.run-missed p { margin: 0 0 6px; }
+.run-missed details { font-size: 15px; margin-bottom: 8px; }
+.run-missed ul { margin: 4px 0 0; padding-left: 18px; }
+.run-red { color: var(--err); font-weight: 700; margin: 0; }
+.run-quiet, .run-streak { margin: 0; font-size: 15px; }
+.run-panel > .row-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.run-local { display: inline-flex; gap: 8px; align-items: center; font-size: 15px; min-height: var(--tap); }
+.run-local input { width: 20px; height: 20px; }
+.run-card .row-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.run-card .row-actions .btn { width: 100%; padding: 0 10px; }
+.run-card .row-actions .btn[data-act="confirm"], .run-card .row-actions .btn:only-child { grid-column: 1 / -1; }
+.run-card.lesson .row-actions { grid-template-columns: 1fr 1fr 1fr; }
+.run-card.lesson .row-actions .btn { grid-column: auto; }
+.run-card-meta .badge { font-size: 14px; padding: 1px 8px; }

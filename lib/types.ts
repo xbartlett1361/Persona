@@ -92,13 +92,91 @@ export type SystemSpec = {
   evals: SysEval[];
   automation_hint: { step: string; mode: "fixed" | "AI" | "human" }[];
   provenance: { runs: string[]; examples: string[]; interview: { q: string; a: string }[]; migrated_from?: string[] };
-  changelog: { version: number; diff: string; at: string }[];
+  changelog: { version: number; diff: string; at: string; why?: string }[]; // why: v10, the reason in one line
   uses?: number;
   tests?: { at: string; run: string; passed: number; total: number; misses: string[] }[]; // backtests
   pack?: string; // v8: the System pack it was installed from
   inputs_from?: { system: string; use: string }[]; // v9: other Systems whose latest output for this account this one reads
   handoff?: string; // v9: what this System passes on to the next one ("the brief: trigger, people, first move")
+  run?: RunSpec; // v10: how it runs on its own (schedule, reads, lands, notify, never)
+  goal?: string; // v10: the goal id it serves
+  metric?: GoalMetric; // v10: the outcome that scores it
+  numbers?: SysNumber[]; // v10: every number in its rules, with a source or marked as an assumption
+  always_raise?: string[]; // v10: card kinds never decided alone (after an undo)
+  suppress?: SysSuppress[]; // v10: card kinds not to raise under a condition (from a Discard the user turned into an Update)
+  memory?: { text: string; source?: string; ref?: string; at: string }[]; // v10: what a run keeps for the next one (summaries, never pasted messages)
 };
+
+// ---------- v10: Systems that run ----------
+// Persona stores the System, its run history and what it learned; the user's own AI and scheduler do the running.
+export type RunLands = "report" | "decisions" | "drafts" | "tasks";
+export type RunSpec = {
+  trigger: string; // "Mondays 8am" or "on_request"
+  tz?: string; // IANA zone, e.g. "America/New_York"
+  slots?: { days: number[]; hour: number; minute: number }; // parsed from trigger (0 = Sunday)
+  reads: string[]; // "Persona" plus named connectors
+  does: string[]; // the steps of one run
+  lands: RunLands;
+  notify: "vault_only" | "one_message_when_needed";
+  never: string[]; // always the two defaults, plus the user's own
+  local_only?: boolean; // "Run only on my computer": a desktop task, never cloud
+  status: "draft" | "active" | "paused" | "retired";
+  scheduled_at?: string; // when the user said Yes (missed runs count from here)
+  connectors?: { name: string; ok: boolean; how?: string; blocks?: string; at: string }[]; // verified, not "done"
+};
+export type SysNumber = { id: string; text: string; value: number; unit?: string; name: string; where: string; source?: string; assumption: boolean; proposed?: { value: number; runs: number; at: string } };
+export type SysSuppress = { kind: string; when: string; metric?: string; op?: ">" | "<"; value?: number; version: number };
+export type GoalMetric = "replies" | "meetings" | "wins" | "runs";
+export type Goal = { id: string; name: string; metric: GoalMetric; target: number; by: string; start: string; from?: number; from_what?: string; check?: string; owner: string };
+
+export type CardChoice = "confirm" | "else" | "discard";
+export type RunCard = {
+  id: string;
+  key: string; // kind + title, normalized: the same item on a later run
+  kind: string; // "pause variant", "raise volume"…: autonomy and lessons are per kind
+  title: string; // the thing itself
+  facts: string[]; // 2-3
+  goal_effect?: string;
+  reversible: boolean;
+  account?: string;
+  big_account?: boolean;
+  deadline?: string; // ISO date
+  numbers?: { name: string; value: number; normal?: [number, number] }[];
+  based_on?: string[]; // decision ids
+  assumption?: boolean; // built on a number marked as an assumption
+  age: number; // 1 = first run it appeared
+  status: "open" | "quiet" | "auto" | "answered" | "undone" | "dropped" | "suppressed";
+  answer?: { choice: CardChoice; text?: string; by: string; at: string };
+  auto?: { choice: CardChoice; basis: string; at: string };
+  raised?: string; // why it wasn't decided alone ("big account", "deadline this week")
+};
+export type LessonCandidate = { id: string; card: string; kind: string; choice: CardChoice; rule: string; spec: RuleSpec; suppress?: Omit<SysSuppress, "version">; status: "open" | "updated" | "me" | "skipped"; at: string };
+export type SystemRun = {
+  id: string;
+  system: string; // item id
+  name: string;
+  version: number;
+  user: string;
+  trigger: "schedule" | "on_request" | "retry";
+  dedupe_key?: string;
+  finish_key?: string;
+  startedAt: string;
+  finishedAt?: string;
+  headline?: string;
+  summary?: string;
+  ask_kind?: "report" | "question" | "decision" | "blocked";
+  needs_you: { text: string; key: string; age: number; status: "open" | "quiet" | "dropped" | "done" }[];
+  cards: RunCard[];
+  sent: { what: string; to?: string; check_id?: string; checked: boolean }[];
+  sent_unchecked?: boolean;
+  assumptions: string[];
+  metrics?: Record<string, number>;
+  notified?: boolean;
+  candidates?: LessonCandidate[];
+  goal_status?: "on_track" | "at_risk";
+  createdAt: string;
+};
+export type SendCheck = { id: string; system: string; user: string; at: string; pass: boolean; misses: string[]; words: number };
 
 // A process trace: how a deliverable was made (review_output's process). Stored on the run, never shown raw.
 export type ProcessTrace = {
@@ -199,6 +277,7 @@ export type Account = {
   sources?: string[]; // where the brief and signals came from
   kind?: "project"; // a project (class, side project, personal work): brief, files, lessons, examples; no signals or plays
   kindChecked?: boolean; // someone answered "account or project?" for it (the one-time check)
+  big?: boolean; // v10: a big account: a card about it is always raised, never decided alone
 };
 
 // A name Persona didn't know: asked once, never created silently.
@@ -300,6 +379,7 @@ export type Config = {
   level?: 0 | 1 | 2 | 3; // what onboarding found: 0 almost nothing · 1 scattered work · 2 playbook or templates · 3 connected systems
   systemSkips?: Record<string, { at: string; runs: number }>; // "Make this a system?" skipped: held until 2 more runs of that task type
   systemDrafts?: { id: string; by: string; at: string; system: SystemSpec; scope: Scope; dryRun: string; replaces?: string; migration?: boolean; replacedBy?: string; savedAs?: string }[]; // dry-run, waiting for Save (replacedBy/savedAs: kept so an older card can say why it can't save)
+  goals?: Goal[]; // v10: 1-3 goals with numbers and dates
   createdAt: string;
 };
 
@@ -311,6 +391,7 @@ export type Workspace = {
   runs: Run[];
   notes?: Note[]; // captured from the browser extension or the Mac shortcut
   files?: FileRecord[]; // saved files (originals in blob storage, text twins in the database)
+  sysruns?: SystemRun[]; // v10: runs of scheduled Systems (start_run → finish_run)
 };
 
 // ---------- files ----------

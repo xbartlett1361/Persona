@@ -46,6 +46,7 @@ export function MapDrawer({ ws, viewer, openKey, close }: { ws: Workspace; viewe
     ] },
     { title: "What it did", places: [
       { id: "runs", label: "Runs", n: ws.runs.length, what: "Every task: what loaded, the card, the outcome", open: () => openKey("runs") },
+      { id: "sysruns", label: "System runs", n: (ws.sysruns ?? []).length, what: "Scheduled runs: headlines, cards, what was decided for you", open: sys("systems") },
       { id: "precedents", label: "Precedents", n: precedents.length, what: "Decisions that repeat, and how they went", open: () => openKey("precedents") },
       { id: "handoffs", label: "Handoffs", n: handoffs, what: "Work passed to the next job on an account", open: () => openKey("runs") },
     ] },

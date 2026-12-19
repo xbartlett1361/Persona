@@ -204,6 +204,13 @@ export function checkText(ws: Workspace, user: string, text: string, account?: s
   return check(ws, lessons, text, { taskTypes: ["cold_email", "email"], account: a ? { slug: a.slug, name: a.name, group: a.group, brief: a.brief, kind: a.kind } : undefined }).misses;
 }
 
+// v10 check_before_send: the lessons this person would get for the System's kind of job, scoped by applies_when.
+export function checkForSystem(ws: Workspace, user: string, text: string, taskTypes: string[], account?: string): Miss[] {
+  const lessons = ws.items.filter((i) => live(i) && canSee(ws, i, user, account));
+  const a = account ? ws.accounts.find((x) => x.slug === account) : undefined;
+  return check(ws, lessons, text, { taskTypes, account: a ? { slug: a.slug, name: a.name, group: a.group, brief: a.brief, kind: a.kind } : undefined }).misses;
+}
+
 // "Breaks 1 lesson: price on page 1. Fix?"
 export function short(title: string): string {
   const s = title.trim().replace(/\.$/, "").replace(/^(put|keep|always|make sure to|make sure|remember to)\s+/i, "").replace(/^(the)\s+/i, "");

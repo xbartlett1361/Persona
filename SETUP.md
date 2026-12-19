@@ -201,6 +201,14 @@ I use Persona (a connected MCP tool) as my shared memory for work.
 | `system` · `test` | Backtest: the System resolved for a past run's account, its checks numbered, and the original output to compare with. Read-only. |
 | `system` · `grade` | Scores the backtest draft: countable checks verified by Persona, judgment ones by the AI. Answers "Matches your original on 9/10 checks. Misses: …" and keeps the result on the System. |
 | `system` · `approve` | The migration card's **Approve**: saves them all and keeps the old sections as read-only reference. |
+| `system` · `runnable` | v10. Turns a System into a run spec: `trigger` (a schedule like "Sundays 11am" with a time zone, or on request), `reads` (Persona first), `does`, `lands` (report, decisions as ≤5 cards, drafts or tasks), `notify` (vault only, or one message when needed) and `never` (two defaults that can't be removed: drafts only, no pasted messages). Answers with the spec, a made-up example card and a two-turn "why this one?". |
+| `system` · `schedule` | v10. After the user says **Yes**: checks each connector the spec reads (and says what a missing one blocks), then returns `scheduled_task` {name, prompt, schedule}. The prompt holds only the System ID. Also pause, resume, retire and "Run only on my computer". |
+| `system` · `status` | v10. Where a runnable System stands: spec, last runs, streak, missed runs. Read-only. |
+| `system` · `start` | v10. Called first by a scheduled run. The brief: the spec, every card answered since the last run with the user's reason, open cards with their age, what to always raise and never raise again, numbers with their source, the goal. |
+| `system` · `finish` | v10. Called last. Takes the headline and up to 5 cards (each with a `dedupe_key`). Persona decays old cards, auto-decides the ones it has earned, refuses pasted messages, marks sends without a passing check as **sent unchecked**, and says whether to message the user (quiet by default). |
+| `system` · `check_send` | v10. `check_before_send` for a System's draft: the team's checks plus the System's. A send without a passing check shows in red. |
+| `system` · `answer` / `undo` / `lesson` / `number` | v10. The vault's card buttons from chat: Confirm / Something else / Discard, Undo an auto-decision, Update / Me / Skip on a lesson candidate, and use / keep / source a number. |
+| `save` · `goal` | v10. 1-3 goals with numbers and dates. Persona checks the math out loud against general benchmarks and pushes back when it doesn't add up. |
 
 ### Prompts (in the connector's menu and the vault)
 
@@ -208,7 +216,7 @@ Ten built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick 
 
 | Prompt | What it does |
 |---|---|
-| `persona-setup` | 8 steps from the files you attach: read and sort (level and kit), standards, formulas worked backward, accounts and signals, segments and plays (the divergence test), reconcile conflicts, teach back, then a real draft for this week's account using its play. Level 0 (almost nothing to learn from) goes straight to draft-and-correct. Never invents facts; guesses are marked. |
+| `persona-setup` | 9 steps from the files you attach: read and sort (level and kit), standards, formulas worked backward, accounts and signals, segments and plays (the divergence test), reconcile conflicts, teach back, then a real draft for this week's account using its play. Level 0 (almost nothing to learn from) goes straight to draft-and-correct. Never invents facts; guesses are marked. |
 | `persona-research-client` | What they sell, to whom and at what price; news, hiring, launches; buyer vs user; proof points; likely bottleneck; every axis. Saves the brief, runs `vault` (what "diagnosis"), names the group and the closest past account. |
 | `persona-process-notes` | Captured notes → rules or skills via the review card; drops fluff and duplicates; flags conflicts; marks each note processed. |
 | `persona-find-my-30` | Up to 3 parts of your work that aren't taste, as "Your 30%" in the card. |
@@ -218,6 +226,7 @@ Ten built-in prompts. In Claude: the chat's **+** menu → **Persona** → pick 
 | `persona-build-system` | **Build a System** for a job: inputs → interview card (≤5 questions) → compile → strip client names and numbers → self-test → dry run → Save. |
 | `persona-run-system` | **Run a System** for an account: get_context, ask-first questions, research at the right depth, the draft ending with "What I need from you", then the review card. |
 | `persona-migrate-playbook` | **Make Systems from my playbook.** Reads the numbered playbook, proposes Systems with no rule lost, shows one card to approve. |
+| `persona-make-runnable` | **Make this System run** (v10): five questions, one at a time, with buttons (when, what it reads, what lands, how you hear, what it must never do) → the spec, an example card and a "why this one?" → **Run it on a schedule?** Yes / Change → connector check → the scheduled task. Ends with the one-line warning: sends without a check show in red. |
 
 Add your own under **Team → Prompts → + Add a prompt** (for the team or just you). They show in the connector's menu too (team ones for everyone, personal ones only for you).
 
@@ -551,6 +560,19 @@ What changed for the person using it, and where to see it:
 - **Map (P6).** Top bar **Map** (or press `/`): one find box across everything and every place with its count. The review card shows the receipt and 2 lines; the rest is under **More**.
 - **Fewer tools (P7).** 33 → 13. See "The tools" above. The 23 old names still work.
 - **Measure it.** /admin shows a v9 line per workspace once there are drafts: handoffs, precedents, asks, flagged drafts, and fixes per draft with vs without a precedent or an ask.
+
+### v10: Systems that run, answer back and earn trust
+
+Plan and conflicts: [docs/PLAN-v10.md](docs/PLAN-v10.md). Persona is still the brain, not the engine: it stores the spec, the answers and the state; the run happens in a scheduled task (cloud by default, your computer as fallback).
+
+- **Make it runnable.** In the vault, a System → ⋯ → **Make it run** (copies the prompt), or the `persona-make-runnable` prompt in the connector menu. Five questions, the spec, an example card, **Run it on a schedule?** Yes creates a scheduled task whose prompt is only `Run my Persona System <id>…`. Edit the spec and the task picks it up next run; no prompt to re-paste.
+- **A run.** `system` (what "start") hands over the brief; the work happens; `system` (what "finish") saves the headline and ≤5 cards. A run with nothing new is quiet: no message, just the vault. Every write takes a `dedupe_key`, so a retried run doesn't double anything.
+- **Cards that teach.** Each card: **Confirm** / **Something else** (a reason) / **Discard**. An answer with a reason becomes a lesson candidate scoped to that System and card kind: **Update** (the System, version +1, with a one-line why like "v4: you discarded 3 "follow-up" cards when bounce was over 2%"), **Me** or **Skip**.
+- **Earned autonomy.** A card kind is decided for you only when the action is reversible, your last 3 answers to it were the same, and nothing is unusual (a big account, a deadline within 7 days, a number out of its normal range). **Undo** reopens it, makes that kind always ask, and saves why. 5 clean runs in a row make a System eligible for unattended runs. Sending is never automatic.
+- **Missed runs and decay.** No start within 2 hours of a due time shows **Missed: Sunday 11am** with likely causes and **Run it now**. An unanswered card says "(2nd run)", moves to a quiet **Still open** line after 3 runs, and drops after 5 unless it's past a deadline.
+- **Numbers and goals.** A number without a source is marked *assumption*; after 4 runs Persona proposes your observed number. Goals (1-3, with dates) get their math checked against general benchmarks, and every headline says on track or at risk.
+- **Sent unchecked.** A send without a passing `check_send` is marked in red in the System's drawer and counted on /admin.
+- **/admin** shows a v10 line: runnable Systems, runs, quiet runs, auto-decisions, undos, sent unchecked, missed.
 
 ## Decisions made (and why)
 

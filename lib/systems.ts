@@ -193,12 +193,17 @@ export function parseSystem(input: SystemInput | undefined, ws: Workspace, prev?
     const n = names.find((x) => nameRe(x).test(text));
     if (n) { errors.push(`${at} names a client ("${n}"): abstract it ("the client", "a high-trust owner")`); break; }
   }
-  for (const { at, text } of readable(sys)) {
+  for (const { at, text: raw } of readable(sys)) {
+    // v10: a threshold in a decision ("when bounce is over 2%") is an operating line, not a client fact; it's
+    // tracked in numbers with a source or marked as an assumption. Currency and big figures stay out.
+    const text = /^decisions\[\d+\]\.(rule|why)$/.test(at) ? raw.replace(THRESHOLD, "") : raw;
     const num = text.match(CURRENCY)?.[0] ?? text.match(PERCENT)?.[0] ?? bigNumbers(text)[0];
     if (num) { errors.push(`${at} has a client number ("${num.trim()}"): use a placeholder like [$X] or describe it`); break; }
   }
   return errors.length ? { errors } : { system: sys, errors: [] };
 }
+
+export const THRESHOLD = /\b(over|above|under|below|at least|at most|more than|less than|greater than|fewer than|exceeds?|tops?|reaches|hits)\s*\d+(\.\d+)?\s?%/gi;
 
 // ---------- visible Systems, and the one for a task ----------
 

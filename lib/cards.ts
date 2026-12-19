@@ -298,7 +298,7 @@ export function systemCardText(d: SystemCardData): string {
 export function interviewText(d: InterviewData): string {
   return [`Persona card · ${d.name} interview (${d.questions.length} question${d.questions.length === 1 ? "" : "s"})`, "", CARD_NOTE, "", "--- plain-text version ---",
     "Ask these one at a time in chat. Each can be skipped; a skipped why stays marked (guess).",
-    ...d.questions.map((q, i) => `${i + 1}. ${q.q}${q.why ? ` (asks because: ${q.why})` : ""}`),
+    ...d.questions.map((q, i) => `${i + 1}. ${q.q}${q.options?.length ? ` [${q.options.join(" / ")}]` : ""}${q.why ? ` (asks because: ${q.why})` : ""}`),
     "", "--- how to act on replies ---", "When the answers are in (the card sends them as one message), compile the System and call dry_run_system."].join("\n");
 }
 

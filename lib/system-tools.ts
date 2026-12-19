@@ -16,6 +16,7 @@ import {
 } from "./systems";
 import { sameRule } from "./brain";
 import { shaped } from "./lean";
+import { keepRunState } from "./run-actions";
 
 type Txt = { content: { type: "text"; text: string }[]; isError?: boolean };
 export type Helpers = {
@@ -224,14 +225,14 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
         "Step 3 of persona-build-system: a card with at most 5 contrast or failure questions, one at a time, each skippable. The card sends the answers back; don't ask them in chat too.",
       inputSchema: z.object({
         name: z.string().describe('The System being built, e.g. "Proposal PDF".'),
-        questions: z.array(z.object({ q: z.string(), why: z.string().optional().describe("What the answer decides.") })).min(1).max(5),
+        questions: z.array(z.object({ q: z.string(), why: z.string().optional().describe("What the answer decides."), options: z.array(z.string()).max(5).optional().describe("Choice buttons.") })).min(1).max(5),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: CARD.interview } },
     },
     async ({ name, questions }) =>
       H.card("system_interview", "show the interview", async () => {
-        const data: InterviewData = { kind: "interview", name: name.trim().slice(0, 60), questions: questions.slice(0, 5).map((q) => ({ q: q.q.trim().slice(0, 300), ...(q.why ? { why: q.why.slice(0, 200) } : {}) })) };
+        const data: InterviewData = { kind: "interview", name: name.trim().slice(0, 60), questions: questions.slice(0, 5).map((q) => ({ q: q.q.trim().slice(0, 300), ...(q.why ? { why: q.why.slice(0, 200) } : {}), ...(q.options?.length ? { options: q.options.map((o) => o.trim().slice(0, 40)).filter(Boolean).slice(0, 5) } : {}) })) };
         return { text: interviewText(data), data };
       }),
   );
@@ -277,7 +278,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
     const prev = d.replaces ? ws.items.find((i) => i.id === d.replaces && i.type === "built_system" && i.system) : undefined;
     const at = now();
     const system: SystemSpec = prev?.system
-      ? { ...d.system, version: prev.system.version + 1, uses: prev.system.uses, tests: prev.system.tests, changelog: [...prev.system.changelog, { version: prev.system.version + 1, diff: `Rebuilt: ${d.system.decisions.length} decisions, ${d.system.research.length} research steps`, at }] }
+      ? keepRunState({ ...d.system, version: prev.system.version + 1, uses: prev.system.uses, tests: prev.system.tests, changelog: [...prev.system.changelog, { version: prev.system.version + 1, diff: `Rebuilt: ${d.system.decisions.length} decisions, ${d.system.research.length} research steps`, at }] }, prev.system)
       : { ...d.system, version: 1, changelog: [{ version: 1, diff: d.migration ? "Made from the playbook" : "First version", at }] };
     const item: Item = {
       ...(prev ?? { id: newId("sys-"), createdAt: at, owner: user, source: d.migration ? "migration" : "chat" }),
@@ -362,7 +363,7 @@ export function registerSystemTools(server: McpServer, user: string, opts: { vau
         const next = bump(sys, diff, { decision: old ? { ...decision, id: old.id } : decision });
         const v = parseSystem(next as unknown as Record<string, unknown>, ws, next);
         if (!v.system) throw H.reject(v.errors.join("; "));
-        await putItem({ ...item, system: { ...v.system, version: next.version, changelog: next.changelog } });
+        await putItem({ ...item, system: keepRunState({ ...v.system, version: next.version, changelog: next.changelog }, sys) });
         return `Updated: ${sys.name} v${next.version} · ${diff}`;
       }),
   );

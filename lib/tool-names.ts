@@ -17,11 +17,14 @@ export const MERGED = {
       'skill: title, scope, task_types [], body_markdown, answers? [{question, answer}], run_id?\n' +
       'file: filename, content, destination? (default auto), note? (a text file you made, once the user says yes).\n' +
       'move_file: file_id, destination (me, playbook, best, design or an account), summary?\n' +
-      'note_status: id, status processed|dismissed|unprocessed, result_item_id?',
+      'note_status: id, status processed|dismissed|unprocessed, result_item_id?\n' +
+      'goal: name, metric replies|meetings|wins|runs, target, by, from?, from_what? Say the math pushback.\n' +
+      'Writes take dedupe_key? (a retry replays).',
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     members: {
       lesson: "save_lesson", profile: "save_profile", brief: "save_client_brief", example: "save_example", outcome: "record_outcome",
       place: "add_place", correction: "correct_profile", skill: "create_skill", file: "save_text_file", move_file: "file_to", note_status: "resolve_note",
+      goal: "save_goal",
     },
   },
   vault: {
@@ -39,16 +42,24 @@ export const MERGED = {
   system: {
     title: "Systems",
     description:
-      "Builds, tunes and tests Systems (a team's repeatable way to do one kind of job). Set what:\n" +
-      "inputs: task_type. Step 1 of persona-build-system: runs, outcomes, lessons, examples and a starting draft. Read-only.\n" +
-      "save: draft_id. After dry_run_system; the only way to save one.\n" +
+      "Systems: a team's repeatable way to do one kind of job. Set what:\n" +
+      "inputs: task_type. Step 1 of persona-build-system (read-only).\n" +
+      "save: draft_id, after dry_run_system.\n" +
       "skip: task_type. The user tapped Skip on 'Make this a system?'.\n" +
-      "update: system_id, rule, spec? or why?, attributes?, replaces_decision?, run_id? Folds one correction in as a decision.\n" +
-      "test: system_id, run_id? A past run and a numbered checklist: regenerate from the System alone, then grade.\n" +
+      "update: system_id, rule, spec? or why?, attributes?, replaces_decision?, run_id? One correction as a decision.\n" +
+      "test: system_id, run_id? Backtest: regenerate from the System alone, then grade.\n" +
       "grade: system_id, run_id, draft, results [{n, pass, note?}]\n" +
-      "approve: draft_ids []. The user tapped Approve on the migration card.",
+      "approve: draft_ids []. The user tapped Approve on the migration card.\n" +
+      "runnable: system_id, trigger (\"Mondays 8am\"|on_request), tz, does [], lands report|decisions|drafts|tasks, reads?, notify?, never?, local_only?, goal_id?, numbers?\n" +
+      "schedule: system_id, host?, connectors? [{name, ok, how}]. After Yes; returns scheduled_task.\n" +
+      "status: system_id, action pause|resume|retire, local_only?\n" +
+      "start: system_id. First call of a run. finish: run_id, headline, … (shape in start's reply).\n" +
+      "check_send: system_id, draft. Before a send; returns check_id.\n" +
+      "answer: run_id, card_id, choice confirm|else|discard, text? undo: run_id, card_id. lesson: run_id, candidate_id, choice update|me|skip. number: system_id, number_id, action use_observed|keep|source",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-    members: { inputs: "system_inputs", save: "save_system", skip: "skip_system", update: "update_system", test: "test_system", grade: "grade_system_test", approve: "approve_systems" },
+    members: { inputs: "system_inputs", save: "save_system", skip: "skip_system", update: "update_system", test: "test_system", grade: "grade_system_test", approve: "approve_systems",
+      runnable: "make_runnable", schedule: "schedule_system", status: "system_status", start: "start_run", finish: "finish_run", check_send: "check_before_send",
+      answer: "answer_card", undo: "undo_auto", lesson: "run_lesson", number: "run_number" },
   },
 } as const;
 export type Group = keyof typeof MERGED;

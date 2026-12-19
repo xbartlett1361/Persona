@@ -401,7 +401,7 @@ function DrawerFor({ k, ws, send, isFlash, api, secretPath, openKey, close, view
     const i = ws.items.find((x) => x.id === id);
     if (!i) return <Gone close={close} />;
     if (i.type === "play" && i.play) return <Drawer title="Play" onClose={close}><PlayDetail key={k} ws={ws} p={i} send={send} flash={flash} openKey={openKey} isFlash={isFlash} /></Drawer>;
-    if (i.type === "built_system" && i.system) return <SystemDrawer key={k} ws={ws} i={i} api={api} send={send} toast={toast} close={close} flash={flash} />;
+    if (i.type === "built_system" && i.system) return <SystemDrawer key={k} ws={ws} i={i} api={api} send={send} toast={toast} close={close} flash={flash} viewer={viewer} />;
     const title = i.status === "pending" ? "Inbox" : i.type === "lesson" ? "Lesson" : i.type === "example" ? "Example" : i.scope === "me" ? `${who(ws, i.owner)}'s profile` : "Team playbook";
     const c = i.status === "pending" ? null : i.type === "lesson" ? lessonCard(ws, i, send) : i.type === "example" ? exampleCard(ws, i, send) : itemCard(ws, i, send);
     return (

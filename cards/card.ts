@@ -52,7 +52,7 @@ export type SystemCardData = {
   saved?: boolean;
 };
 // system_interview: one question at a time, at most 5.
-export type InterviewData = { kind: "interview"; name: string; questions: { q: string; why?: string }[] };
+export type InterviewData = { kind: "interview"; name: string; questions: { q: string; why?: string; options?: string[] }[] };
 export type ProfilePart = { key: string; label: string; summary?: string; heading?: string; lines: string[]; corrections: string[] };
 export type ProfileConflict = { id: string; topic: string; a: string; b: string; chosen?: "a" | "b" };
 export type ProfileData = {
@@ -514,6 +514,8 @@ function interviewCard(d: InterviewData) {
   const next = btn("Next", () => void step(input.value.trim()), "primary");
   const skip = btn("Skip", () => void step(""), "ghost");
   const actions = h("div", { class: "actions" }, next, skip);
+  // v10: a choice question shows its options as buttons (the text box stays for "something else").
+  const choices = h("div", { class: "actions", "data-choices": "" });
   // Focus only after a tap: a card can't take focus on its own (the chat app blocks it).
   function show(focus = false) {
     count.textContent = `${i + 1} of ${qs.length}`;
@@ -521,13 +523,15 @@ function interviewCard(d: InterviewData) {
     q.title = qs[i].why ?? "";
     input.value = "";
     next.textContent = i === qs.length - 1 ? "Done" : "Next";
+    choices.replaceChildren(...(qs[i].options ?? []).map((o) => btn(o, () => void step(o), "")));
+    input.placeholder = qs[i].options?.length ? "Or type your own" : "Answer";
     if (focus) input.focus();
   }
   async function step(a: string) {
     answers.push({ q: qs[i].q, a });
     tell(`interview ${i + 1}: ${a ? `"${a}"` : "skipped"}`);
     if (++i < qs.length) return show(true);
-    actions.remove(); input.remove(); q.remove(); eyebrow.remove();
+    actions.remove(); choices.remove(); input.remove(); q.remove(); eyebrow.remove();
     const text = [`Interview answers for the ${d.name} System:`, ...answers.map((x, n) => `${n + 1}. ${x.q}\n   ${x.a || "(skipped: keep the why marked (guess))"}`), "Now compile the System and call dry_run_system."].join("\n");
     try {
       const r = await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
@@ -539,7 +543,7 @@ function interviewCard(d: InterviewData) {
     }
   }
   input.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter" && !(e as KeyboardEvent).shiftKey) { e.preventDefault(); void step(input.value.trim()); } });
-  root.replaceChildren(eyebrow, q, input, actions, status);
+  root.replaceChildren(eyebrow, q, choices, input, actions, status);
   if (qs.length) show(); else root.replaceChildren(h("p", { class: "empty" }, "No questions."));
 }
 

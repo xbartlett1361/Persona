@@ -15,7 +15,8 @@ type Invite = { id: string; name: string; link: string };
 type WeekRow = { week: string; runs: number; drafts: number; corrections: number; perDraft?: number; reused: number };
 type Split = { with?: number; without?: number };
 type V9 = { handoffs: number; precedents: number; asked: number; drafts: number; flagged: number; byPrecedent: Split; byAsk: Split };
-type Metrics = { id: string; name: string; activeWeeks: number; weeks: WeekRow[]; firstCardMinutes?: number; v9?: V9 };
+type V10 = { systems: number; runs: number; quiet: number; auto: number; undone: number; unchecked: number; missed: number };
+type Metrics = { id: string; name: string; activeWeeks: number; weeks: WeekRow[]; firstCardMinutes?: number; v9?: V9; v10?: V10 };
 const sp = (x: Split) => `${x.with ?? "–"} with · ${x.without ?? "–"} without`;
 const wk = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
 
@@ -48,6 +49,14 @@ function MetricsTable({ m }: { m: Metrics }) {
           <span>Precedents: <b>{m.v9.precedents}</b> runs · fixes/draft {sp(m.v9.byPrecedent)}</span>
           <span>Asked first: <b>{m.v9.asked}</b> runs · fixes/draft {sp(m.v9.byAsk)}</span>
           <span>Reused lines: <b>{m.v9.flagged}</b> of {m.v9.drafts} drafts</span>
+        </p>
+      )}
+      {m.v10 && m.v10.systems > 0 && (
+        <p className="metrics-sum metrics-v10" data-v10>
+          <span>Running Systems: <b>{m.v10.systems}</b> · runs {m.v10.runs} ({m.v10.quiet} quiet)</span>
+          <span>Decided alone: <b>{m.v10.auto}</b> · undone {m.v10.undone}</span>
+          <span className={m.v10.unchecked ? "err" : undefined} data-unchecked>Sent unchecked: <b>{m.v10.unchecked}</b></span>
+          <span className={m.v10.missed ? "err" : undefined} data-missed>Missed: <b>{m.v10.missed}</b></span>
         </p>
       )}
     </article>

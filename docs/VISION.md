@@ -18,3 +18,7 @@ Systems (v7) are the unit everything below would build on. None of these is buil
 - **Sign-in beyond an invite link.** Passwords, Google sign-in, teams inside a workspace, roles. Today: one link, one cookie, one workspace.
 - **Sharing a playbook into someone's workspace.** A workspace made for someone starts empty or from a starter kit, never from your playbook.
 - **Metrics over time.** Charts and goals on the /admin numbers; today it's a weekly table.
+
+## Parked in v10
+
+- **Daily chief-of-staff brief.** One morning message across every System: what ran, what needs you, what's at risk. Parked: v10 keeps each System quiet unless it needs you, and a daily digest would undo that before there's evidence anyone wants it.
